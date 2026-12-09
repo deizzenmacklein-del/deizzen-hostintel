@@ -45,7 +45,8 @@ def main():
     from bot.handlers.callbacks import callback_router
     from bot.handlers.commands import (
         scan_command, sni_command, ws_command, discover_command,
-        history_command, account_command, help_command, admin_command,
+        history_command, compare_command, account_command, help_command, admin_command,
+        ports_command, fetch_command,
         approve_command, reject_command, block_command, suspend_command,
         restore_command, backup_command, appoint_admin_command,
         remove_admin_command, lockdown_command, unlock_command,
@@ -54,10 +55,13 @@ def main():
 
     app.add_handler(CommandHandler("start", start_command))
     app.add_handler(CommandHandler("scan", scan_command))
+    app.add_handler(CommandHandler("ports", ports_command))
+    app.add_handler(CommandHandler("fetch", fetch_command))
     app.add_handler(CommandHandler("sni", sni_command))
     app.add_handler(CommandHandler("ws", ws_command))
     app.add_handler(CommandHandler("discover", discover_command))
     app.add_handler(CommandHandler("history", history_command))
+    app.add_handler(CommandHandler("compare", compare_command))
     app.add_handler(CommandHandler("account", account_command))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("admin", admin_command))

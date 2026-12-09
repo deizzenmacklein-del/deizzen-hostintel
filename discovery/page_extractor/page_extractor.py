@@ -1,17 +1,21 @@
 """Page URL/hostname extraction engine."""
-import httpx
 import re
 from urllib.parse import urlparse, urljoin
 from config.settings import Config
+from security.ssrf import pinned_fetch
 
 
 async def fetch_page(url):
-    try:
-        async with httpx.AsyncClient(timeout=Config.RESP_TIMEOUT, follow_redirects=True, max_redirects=Config.MAX_REDIRECTS, verify=False) as c:
-            r = await c.get(url)
-            return r.status_code, str(r.url), r.text, dict(r.headers)
-    except Exception as e:
-        return None, url, "", {"error": str(e)}
+    """Fetch a user-supplied URL through the pinned transport."""
+    r, _, err = await pinned_fetch(
+        url,
+        timeout=Config.RESP_TIMEOUT,
+        max_redirects=Config.MAX_REDIRECTS,
+        max_bytes=2_000_000,
+    )
+    if err or r is None:
+        return None, url, "", {"error": err or "fetch_failed"}
+    return r.status_code, str(r.url), r.text, dict(r.headers)
 
 
 def extract_hosts_from_text(text, base_url):

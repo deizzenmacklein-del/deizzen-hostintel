@@ -9,6 +9,7 @@ def user_main_menu():
         [InlineKeyboardButton("WebSocket Tester", callback_data="user:ws")],
         [InlineKeyboardButton("Host Discovery & Network Intel", callback_data="user:discovery")],
         [InlineKeyboardButton("My Scan History", callback_data="user:history")],
+        [InlineKeyboardButton("Compare Scans", callback_data="user:compare")],
         [InlineKeyboardButton("My Reports", callback_data="user:reports")],
         [InlineKeyboardButton("My Account", callback_data="user:account")],
         [InlineKeyboardButton("Help & Commands", callback_data="user:help")],

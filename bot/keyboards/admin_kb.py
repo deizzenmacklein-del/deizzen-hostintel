@@ -13,6 +13,7 @@ def admin_main_menu():
         [InlineKeyboardButton("Reports & Analytics", callback_data="admin:reports")],
         [InlineKeyboardButton("Audit Logs", callback_data="admin:audit")],
         [InlineKeyboardButton("Backup & Recovery", callback_data="admin:backup")],
+        [InlineKeyboardButton("Provider Health", callback_data="admin:providers")],
         [InlineKeyboardButton("System Settings", callback_data="admin:settings")],
         [InlineKeyboardButton("Back to user menu", callback_data="user:menu")],
     ])

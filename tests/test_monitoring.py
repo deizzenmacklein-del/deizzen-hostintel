@@ -9,12 +9,15 @@ async def test_monitoring_empty():
 async def test_check_host_availability_mock(monkeypatch):
     class FakeResp:
         status_code = 200
-    class FakeClient:
-        async def __aenter__(self): return self
-        async def __aexit__(self, *a): return None
-        async def get(self, url):
-            return FakeResp()
-    monkeypatch.setattr("monitoring.monitoring.httpx.AsyncClient", lambda **kw: FakeClient())
+        headers = {}
+        text = ""
+        content = b""
+        url = "https://example.com"
+
+    async def fake_pinned(url, **kwargs):
+        return FakeResp(), [url], None
+
+    monkeypatch.setattr("monitoring.monitoring.pinned_fetch", fake_pinned)
     status, ok = await check_host_availability("example.com")
     assert ok is True
     assert status == 200

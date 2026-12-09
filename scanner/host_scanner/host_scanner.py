@@ -1,5 +1,5 @@
 """Host scanner engine."""
-import httpx
+import asyncio
 import ssl
 import socket
 import time
@@ -67,9 +67,7 @@ def _measure_connection(host, port, scheme):
         timings["tcp_ms"] = int((time.time() - t1) * 1000)
         if scheme == "https":
             t2 = time.time()
-            ctx = ssl.create_default_context()
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
+            ctx = ssl.create_default_context()  # verify cert + hostname
             ssock = ctx.wrap_socket(sock, server_hostname=host)
             timings["tls_ms"] = int((time.time() - t2) * 1000)
             try:
@@ -103,7 +101,7 @@ async def scan_host(target, mode="auto", options=None):
     dns_result = None
     if mode in ("auto",) or (options and options.get("dns")):
         try:
-            dns_result = dns_full(host)
+            dns_result = await asyncio.to_thread(dns_full, host)
         except Exception as e:
             dns_result = {"error": str(e)}
             result["errors"].append(f"DNS: {e}")
@@ -119,7 +117,7 @@ async def scan_host(target, mode="auto", options=None):
             ip = dns_result["AAAA"]["values"][0]
     if not ip:
         try:
-            ip = socket.gethostbyname(host)
+            ip = await asyncio.to_thread(socket.gethostbyname, host)
         except Exception:
             pass
     result["ip"] = ip
@@ -226,52 +224,50 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
     if not path:
         path = ""
 
+    from security.ssrf import pinned_fetch
     schemes_data = {}
     for scheme in ("https", "http"):
-        url = f"{scheme}://{host}{path}"
+        start_url = f"{scheme}://{host}{path}"
         try:
             start = time.time()
-            async with httpx.AsyncClient(timeout=Config.RESP_TIMEOUT, follow_redirects=True, max_redirects=Config.MAX_REDIRECTS, verify=False) as c:
-                r = await c.get(url)
-                elapsed = int((time.time() - start) * 1000)
-                chain = [str(resp.url) for resp in r.history] + [str(r.url)]
-                statuses = [resp.status_code for resp in r.history] + [r.status_code]
-                data = {
-                    "status": r.status_code,
-                    "final_url": str(r.url),
-                    "chain": chain,
-                    "statuses": statuses,
-                    "headers": dict(r.headers),
-                    "content_type": r.headers.get("content-type"),
-                    "content_length": r.headers.get("content-length"),
-                    "elapsed": elapsed,
-                    "server": r.headers.get("server"),
-                    "text": r.text[:20000] if r.headers.get("content-type", "").startswith("text") else "",
-                }
-                schemes_data[scheme] = data
-                if scheme == "https":
-                    result["https_status"] = r.status_code
-                else:
-                    result["http_status"] = r.status_code
-                if result["final_url"] is None:
-                    result["final_url"] = str(r.url)
-                if not result["redirect_chain"]:
-                    result["redirect_chain"] = chain
-                    result["redirect_statuses"] = statuses
-                if not result["headers"]:
-                    result["headers"] = dict(r.headers)
-                if result["content_type"] is None:
-                    result["content_type"] = r.headers.get("content-type")
-                if result["content_length"] is None:
-                    result["content_length"] = r.headers.get("content-length")
-                if result["response_time_ms"] is None:
-                    result["response_time_ms"] = elapsed
-                if result["server_header"] is None:
-                    result["server_header"] = r.headers.get("server")
-        except httpx.ConnectError:
-            result["errors"].append(f"{scheme}: connection refused/error")
-        except httpx.TimeoutException:
-            result["errors"].append(f"{scheme}: timeout")
+            r, chain, err = await pinned_fetch(start_url, timeout=Config.RESP_TIMEOUT, max_redirects=Config.MAX_REDIRECTS)
+            elapsed = int((time.time() - start) * 1000)
+            if err:
+                result["errors"].append(f"{scheme}: {err}")
+                continue
+            statuses = [r.status_code]  # pinned_fetch returns final only; chain has hops
+            data = {
+                "status": r.status_code,
+                "final_url": str(r.url),
+                "chain": chain,
+                "statuses": statuses,
+                "headers": dict(r.headers),
+                "content_type": r.headers.get("content-type"),
+                "content_length": r.headers.get("content-length"),
+                "elapsed": elapsed,
+                "server": r.headers.get("server"),
+                "text": r.text[:20000] if (r.headers.get("content-type", "").startswith("text")) else "",
+            }
+            schemes_data[scheme] = data
+            if scheme == "https":
+                result["https_status"] = r.status_code
+            else:
+                result["http_status"] = r.status_code
+            if result["final_url"] is None:
+                result["final_url"] = str(r.url)
+            if not result["redirect_chain"]:
+                result["redirect_chain"] = chain
+                result["redirect_statuses"] = statuses
+            if not result["headers"]:
+                result["headers"] = dict(r.headers)
+            if result["content_type"] is None:
+                result["content_type"] = r.headers.get("content-type")
+            if result["content_length"] is None:
+                result["content_length"] = r.headers.get("content-length")
+            if result["response_time_ms"] is None:
+                result["response_time_ms"] = elapsed
+            if result["server_header"] is None:
+                result["server_header"] = r.headers.get("server")
         except Exception as e:
             result["errors"].append(f"{scheme}: {str(e)[:120]}")
 
@@ -352,23 +348,29 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
                 cookies.append(current)
         result["cookies"] = cookies
 
-        # supported methods via OPTIONS (best-effort)
+        # OPTIONS and HEAD use the same pinned transport as GET.
+        primary_scheme = "https" if https_data else "http"
         try:
-            async with httpx.AsyncClient(timeout=Config.CONN_TIMEOUT, verify=False) as c:
-                ro = await c.options(f"{primary_scheme}://{host}{path}" if False else f"{'https' if https_data else 'http'}://{host}{path}")
+            ro, _, oerr = await pinned_fetch(
+                f"{primary_scheme}://{host}{path}",
+                timeout=Config.CONN_TIMEOUT,
+                max_redirects=Config.MAX_REDIRECTS,
+                method="OPTIONS",
+            )
+            if not oerr and ro:
                 allow = ro.headers.get("allow")
                 if allow:
                     result["supported_methods"] = [m.strip() for m in allow.split(",")]
         except Exception:
             pass
-        # HEAD check
         try:
-            async with httpx.AsyncClient(timeout=Config.CONN_TIMEOUT, follow_redirects=True, verify=False) as c:
-                rh = await c.head(f"{'https' if https_data else 'http'}://{host}{path}")
-                if "HEAD" not in result["supported_methods"]:
-                    # record as tested
-                    pass
-                result["head_status"] = rh.status_code
+            rh, _, herr = await pinned_fetch(
+                f"{primary_scheme}://{host}{path}",
+                timeout=Config.CONN_TIMEOUT,
+                max_redirects=Config.MAX_REDIRECTS,
+                method="HEAD",
+            )
+            result["head_status"] = rh.status_code if (rh and not herr) else None
         except Exception:
             result["head_status"] = None
 
@@ -376,17 +378,13 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
     scheme_for_timing = "https" if https_data else "http"
     port = 443 if scheme_for_timing == "https" else 80
     try:
-        t = _measure_connection(host, port, scheme_for_timing)
+        t = await asyncio.to_thread(_measure_connection, host, port, scheme_for_timing)
         result["timings"] = t
     except Exception as e:
         result["timings"] = {"error": str(e)}
 
     # body snippet already set; ensure server tech gets it
     return result
-
-
-# fix: primary_scheme variable not defined; patch below by recomputing not needed
-# (the OPTIONS block uses ternary on https_data which is in scope)
 
 
 def format_host_report(scan):

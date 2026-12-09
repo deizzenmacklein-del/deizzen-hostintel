@@ -9,6 +9,11 @@ Each adapter returns a dict with:
 """
 import httpx
 from config.settings import Config
+try:
+    from intelligence.source_health.health import record_source
+except Exception:
+    def record_source(*a, **k):
+        pass
 
 
 def _key_status():
@@ -132,6 +137,11 @@ async def provider_intel_bundle(target_host, ip):
     bundle["shodan"] = await shodan_lookup(ip) if ip else {"provider": "shodan", "status": "NOT APPLICABLE"}
     bundle["virustotal"] = await virustotal_lookup(target_host)
     bundle["securitytrails"] = await securitytrails_lookup(target_host)
+    for name, res in bundle.items():
+        try:
+            record_source(name, (res or {}).get("status", "UNKNOWN"), (res or {}).get("error"))
+        except Exception:
+            pass
     return bundle
 
 

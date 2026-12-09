@@ -1,17 +1,20 @@
 """Continuous monitoring and outage detection."""
-import httpx
 from config.settings import Config
 from database.db import get_db, now_iso
+from security.ssrf import pinned_fetch
 
 
 async def check_host_availability(host):
-    """Return (status_code_or_None, ok_bool)."""
+    """Return (status_code_or_None, ok_bool) using the pinned transport."""
     for scheme in ("https", "http"):
         try:
-            async with httpx.AsyncClient(timeout=Config.CONN_TIMEOUT, follow_redirects=True, max_redirects=3, verify=False) as c:
-                r = await c.get(f"{scheme}://{host}")
-                if r.status_code < 500:
-                    return r.status_code, True
+            r, _, err = await pinned_fetch(
+                f"{scheme}://{host}",
+                timeout=Config.CONN_TIMEOUT,
+                max_redirects=3,
+            )
+            if r is not None and not err and r.status_code < 500:
+                return r.status_code, True
         except Exception:
             continue
     return None, False
@@ -42,6 +45,12 @@ async def run_monitoring_cycle():
                     "target": host,
                     "created_at": now,
                 })
+                try:
+                    from notifications.notification_queue import enqueue_notification
+                    from config.settings import Config
+                    await enqueue_notification(Config.PRIMARY_OWNER_ID, "RECOVERY", {"target": host, "text": f"Host recovered: {host} (HTTP {status_code})"})
+                except Exception:
+                    pass
             else:
                 await db.update("monitoring_config", {
                     "last_check": now,
@@ -76,5 +85,11 @@ async def run_monitoring_cycle():
                                 "target": host,
                                 "created_at": now,
                             })
+                            try:
+                                from notifications.notification_queue import enqueue_notification
+                                from config.settings import Config
+                                await enqueue_notification(Config.PRIMARY_OWNER_ID, "OUTAGE", {"target": host, "text": f"Host down: {host} confirmed down"})
+                            except Exception:
+                                pass
                 except Exception:
                     pass

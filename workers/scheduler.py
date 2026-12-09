@@ -43,6 +43,11 @@ class Scheduler:
         # recover interrupted jobs
         await db.execute("UPDATE background_jobs SET status='PENDING', error='recovered after restart' WHERE status='RUNNING'")
         await db.execute("UPDATE background_jobs SET status='PENDING' WHERE status='PAUSED' AND (SELECT active FROM lockdown_state WHERE id=1)=0")
+        try:
+            from notifications.notification_queue import recover_pending
+            await recover_pending()
+        except Exception:
+            pass
         await self._ensure_state("monitoring", enabled=True)
         await self._ensure_state("backup", enabled=True)
         await self._ensure_state("daily_summary", enabled=True)
@@ -51,6 +56,7 @@ class Scheduler:
             asyncio.create_task(self._backup_loop(), name="backup_loop"),
             asyncio.create_task(self._daily_summary_loop(), name="daily_summary_loop"),
             asyncio.create_task(self._job_worker_loop(), name="job_worker_loop"),
+            asyncio.create_task(self._notification_loop(), name="notification_loop"),
         ]
         logger.info("Scheduler started")
 
@@ -314,6 +320,18 @@ class Scheduler:
             logger.error("owner notification failed: %s", e)
             from security.audit import log_audit
             await log_audit(Config.PRIMARY_OWNER_ID, "notification_failed", "telegram", "owner", str(e), "HIGH")
+
+    async def _notification_loop(self):
+        while self.running and not self._stop_event.is_set():
+            try:
+                from notifications.notification_queue import process_outbox
+                await process_outbox(self.bot)
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.exception("notification loop error: %s", e)
+                await asyncio.sleep(10)
 
     async def _mark_run(self, name):
         db = await get_db()

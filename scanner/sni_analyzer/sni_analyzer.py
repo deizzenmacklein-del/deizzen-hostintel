@@ -121,6 +121,8 @@ def _handshake(host, ip, port, server_hostname, verify=True, alpn=None):
     res = {
         "ip": ip, "port": port, "server_hostname": server_hostname,
         "handshake_success": False, "trusted": False, "hostname_match": False,
+        "hostname_verified": False, "certificate_trusted": False,
+        "diagnostic_unverified": (not verify), "diagnostic_connection": (not verify),
         "tls_version": None, "cipher": None, "alpn": None, "latency_ms": None,
         "cert": None, "cert_info": {}, "error": None, "binary_cert": None,
     }
@@ -143,7 +145,17 @@ def _handshake(host, ip, port, server_hostname, verify=True, alpn=None):
                 res["cipher"] = ssock.cipher()
                 res["alpn"] = ssock.selected_alpn_protocol()
                 res["latency_ms"] = elapsed
-                res["trusted"] = verify
+                # Trust is only true when verified connection succeeds.
+                if verify:
+                    res["trusted"] = True
+                    res["certificate_trusted"] = True
+                    res["hostname_verified"] = True
+                else:
+                    res["trusted"] = False
+                    res["certificate_trusted"] = False
+                    res["hostname_verified"] = False
+                    res["diagnostic_unverified"] = True
+                    res["diagnostic_connection"] = True
                 cert = ssock.getpeercert()
                 res["cert"] = cert
                 der = ssock.getpeercert(binary_form=True)
@@ -179,6 +191,9 @@ def _handshake(host, ip, port, server_hostname, verify=True, alpn=None):
     except ssl.SSLCertVerificationError as e:
         res["error"] = str(e)
         res["trusted"] = False
+        res["certificate_trusted"] = False
+        res["hostname_verified"] = False
+        res["cert_verification_error"] = str(e)
         # diagnostic without verify
         try:
             dres = _handshake(host, ip, port, server_hostname, verify=False, alpn=alpn)
@@ -193,6 +208,8 @@ def _handshake(host, ip, port, server_hostname, verify=True, alpn=None):
             res["cert_info"] = dres.get("cert_info", {})
             res["binary_cert"] = dres.get("binary_cert")
             res["hostname_match"] = dres.get("hostname_match", False)
+            res["diagnostic_unverified"] = True
+            res["diagnostic_connection"] = True
         except Exception as e2:
             res["diag_error"] = str(e2)
     except Exception as e:
@@ -279,6 +296,34 @@ def analyze_sni(hostname, dest_ip=None, port=443):
     result["hostname_match"] = main.get("hostname_match", False)
     result["latency_ms"] = main.get("latency_ms")
     result["alpn"] = main.get("alpn")
+
+    # Keep trust, handshake and reachability as separate labels.
+    hs = bool(result.get("handshake_success"))
+    trusted = bool(result.get("trusted"))
+    matched = bool(result.get("hostname_match"))
+    expired = bool((main.get("cert_info") or {}).get("expired"))
+    self_signed = bool((main.get("cert_info") or {}).get("self_signed"))
+    if not hs:
+        trust_status = "HANDSHAKE FAILED"
+    elif expired:
+        trust_status = "CERTIFICATE INVALID (EXPIRED)"
+    elif not trusted and self_signed:
+        trust_status = "CERTIFICATE INVALID (SELF-SIGNED)"
+    elif not trusted:
+        trust_status = "TLS UNVERIFIED"
+    elif not matched:
+        trust_status = "CERTIFICATE HOSTNAME MISMATCH"
+    else:
+        trust_status = "TLS VERIFIED"
+    result["trust_status"] = trust_status
+    result["handshake_status"] = "HANDSHAKE OK" if hs else "HANDSHAKE FAILED"
+    result["tls_verification"] = "TLS VERIFIED" if (trusted and matched) else "TLS UNVERIFIED"
+    result["certificate_status"] = (
+        "CERTIFICATE VALID" if (trusted and not expired)
+        else ("CERTIFICATE INVALID" if hs else "UNKNOWN")
+    )
+    if main.get("error"):
+        result["certificate_error"] = main.get("error")
 
     ci = main.get("cert_info") or {}
     result["cert_subject"] = ci.get("subject")
@@ -486,6 +531,12 @@ def format_sni_report(r):
     lines.append(f"Cipher: {r.get('cipher_suite')}")
     lines.append(f"Trusted: {r.get('trusted')}")
     lines.append(f"Hostname match: {r.get('hostname_match')}")
+    lines.append(f"Trust status: {r.get('trust_status') or 'UNKNOWN'}")
+    lines.append(f"Handshake status: {r.get('handshake_status') or 'UNKNOWN'}")
+    lines.append(f"TLS verification: {r.get('tls_verification') or 'UNKNOWN'}")
+    lines.append(f"Certificate status: {r.get('certificate_status') or 'UNKNOWN'}")
+    if r.get("certificate_error"):
+        lines.append(f"Certificate error: {r.get('certificate_error')}")
     lines.append(f"ALPN: {r.get('alpn')}")
     lines.append(f"Latency ms: {r.get('latency_ms')}")
     lines.append("")
@@ -507,6 +558,11 @@ def format_sni_report(r):
     lines.append(f"Not after: {r.get('cert_not_after')}")
     lines.append(f"Remaining days: {r.get('cert_remaining_days')}")
     lines.append(f"Expired: {r.get('cert_expired')}")
+    lines.append(f"Certificate trusted: {r.get('trusted')}")
+    lines.append(f"Hostname verified: {r.get('hostname_match')}")
+    strict = r.get("strict") or {}
+    lines.append(f"Diagnostic unverified connection: {strict.get('diagnostic_unverified') or strict.get('diagnostic_connection')}")
+    lines.append("Note: handshake success is not the same as secure configuration.")
     lines.append(f"Self-signed: {r.get('cert_self_signed')}")
     lines.append(f"SANs: {r.get('cert_san')}")
     lines.append("")

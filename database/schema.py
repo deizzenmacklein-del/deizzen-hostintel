@@ -53,7 +53,8 @@ CREATE TABLE IF NOT EXISTS scan_jobs (
     started_at TEXT,
     finished_at TEXT,
     error TEXT,
-    result_summary TEXT
+    result_summary TEXT,
+    result_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS host_scan_results (
@@ -310,5 +311,22 @@ CREATE TABLE IF NOT EXISTS recovery_state (
 
 CREATE INDEX IF NOT EXISTS idx_bg_jobs_status ON background_jobs(status);
 CREATE INDEX IF NOT EXISTS idx_bg_jobs_owner ON background_jobs(owner_telegram_id);
+
+CREATE TABLE IF NOT EXISTS notification_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    notification_id TEXT UNIQUE NOT NULL,
+    owner_telegram_id INTEGER NOT NULL,
+    event_type TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 5,
+    next_attempt_at TEXT,
+    last_error TEXT,
+    created_at TEXT NOT NULL,
+    delivered_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_notif_status ON notification_outbox(status);
+CREATE INDEX IF NOT EXISTS idx_notif_next ON notification_outbox(next_attempt_at);
 
 """

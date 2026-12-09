@@ -1,4 +1,5 @@
 """Advanced WebSocket tester."""
+import asyncio
 import socket
 import ssl
 import time
@@ -22,7 +23,7 @@ def parse_endpoint(endpoint):
     return scheme, host, port, path
 
 
-async def test_websocket(endpoint):
+def _test_websocket_sync(endpoint):
     scheme, host, port, path = parse_endpoint(endpoint)
     result = {
         "endpoint": endpoint,
@@ -34,6 +35,7 @@ async def test_websocket(endpoint):
         "dns_ok": False,
         "tcp_ok": False,
         "tls_ok": False if scheme == "wss" else None,
+        "tls_verified": None,
         "upgrade_ok": False,
         "handshake_ok": False,
         "status_code": None,
@@ -77,14 +79,37 @@ async def test_websocket(endpoint):
         result["status"] = "FAILED"
         return result
 
-    # TLS if wss
+    # TLS if wss: verify the certificate first.  If the target has a broken or
+    # self-signed certificate, retry once unverified and report that clearly,
+    # so the upgrade diagnostic still works without hiding the trust result.
     if scheme == "wss":
         try:
             ctx = ssl.create_default_context()
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
             sock = ctx.wrap_socket(sock, server_hostname=host)
             result["tls_ok"] = True
+            result["tls_verified"] = True
+        except ssl.SSLCertVerificationError as verify_err:
+            try:
+                sock.close()
+            except Exception:
+                pass
+            try:
+                sock = socket.create_connection((ip, port), timeout=Config.CONN_TIMEOUT)
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+                sock = ctx.wrap_socket(sock, server_hostname=host)
+                result["tls_ok"] = True
+                result["tls_verified"] = False
+                result["tls_verify_error"] = str(verify_err)
+            except Exception as e:
+                result["error"] = f"TLS: {e}"
+                result["status"] = "TLS ERROR"
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+                return result
         except Exception as e:
             result["error"] = f"TLS: {e}"
             result["status"] = "TLS ERROR"
@@ -169,6 +194,9 @@ def format_ws_report(r):
     lines.append(f"DNS OK: {r.get('dns_ok')}")
     lines.append(f"TCP OK: {r.get('tcp_ok')}")
     lines.append(f"TLS OK: {r.get('tls_ok')}")
+    lines.append(f"TLS certificate verified: {r.get('tls_verified')}")
+    if r.get("tls_verify_error"):
+        lines.append(f"TLS verify note: {r.get('tls_verify_error')}")
     lines.append(f"Upgrade OK: {r.get('upgrade_ok')}")
     lines.append(f"Handshake OK: {r.get('handshake_ok')}")
     lines.append(f"Status code: {r.get('status_code')}")
@@ -181,3 +209,8 @@ def format_ws_report(r):
     if r.get("error"):
         lines.append(f"Error: {r.get('error')}")
     return "\n".join(lines)
+
+
+async def test_websocket(endpoint):
+    from diagnostics.executor import run_diagnostic
+    return await run_diagnostic(_test_websocket_sync, endpoint)

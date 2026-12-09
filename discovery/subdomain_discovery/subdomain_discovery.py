@@ -45,8 +45,10 @@ def dns_bruteforce_subdomains(domain, wordlist=None):
 
 
 async def discover_subdomains(domain):
+    import asyncio
     crt = await crtsh_subdomains(domain)
-    dnsbf = dns_bruteforce_subdomains(domain)
+    # The resolver loop is blocking; keep it off the event loop.
+    dnsbf = await asyncio.to_thread(dns_bruteforce_subdomains, domain)
     all_subs = crt | dnsbf
     # remove wildcard and domain itself
     all_subs = {s for s in all_subs if s != domain and not s.startswith("*")}

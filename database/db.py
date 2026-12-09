@@ -31,6 +31,12 @@ class Database:
     async def init_schema(self):
         from database.schema import SCHEMA_SQL
         await self.conn.executescript(SCHEMA_SQL)
+        # lightweight migrations
+        for stmt in ("ALTER TABLE scan_jobs ADD COLUMN result_json TEXT",):
+            try:
+                await self.conn.execute(stmt)
+            except Exception:
+                pass
         await self.conn.commit()
 
     async def close(self):

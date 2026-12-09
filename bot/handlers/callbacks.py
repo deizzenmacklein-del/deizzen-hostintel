@@ -7,6 +7,9 @@ from security.auth import is_admin, has_permission
 from security.lockdown import user_actions_allowed
 from config.settings import Config
 from bot.keyboards.user_kb import user_main_menu, back_to_user_menu, scan_mode_kb, custom_scan_categories_kb
+from bot.keyboards.scan_nav_kb import scan_result_menu, section_nav
+from bot.scan_cache import get_scan, load_scan
+from bot.handlers.scan_nav import exec_summary, section_text
 from bot.keyboards.admin_kb import admin_main_menu, back_to_admin_menu
 
 logger = logging.getLogger(__name__)
@@ -81,6 +84,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text("Host Discovery.\nSend /discover <target>", reply_markup=back_to_user_menu())
     elif data == "user:history":
         await show_user_history(q, tg_id)
+    elif data == "user:compare":
+        await q.edit_message_text("Compare two scans.\nUsage: /compare <job_id_1> <job_id_2>\nFind job IDs in My Scan History.", reply_markup=back_to_user_menu())
     elif data == "user:reports":
         await q.edit_message_text("Reports are generated after scans. Use scan history to reopen.", reply_markup=back_to_user_menu())
     elif data == "user:account":
@@ -108,6 +113,41 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data == "scan:bulk":
         context.user_data["scan_mode"] = "bulk"
         await q.edit_message_text("Send multiple targets separated by newlines.\nUse /scan with multiple lines.")
+    elif data.startswith("scanview:"):
+        # parse: scanview:{job_id}:{section}[:page]
+        parts = data.split(":")
+        job_id = parts[1] if len(parts) > 1 else ""
+        section = parts[2] if len(parts) > 2 else "menu"
+        page = 1
+        if len(parts) > 3:
+            try:
+                page = int(parts[3])
+            except ValueError:
+                page = 1
+        cached = get_scan(job_id) or await load_scan(job_id)
+        if not cached:
+            await q.edit_message_text("Scan result not found or expired. Please rescan.", reply_markup=back_to_user_menu())
+            return
+        # authorization: owner isolation
+        if cached.get("user_id") is not None and cached.get("user_id") != tg_id and not await is_admin(tg_id):
+            await q.edit_message_text("Unauthorized: this scan belongs to another user.", reply_markup=back_to_user_menu())
+            return
+        scan = cached["result"]
+        from bot.handlers.scan_nav import section_pages, clamp_page, exec_summary
+        from bot.keyboards.scan_nav_kb import section_nav
+        if section == "menu":
+            await q.edit_message_text(exec_summary(scan), reply_markup=scan_result_menu(job_id, cached.get("kind")))
+            return
+        if section == "rescan":
+            await q.edit_message_text(f"Rescan with /scan {scan.get('host')}", reply_markup=back_to_user_menu())
+            return
+        pages = section_pages(scan, section, cached)
+        total = len(pages)
+        page, total = clamp_page(page, total)
+        txt = pages[page - 1] if pages else ""
+        if not txt.strip():
+            txt = "(no data)"
+        await q.edit_message_text(txt[:4000], reply_markup=section_nav(job_id, section, page, total))
 
     # Admin
     elif data == "admin:overview":
@@ -133,6 +173,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await admin_backup(q)
     elif data == "admin:settings":
         await admin_settings(q)
+    elif data == "admin:providers":
+        await admin_providers(q)
     else:
         await q.edit_message_text(f"Unknown action: {data}", reply_markup=back_to_user_menu())
 
@@ -300,4 +342,16 @@ async def admin_settings(q):
     lines = ["System settings (safe):"]
     for k, v in s.items():
         lines.append(f"{k}={v}")
+    await q.edit_message_text("\n".join(lines), reply_markup=back_to_admin_menu())
+
+
+async def admin_providers(q):
+    from intelligence.providers.provider_intel import key_status
+    from intelligence.source_health.health import get_source_health
+    ks = key_status()
+    sh = get_source_health()
+    lines = ["Provider Health (secrets hidden):"]
+    for name, has_key in ks.items():
+        status = sh.get(name, {}).get("status", "UNKNOWN") if isinstance(sh.get(name), dict) else sh.get(name, "UNKNOWN")
+        lines.append(f"{name}: key={'SET' if has_key else 'MISSING'} status={status}")
     await q.edit_message_text("\n".join(lines), reply_markup=back_to_admin_menu())

@@ -16,6 +16,11 @@ from discovery.classification.classification import classify_host
 from registry.registry import add_or_update_host
 from reports.reports import text_to_pdf, txt_bytes
 from config.settings import Config
+from bot.scan_cache import store_scan
+from bot.handlers.scan_nav import exec_summary
+from bot.keyboards.scan_nav_kb import scan_result_menu
+from scanner.port_scanner.port_scanner import scan_ports
+from intelligence.url_intelligence.url_extractor import extract_urls
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +128,13 @@ async def run_single_scan(update, context, target, mode, cats):
                 "discovery_source": "host_scan",
                 "confidence": "VERIFIED",
             })
-        await msg.edit_text(report[:4000])
+        store_scan(job_id, "HOST_SCAN", scan, report, summary=exec_summary(scan), user_id=tg_id)
+        try:
+            import json as _json
+            await db.update("scan_jobs", {"result_json": _json.dumps(scan)}, "job_id=?", (job_id,))
+        except Exception as e:
+            logger.error("result_json store failed: %s", e)
+        await msg.edit_text(exec_summary(scan), reply_markup=scan_result_menu(job_id))
         try:
             pdf = text_to_pdf("Host Scan Report", report)
             await update.message.reply_document(document=pdf, filename=f"{job_id}.pdf")
@@ -178,7 +189,8 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     })
     msg = await update.message.reply_text(f"Analyzing SNI for {hostname}... (job {job_id})")
     try:
-        r = analyze_sni(hostname, dest_ip=dest_ip)
+        from diagnostics.executor import run_diagnostic
+        r = await run_diagnostic(analyze_sni, hostname, dest_ip=dest_ip)
         report = format_sni_report(r)
         await db.insert("sni_results", {
             "job_id": job_id, "hostname": hostname, "dest_ip": r.get("dest_ip"),
@@ -193,6 +205,12 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "scanned_at": now_iso(),
         })
         await db.update("scan_jobs", {"status": "COMPLETED", "finished_at": now_iso(), "result_summary": report[:500]}, "job_id=?", (job_id,))
+        store_scan(job_id, "SNI_SCAN", r, report, summary=None, user_id=tg_id)
+        try:
+            import json as _json
+            await db.update("scan_jobs", {"result_json": _json.dumps(r)}, "job_id=?", (job_id,))
+        except Exception as e:
+            logger.error("result_json store failed: %s", e)
         await msg.edit_text(report[:4000])
         try:
             pdf = text_to_pdf("SNI Analysis Report", report)
@@ -249,6 +267,12 @@ async def ws_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "scanned_at": now_iso(),
         })
         await db.update("scan_jobs", {"status": "COMPLETED", "finished_at": now_iso(), "result_summary": report[:500]}, "job_id=?", (job_id,))
+        store_scan(job_id, "WS_TEST", r, report, summary=None, user_id=tg_id)
+        try:
+            import json as _json
+            await db.update("scan_jobs", {"result_json": _json.dumps(r)}, "job_id=?", (job_id,))
+        except Exception as e:
+            logger.error("result_json store failed: %s", e)
         await msg.edit_text(report[:4000])
         try:
             pdf = text_to_pdf("WebSocket Test Report", report)
@@ -306,24 +330,26 @@ async def discover_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         for depth, hosts in rec["by_depth"].items():
             lines.append(f"  Depth {depth}: {len(hosts)} hosts")
         lines.append("")
-        import httpx
+        from security.ssrf import pinned_fetch
         checked = 0
         registered = 0
         for h in list(rec["hosts"].keys())[:30] + subs["all"][:30]:
             if checked >= 40:
                 break
             checked += 1
-            try:
-                async with httpx.AsyncClient(timeout=Config.CONN_TIMEOUT, follow_redirects=True, max_redirects=3, verify=False) as c:
-                    r = await c.get(f"https://{h}")
-                    status = r.status_code
-            except Exception:
+            status = None
+            for scheme in ("https", "http"):
                 try:
-                    async with httpx.AsyncClient(timeout=Config.CONN_TIMEOUT, follow_redirects=True, max_redirects=3) as c:
-                        r = await c.get(f"http://{h}")
+                    r, _, ferr = await pinned_fetch(
+                        f"{scheme}://{h}",
+                        timeout=Config.CONN_TIMEOUT,
+                        max_redirects=3,
+                    )
+                    if r is not None and not ferr:
                         status = r.status_code
+                        break
                 except Exception:
-                    status = None
+                    continue
             cls = classify_host(h, domain)
             if status == 200:
                 num, is_new = await add_or_update_host(h, {
@@ -646,3 +672,149 @@ async def recover_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     bot = update.get_bot()
     ok, msg = await perform_recovery(tg_id, code, bot=bot)
     await update.message.reply_text(msg)
+
+
+async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    tg_id = update.effective_user.id
+    if await is_lockdown_active() and not await is_admin(tg_id):
+        await update.message.reply_text("System is in emergency lockdown.")
+        return
+    allowed, reason = await check_user_access(tg_id)
+    if not allowed:
+        await update.message.reply_text(f"Access not allowed: {reason}")
+        return
+    args = context.args
+    target = " ".join(args) if args else ""
+    if not target:
+        text = update.message.text or ""
+        parts = text.split(None, 1)
+        target = parts[1].strip() if len(parts) > 1 else ""
+    if not target:
+        await update.message.reply_text("Usage: /ports <host> [ports comma-separated]")
+        return
+    # optional ports
+    ports = None
+    host = target
+    if " " in target:
+        host, ports_str = target.split(None, 1)
+        try:
+            ports = [int(p.strip()) for p in ports_str.split(",") if p.strip()]
+        except ValueError:
+            ports = None
+    await update.message.reply_text(f"Scanning ports for {host}...")
+    try:
+        results = await scan_ports(host, ports=ports)
+        lines = [f"Port scan: {host}", ""]
+        for r in results:
+            lines.append(f"{r['port']}/{r.get('service') or '?'}: {r['status']} {r.get('latency_ms') or ''} {r.get('error') or ''}".strip())
+        await update.message.reply_text("\n".join(lines))
+    except Exception as e:
+        await update.message.reply_text(f"Port scan failed: {e}")
+
+
+async def fetch_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    tg_id = update.effective_user.id
+    if await is_lockdown_active() and not await is_admin(tg_id):
+        await update.message.reply_text("System is in emergency lockdown.")
+        return
+    allowed, reason = await check_user_access(tg_id)
+    if not allowed:
+        await update.message.reply_text(f"Access not allowed: {reason}")
+        return
+    args = context.args
+    url = " ".join(args) if args else ""
+    if not url:
+        text = update.message.text or ""
+        parts = text.split(None, 1)
+        url = parts[1].strip() if len(parts) > 1 else ""
+    if not url:
+        await update.message.reply_text("Usage: /fetch <url>")
+        return
+    from security.ssrf import pinned_fetch
+    await update.message.reply_text(f"Fetching {url}...")
+    try:
+        r, chain, err = await pinned_fetch(url, timeout=Config.RESP_TIMEOUT, max_redirects=Config.MAX_REDIRECTS)
+        if err:
+            await update.message.reply_text(f"Fetch blocked/failed: {err}")
+            return
+        text_content = r.text[:20000] if (r.headers.get("content-type", "").startswith("text") or "html" in r.headers.get("content-type", "")) else ""
+        extracted = extract_urls(text_content, base_url=str(r.url))
+        lines = []
+        lines.append("⚡ CURL-STYLE FETCH")
+        lines.append(f"URL: {url}")
+        lines.append(f"Final URL: {r.url}")
+        lines.append(f"Status: {r.status_code}")
+        lines.append(f"Content-Type: {r.headers.get('content-type')}")
+        lines.append(f"Size: {len(r.content)} bytes")
+        lines.append("")
+        lines.append(f"Redirects: {len(chain)-1}")
+        for c in chain[1:]:
+            lines.append(f"  -> {c}")
+        lines.append("")
+        lines.append("Extracted hostnames:")
+        for h in extracted.get("unique_hosts", [])[:50]:
+            lines.append(f"  - {h}")
+        lines.append("")
+        lines.append(f"Absolute HTTPS URLs: {len(extracted.get('absolute_https', []))}")
+        lines.append(f"Absolute HTTP URLs: {len(extracted.get('absolute_http', []))}")
+        lines.append("⚡ POWERED BY DEIZZEN 001")
+        await update.message.reply_text("\n".join(lines)[:4000])
+    except Exception as e:
+        await update.message.reply_text(f"Fetch failed: {e}")
+
+
+async def compare_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    tg_id = update.effective_user.id
+    allowed, reason = await check_user_access(tg_id)
+    if not allowed:
+        await update.message.reply_text(f"Access not allowed: {reason}")
+        return
+    args = context.args or []
+    if len(args) < 2:
+        await update.message.reply_text("Usage: /compare <job_id_1> <job_id_2>")
+        return
+    j1, j2 = args[0], args[1]
+    db = await get_db()
+    r1 = await db.fetchone("SELECT * FROM scan_jobs WHERE job_id=? AND user_telegram_id=?", (j1, tg_id))
+    r2 = await db.fetchone("SELECT * FROM scan_jobs WHERE job_id=? AND user_telegram_id=?", (j2, tg_id))
+    if not r1 or not r2:
+        await update.message.reply_text("One or both scans not found or not owned by you.")
+        return
+    import json as _json
+    try:
+        a = _json.loads(r1.get("result_json") or "{}")
+        b = _json.loads(r2.get("result_json") or "{}")
+    except Exception as e:
+        await update.message.reply_text(f"Could not parse scan data: {e}")
+        return
+    if not a or not b:
+        await update.message.reply_text("Scan data missing or incomplete. Cannot compare.")
+        return
+    # determine comparison type
+    if r1.get("scan_type") == "SNI_SCAN" or r2.get("scan_type") == "SNI_SCAN":
+        from intelligence.historical_comparison import compare_sni_scans
+        diff = compare_sni_scans(a, b)
+        lines = ["SNI COMPARISON", f"{j1} vs {j2}", ""]
+        for k, v in diff.items():
+            lines.append(f"{k}: {v}")
+    else:
+        from intelligence.historical_comparison import compare_host_scans
+        diff = compare_host_scans(a, b)
+        lines = ["HOST SCAN COMPARISON", f"{j1} vs {j2}", ""]
+        # summarize NEW/CHANGED/REMOVED/UNCHANGED
+        lines.append("Summary:")
+        for s in diff.get("summary", []):
+            lines.append(f"  - {s}")
+        lines.append("")
+        lines.append(f"IP changed: {diff.get('ip_changed')}")
+        if diff.get("ip_changes"):
+            lines.append(f"  {diff.get('ip_changes')}")
+        lines.append(f"DNS changed: {bool(diff.get('dns_changes'))}")
+        if diff.get("dns_changes"):
+            lines.append(f"  {diff.get('dns_changes')}")
+        lines.append(f"HTTP status changed: {diff.get('http_status_changed')}")
+        lines.append(f"Redirect changed: {diff.get('redirect_changed')}")
+        lines.append(f"Server changed: {diff.get('server_changed')}")
+        lines.append(f"CDN changed: {diff.get('cdn_changed')}")
+        lines.append(f"Tech changed: {diff.get('tech_changed')}")
+    await update.message.reply_text("\n".join(lines)[:4000])

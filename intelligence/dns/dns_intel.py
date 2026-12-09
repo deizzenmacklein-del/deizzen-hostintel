@@ -77,6 +77,11 @@ def dns_full(hostname):
         vals, ttl, err = resolve_records_ex(hostname, rtype)
         result[rtype] = {"values": vals, "ttl": ttl, "error": err}
 
+    # Null MX detection: MX "0 ." means no mail service.
+    mx_vals = result["MX"]["values"] or []
+    result["null_mx"] = any(str(v).strip().startswith("0 ") and str(v).strip().endswith(".") for v in mx_vals) or any(str(v).strip() == "0 ." for v in mx_vals)
+    result["mx_is_null"] = result["null_mx"]
+
     # PTR for resolved IPs
     ptrs = []
     for ip in (result["A"]["values"] or []) + (result["AAAA"]["values"] or []):
@@ -111,3 +116,26 @@ def resolve_ip(hostname):
         return socket.gethostbyname(hostname)
     except Exception:
         return None
+
+
+def is_null_mx(mx_values):
+    """Return True if MX list contains a null MX (RFC 7505)."""
+    if not mx_values:
+        return False
+    for v in mx_values:
+        s = str(v).strip().lower()
+        # forms: "0 ." or preference 0 with exchange "."
+        if s == "0 ." or s == "0 ." or s.startswith("0 ") and s.endswith(".") and " " in s:
+            parts = s.split()
+            if len(parts) >= 2 and parts[0] == "0" and parts[1] in (".", "."):
+                return True
+    return False
+
+
+def classify_mx(mx_values):
+    """Classify MX list: null, present, or none."""
+    if not mx_values:
+        return "NONE"
+    if is_null_mx(mx_values):
+        return "NULL_MX"
+    return "PRESENT"
