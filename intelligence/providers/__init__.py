@@ -1,0 +1,1 @@
+"""External provider intelligence adapters (optional, key-dependent)."""

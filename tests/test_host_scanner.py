@@ -29,7 +29,8 @@ async def test_scan_host_http_200(monkeypatch):
     assert scan["status"] == "SUCCESS"
     assert scan["http"]["https_status"] == 200
     report = format_host_report(scan)
-    assert "HOST SCAN REPORT" in report
+    assert "HOST INTELLIGENCE REPORT" in report
+    assert "POWERED BY DEIZZEN" in report
 
 
 async def test_scan_host_ssrf_blocked(monkeypatch):
