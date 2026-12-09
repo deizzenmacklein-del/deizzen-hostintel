@@ -12,7 +12,7 @@ Interface: Telegram Bot. Deployment: Linux VPS. Standalone project, independent 
 - WebSocket Tester (WS/WSS handshake)
 - Host Discovery & Network Intelligence (page extraction, subdomain discovery via crt.sh + DNS, recursive discovery, classification)
 - Automatic Host Intelligence Registry (horizontal table, sequential numbering, exports)
-- Continuous monitoring with outage/recovery detection
+- Continuous monitoring with outage/recovery detection and scheduled jobs
 - Multi-source intelligence (DNS, ip-api, RDAP, crt.sh)
 - Reports (TXT, PDF, CSV)
 - Backup & recovery
@@ -33,6 +33,11 @@ Python 3.12, python-telegram-bot 21.7, httpx, dnspython, reportlab, aiosqlite, c
 See CONFIGURATION_GUIDE.md. Required: TELEGRAM_BOT_TOKEN, PRIMARY_OWNER_ID.
 
 ## Testing
+
+Run automated tests:
+```
+.venv/bin/python -m pytest -q
+```
 
 Run scanners manually:
 ```

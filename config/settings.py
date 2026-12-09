@@ -85,6 +85,7 @@ class Config:
     # Monitoring
     MONITORING_DEFAULT_INTERVAL: int = _int("MONITORING_DEFAULT_INTERVAL", 3600)
     ACTIVE_USER_DAYS: int = _int("ACTIVE_USER_DAYS", 30)
+    DAILY_SUMMARY_TIME: str = os.getenv("DAILY_SUMMARY_TIME", "09:00")
 
     # Security
     RECOVERY_CODE: str = os.getenv("RECOVERY_CODE", "")

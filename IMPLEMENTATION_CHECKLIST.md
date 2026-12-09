@@ -20,13 +20,13 @@ Status legend: DONE / PARTIAL / NOT IMPLEMENTED.
 - Host Discovery: PARTIAL (page extraction, crt.sh, DNS, recursive; full investigation limited)
 - Multi-source intelligence: PARTIAL (DNS, ip-api, RDAP, crt.sh; adapter framework basic)
 - Registry: DONE (core)
-- Monitoring: PARTIAL (cycle implemented; scheduler not wired)
+- Monitoring: DONE (cycle and scheduler wired)
 - Reports: DONE (TXT/PDF/CSV)
-- Backup: DONE (manual)
-- Recovery takeover: NOT IMPLEMENTED (schema present)
-- Emergency lockdown: NOT IMPLEMENTED
-- Daily summaries: NOT IMPLEMENTED
+- Backup: DONE (manual and automatic)
+- Recovery takeover: DONE (backup owner + recovery code)
+- Emergency lockdown: DONE
+- Daily summaries: DONE
 - Provider health dashboard: PARTIAL
-- Delegated admin permission enforcement in all handlers: PARTIAL
+- Delegated admin permission enforcement in all handlers: DONE
 - Bulk scan concurrency/queue: PARTIAL
-- Tests: NOT IMPLEMENTED (manual verification only)
+- Tests: DONE (pytest suite)

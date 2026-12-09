@@ -4,6 +4,7 @@ from telegram import Update
 from telegram.ext import ContextTypes
 from bot.middleware.auth_middleware import check_user_access
 from security.auth import is_admin, has_permission
+from security.lockdown import user_actions_allowed
 from config.settings import Config
 from bot.keyboards.user_kb import user_main_menu, back_to_user_menu, scan_mode_kb, custom_scan_categories_kb
 from bot.keyboards.admin_kb import admin_main_menu, back_to_admin_menu
@@ -36,6 +37,9 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # User access check for user features
     if data.startswith("user:"):
+        if not await user_actions_allowed(tg_id):
+            await q.edit_message_text("System is in emergency lockdown.")
+            return
         allowed, reason = await check_user_access(tg_id)
         if not allowed:
             await q.edit_message_text(f"Access not allowed: {reason}")
@@ -45,6 +49,25 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data.startswith("admin:"):
         if not await is_admin(tg_id):
             await q.edit_message_text("Unauthorized.")
+            return
+        perm_map = {
+            "admin:users": "user_management",
+            "admin:admins": "system_operations",
+            "admin:security": "security_monitoring",
+            "admin:backup": "system_operations",
+            "admin:settings": "system_operations",
+            "admin:scans": "scan_management",
+            "admin:reports": "reports_analytics",
+            "admin:audit": "security_monitoring",
+            "admin:registry": "scan_management",
+        }
+        needed = None
+        for prefix, perm in perm_map.items():
+            if data == prefix or data.startswith(prefix + ":"):
+                needed = perm
+                break
+        if needed and not await has_permission(tg_id, needed):
+            await q.edit_message_text("Insufficient permissions.")
             return
 
     # Route

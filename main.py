@@ -20,7 +20,15 @@ async def post_init(app):
     db = await get_db()
     await ensure_primary_owner_record()
     await ensure_backup_owner_record()
+    from workers.scheduler import start_scheduler
+    await start_scheduler(bot=app.bot)
     logger.info("Database initialized. Primary owner: %s", Config.PRIMARY_OWNER_ID)
+
+
+async def post_shutdown(app):
+    from workers.scheduler import stop_scheduler
+    await stop_scheduler()
+    logger.info("Scheduler stopped")
 
 
 def main():
@@ -30,7 +38,7 @@ def main():
             logger.error("Config error: %s", e)
         raise SystemExit("Missing required configuration. See .env.example")
 
-    app = Application.builder().token(Config.TELEGRAM_BOT_TOKEN).post_init(post_init).build()
+    app = Application.builder().token(Config.TELEGRAM_BOT_TOKEN).post_init(post_init).post_shutdown(post_shutdown).build()
 
     # imports handlers
     from bot.handlers.start import start_command
@@ -39,7 +47,9 @@ def main():
         scan_command, sni_command, ws_command, discover_command,
         history_command, account_command, help_command, admin_command,
         approve_command, reject_command, block_command, suspend_command,
-        restore_command, backup_command,
+        restore_command, backup_command, appoint_admin_command,
+        remove_admin_command, lockdown_command, unlock_command,
+        recover_command,
     )
 
     app.add_handler(CommandHandler("start", start_command))
@@ -57,6 +67,11 @@ def main():
     app.add_handler(CommandHandler("suspend", suspend_command))
     app.add_handler(CommandHandler("restore", restore_command))
     app.add_handler(CommandHandler("backup", backup_command))
+    app.add_handler(CommandHandler("appoint_admin", appoint_admin_command))
+    app.add_handler(CommandHandler("remove_admin", remove_admin_command))
+    app.add_handler(CommandHandler("lockdown", lockdown_command))
+    app.add_handler(CommandHandler("unlock", unlock_command))
+    app.add_handler(CommandHandler("recover", recover_command))
     app.add_handler(CallbackQueryHandler(callback_router))
 
     os.makedirs(Config.LOG_DIR, exist_ok=True)

@@ -254,5 +254,61 @@ CREATE INDEX IF NOT EXISTS idx_scan_jobs_user ON scan_jobs(user_telegram_id);
 CREATE INDEX IF NOT EXISTS idx_scan_jobs_status ON scan_jobs(status);
 CREATE INDEX IF NOT EXISTS idx_registry_host ON registry_entries(host);
 CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_logs(timestamp);
-CREATE INDEX IF NOT EXISTS idx_alerts_created ON alerts(created_at);
+
+CREATE TABLE IF NOT EXISTS background_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT UNIQUE NOT NULL,
+    owner_telegram_id INTEGER NOT NULL,
+    job_type TEXT NOT NULL,
+    target TEXT,
+    payload TEXT,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    priority INTEGER NOT NULL DEFAULT 5,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 3,
+    cancel_requested INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT,
+    error TEXT,
+    result_summary TEXT
+);
+
+CREATE TABLE IF NOT EXISTS scheduler_state (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_name TEXT UNIQUE NOT NULL,
+    last_run_at TEXT,
+    next_run_at TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    details TEXT
+);
+
+CREATE TABLE IF NOT EXISTS lockdown_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    active INTEGER NOT NULL DEFAULT 0,
+    activated_by INTEGER,
+    activated_at TEXT,
+    released_by INTEGER,
+    released_at TEXT,
+    reason TEXT,
+    auto_triggered INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS system_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS recovery_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    recovery_code_used_at TEXT,
+    recovery_code_replacement_required INTEGER NOT NULL DEFAULT 0,
+    last_takeover_at TEXT,
+    last_takeover_by INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_bg_jobs_status ON background_jobs(status);
+CREATE INDEX IF NOT EXISTS idx_bg_jobs_owner ON background_jobs(owner_telegram_id);
+
 """

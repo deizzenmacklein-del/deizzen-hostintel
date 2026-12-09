@@ -4,7 +4,8 @@ import uuid
 from telegram import Update
 from telegram.ext import ContextTypes
 from bot.middleware.auth_middleware import check_user_access, rate_limit_check
-from security.auth import is_admin
+from security.auth import is_admin, has_permission
+from security.lockdown import is_lockdown_active
 from database.db import get_db, now_iso, gen_id
 from scanner.host_scanner.host_scanner import scan_host, format_host_report
 from scanner.sni_analyzer.sni_analyzer import analyze_sni, format_sni_report
@@ -25,6 +26,9 @@ def _job_id():
 
 async def scan_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
+    if await is_lockdown_active() and not await is_admin(tg_id):
+        await update.message.reply_text("System is in emergency lockdown.")
+        return
     allowed, reason = await check_user_access(tg_id)
     if not allowed:
         await update.message.reply_text(f"Access not allowed: {reason}")
@@ -141,6 +145,9 @@ async def run_bulk_scan(update, context, targets, mode, cats):
 
 async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
+    if await is_lockdown_active() and not await is_admin(tg_id):
+        await update.message.reply_text("System is in emergency lockdown.")
+        return
     allowed, reason = await check_user_access(tg_id)
     if not allowed:
         await update.message.reply_text(f"Access not allowed: {reason}")
@@ -201,6 +208,9 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def ws_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
+    if await is_lockdown_active() and not await is_admin(tg_id):
+        await update.message.reply_text("System is in emergency lockdown.")
+        return
     allowed, reason = await check_user_access(tg_id)
     if not allowed:
         await update.message.reply_text(f"Access not allowed: {reason}")
@@ -254,6 +264,9 @@ async def ws_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def discover_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
+    if await is_lockdown_active() and not await is_admin(tg_id):
+        await update.message.reply_text("System is in emergency lockdown.")
+        return
     allowed, reason = await check_user_access(tg_id)
     if not allowed:
         await update.message.reply_text(f"Access not allowed: {reason}")
@@ -409,6 +422,9 @@ async def approve_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await is_admin(tg_id):
         await update.message.reply_text("Unauthorized.")
         return
+    if not await has_permission(tg_id, "user_management"):
+        await update.message.reply_text("Insufficient permissions.")
+        return
     if not context.args:
         await update.message.reply_text("Usage: /approve <telegram_id>")
         return
@@ -416,6 +432,9 @@ async def approve_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         target = int(context.args[0])
     except ValueError:
         await update.message.reply_text("Invalid ID.")
+        return
+    if target == Config.PRIMARY_OWNER_ID:
+        await update.message.reply_text("Cannot modify primary owner.")
         return
     from security.auth import set_user_state
     await set_user_state(target, "APPROVED", actor_id=tg_id, reason="approved by admin")
@@ -431,6 +450,9 @@ async def reject_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await is_admin(tg_id):
         await update.message.reply_text("Unauthorized.")
         return
+    if not await has_permission(tg_id, "user_management"):
+        await update.message.reply_text("Insufficient permissions.")
+        return
     if not context.args:
         await update.message.reply_text("Usage: /reject <telegram_id> [reason]")
         return
@@ -438,6 +460,9 @@ async def reject_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         target = int(context.args[0])
     except ValueError:
         await update.message.reply_text("Invalid ID.")
+        return
+    if target == Config.PRIMARY_OWNER_ID:
+        await update.message.reply_text("Cannot modify primary owner.")
         return
     reason = " ".join(context.args[1:]) if len(context.args) > 1 else "rejected"
     from security.auth import set_user_state
@@ -454,6 +479,9 @@ async def block_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await is_admin(tg_id):
         await update.message.reply_text("Unauthorized.")
         return
+    if not await has_permission(tg_id, "user_management"):
+        await update.message.reply_text("Insufficient permissions.")
+        return
     if not context.args:
         await update.message.reply_text("Usage: /block <telegram_id> [reason]")
         return
@@ -461,6 +489,9 @@ async def block_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         target = int(context.args[0])
     except ValueError:
         await update.message.reply_text("Invalid ID.")
+        return
+    if target == Config.PRIMARY_OWNER_ID:
+        await update.message.reply_text("Cannot modify primary owner.")
         return
     reason = " ".join(context.args[1:]) if len(context.args) > 1 else "blocked"
     from security.auth import set_user_state
@@ -473,6 +504,9 @@ async def suspend_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await is_admin(tg_id):
         await update.message.reply_text("Unauthorized.")
         return
+    if not await has_permission(tg_id, "user_management"):
+        await update.message.reply_text("Insufficient permissions.")
+        return
     if not context.args:
         await update.message.reply_text("Usage: /suspend <telegram_id> [reason]")
         return
@@ -480,6 +514,9 @@ async def suspend_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         target = int(context.args[0])
     except ValueError:
         await update.message.reply_text("Invalid ID.")
+        return
+    if target == Config.PRIMARY_OWNER_ID:
+        await update.message.reply_text("Cannot modify primary owner.")
         return
     reason = " ".join(context.args[1:]) if len(context.args) > 1 else "suspended"
     from security.auth import set_user_state
@@ -492,6 +529,9 @@ async def restore_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await is_admin(tg_id):
         await update.message.reply_text("Unauthorized.")
         return
+    if not await has_permission(tg_id, "user_management"):
+        await update.message.reply_text("Insufficient permissions.")
+        return
     if not context.args:
         await update.message.reply_text("Usage: /restore <telegram_id>")
         return
@@ -499,6 +539,9 @@ async def restore_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         target = int(context.args[0])
     except ValueError:
         await update.message.reply_text("Invalid ID.")
+        return
+    if target == Config.PRIMARY_OWNER_ID:
+        await update.message.reply_text("Cannot modify primary owner.")
         return
     from security.auth import set_user_state
     await set_user_state(target, "APPROVED", actor_id=tg_id, reason="restored")
@@ -510,16 +553,96 @@ async def backup_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await is_admin(tg_id):
         await update.message.reply_text("Unauthorized.")
         return
-    import shutil, os
-    from config.settings import Config
-    os.makedirs(Config.BACKUP_DIR, exist_ok=True)
-    db_path = Config.DATABASE_PATH
-    fname = f"backup_{now_iso().replace(':','-')}.db"
-    dest = os.path.join(Config.BACKUP_DIR, fname)
-    try:
-        shutil.copy2(db_path, dest)
-        db = await get_db()
-        await db.insert("backups", {"filename": fname, "path": dest, "created_at": now_iso(), "size_bytes": os.path.getsize(dest), "verified": 1, "checksum": ""})
+    if not await has_permission(tg_id, "system_operations"):
+        await update.message.reply_text("Insufficient permissions.")
+        return
+    from backup.backup_manager import create_backup
+    ok, fname, err = await create_backup()
+    if ok:
         await update.message.reply_text(f"Backup created: {fname}")
-    except Exception as e:
-        await update.message.reply_text(f"Backup failed: {e}")
+    else:
+        await update.message.reply_text(f"Backup failed: {err}")
+
+
+async def appoint_admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    tg_id = update.effective_user.id
+    if not await is_admin(tg_id):
+        await update.message.reply_text("Unauthorized.")
+        return
+    if not await has_permission(tg_id, "system_operations"):
+        await update.message.reply_text("Insufficient permissions.")
+        return
+    if not context.args:
+        await update.message.reply_text("Usage: /appoint_admin <telegram_id> <perms comma-separated>")
+        return
+    try:
+        target = int(context.args[0])
+    except ValueError:
+        await update.message.reply_text("Invalid ID.")
+        return
+    perms = context.args[1].split(",") if len(context.args) > 1 else []
+    perms = [p.strip() for p in perms if p.strip()]
+    from security.auth import appoint_admin
+    ok, msg = await appoint_admin(target, perms, tg_id)
+    await update.message.reply_text(msg)
+
+
+async def remove_admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    tg_id = update.effective_user.id
+    if not await is_admin(tg_id):
+        await update.message.reply_text("Unauthorized.")
+        return
+    if not await has_permission(tg_id, "system_operations"):
+        await update.message.reply_text("Insufficient permissions.")
+        return
+    if not context.args:
+        await update.message.reply_text("Usage: /remove_admin <telegram_id>")
+        return
+    try:
+        target = int(context.args[0])
+    except ValueError:
+        await update.message.reply_text("Invalid ID.")
+        return
+    from security.auth import remove_admin
+    ok, msg = await remove_admin(target, tg_id)
+    await update.message.reply_text(msg)
+
+
+async def lockdown_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    tg_id = update.effective_user.id
+    if not await is_admin(tg_id):
+        await update.message.reply_text("Unauthorized.")
+        return
+    if not await has_permission(tg_id, "system_operations"):
+        await update.message.reply_text("Insufficient permissions.")
+        return
+    reason = " ".join(context.args) if context.args else "manual lockdown"
+    from security.lockdown import activate_lockdown
+    ok, msg = await activate_lockdown(tg_id, reason=reason, auto=False)
+    await update.message.reply_text(msg)
+
+
+async def unlock_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    tg_id = update.effective_user.id
+    if not await is_admin(tg_id):
+        await update.message.reply_text("Unauthorized.")
+        return
+    if not await has_permission(tg_id, "system_operations"):
+        await update.message.reply_text("Insufficient permissions.")
+        return
+    from security.lockdown import release_lockdown
+    ok, msg = await release_lockdown(tg_id)
+    await update.message.reply_text(msg)
+
+
+async def recover_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    tg_id = update.effective_user.id
+    if not context.args:
+        await update.message.reply_text("Usage: /recover <recovery_code>")
+        return
+    code = " ".join(context.args)
+    from security.recovery import perform_recovery
+    from telegram import Bot
+    bot = update.get_bot()
+    ok, msg = await perform_recovery(tg_id, code, bot=bot)
+    await update.message.reply_text(msg)

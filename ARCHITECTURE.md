@@ -31,3 +31,9 @@ SQLite via aiosqlite. Schema in database/schema.py. Migration to PostgreSQL poss
 - Telegram numeric ID as identity
 - Owner + delegated admin permission groups
 - SSRF protection, rate limiting, audit logs
+
+## Stabilization Updates
+
+- Background scheduler is started with the application.
+- Persistent background jobs are stored in SQLite.
+- Lockdown and recovery state are persisted.
