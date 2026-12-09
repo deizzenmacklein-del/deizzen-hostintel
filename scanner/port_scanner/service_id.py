@@ -92,6 +92,14 @@ def sanitize_banner(raw, limit=MAX_BANNER_CHARS):
     return joined[:limit]
 
 
+def _strip_control_bytes_before_decoding(raw: bytes) -> bytes:
+    """Remove C0/C1 control bytes before banner decoding so malformed banners
+    are sanitized at the byte level, not only after decoding."""
+    if not raw:
+        return b""
+    return bytes(b for b in raw if b >= 0x20 or b in (0x09, 0x0A, 0x0D))
+
+
 def _split_product(value):
     """Split 'nginx/1.24.0' into ('nginx', '1.24.0', raw)."""
     raw = (value or "").strip()
@@ -248,6 +256,8 @@ PARSERS = (parse_ssh, parse_http, parse_smtp, parse_ftp, parse_pop3, parse_imap)
 
 def identify_service(port, banner=None, tls=None):
     """Identify a service from a banner.  Never guesses from the port alone."""
+    if isinstance(banner, (bytes, bytearray)):
+        banner = _strip_control_bytes_before_decoding(banner)
     text = sanitize_banner(banner)
     result = {
         "service": None,

@@ -32,22 +32,36 @@ async def test_job_id_is_unique_and_token_free():
 
 
 async def test_port_scan_result_includes_transport_and_timestamp(monkeypatch):
+    class _FakeTransport(asyncio.Transport):
+        def close(self):
+            pass
+
+        def is_closing(self):
+            return False
+
     async def fake_resolve(host, timeout=None):
         return (True, ["93.184.216.34"], None)
 
     async def fake_open(ip, port, ssl=None, server_hostname=None):
         reader = asyncio.StreamReader()
         loop = asyncio.get_running_loop()
-        writer = asyncio.StreamWriter(None, None, None, loop=loop)
+        transport = _FakeTransport()
+        writer = asyncio.StreamWriter(transport, None, None, loop=loop)
         return reader, writer
 
-    monkeypatch.setattr("scanner.port_scanner.port_scanner.resolve_and_check_async", fake_resolve)
-    monkeypatch.setattr("scanner.port_scanner.port_scanner._open_connection", fake_open)
+    monkeypatch.setattr(
+        "scanner.port_scanner.port_scanner.resolve_and_check_async", fake_resolve
+    )
+    monkeypatch.setattr(
+        "scanner.port_scanner.port_scanner._open_connection", fake_open
+    )
 
     async def fake_read(reader, timeout, limit=2048, stop_at_line=True):
         return b"SSH-2.0-OpenSSH_8.9\r\n", False, False
 
-    monkeypatch.setattr("scanner.port_scanner.port_scanner._read_banner", fake_read)
+    monkeypatch.setattr(
+        "scanner.port_scanner.port_scanner._read_banner", fake_read
+    )
 
     res = await scan_ports("example.com", ports=[22], allowlist=[22])
     assert len(res) == 1
@@ -337,6 +351,13 @@ async def test_non_owner_admin_trigger_audit_on_cancel():
 async def test_port_scan_cooperative_cancel_stops_pending_probes():
     from scanner.port_scanner.port_scanner import scan_ports
 
+    class _FakeTransport(asyncio.Transport):
+        def close(self):
+            pass
+
+        def is_closing(self):
+            return False
+
     async def slow_resolve(host, timeout=None):
         await asyncio.sleep(0.25)
         return (True, ["93.184.216.34"], None)
@@ -345,7 +366,8 @@ async def test_port_scan_cooperative_cancel_stops_pending_probes():
         await asyncio.sleep(0.5)
         reader = asyncio.StreamReader()
         loop = asyncio.get_running_loop()
-        writer = asyncio.StreamWriter(None, None, None, loop=loop)
+        transport = _FakeTransport()
+        writer = asyncio.StreamWriter(transport, None, None, loop=loop)
         return reader, writer
 
     async def slow_read(reader, timeout, limit=2048, stop_at_line=True):
@@ -357,16 +379,30 @@ async def test_port_scan_cooperative_cancel_stops_pending_probes():
     psp.resolve_and_check_async = slow_resolve
     psp._open_connection = slow_open
     sid._read_banner = slow_read
+    sid.identify_service = lambda port, banner=None, tls=None: {
+        "service": "SSH",
+        "product": "OpenSSH",
+        "version": "8.9",
+        "protocol": "SSH",
+        "confidence": "HIGH",
+        "evidence": ["SSH identification string"],
+        "banner": banner.decode("utf-8", "replace") if isinstance(banner, bytes) else None,
+        "details": {},
+    }
 
     cancelled = asyncio.Event()
 
     def cancel_check():
         return cancelled.is_set()
 
-    task = asyncio.ensure_future(scan_ports("example.com", ports=[22, 25], allowlist=[22, 25], cancel_check=cancel_check))
+    task = asyncio.ensure_future(
+        scan_ports("example.com", ports=[22, 25], allowlist=[22, 25], cancel_check=cancel_check)
+    )
     await asyncio.sleep(0.05)
     cancelled.set()
-    done, _ = await asyncio.wait_for(asyncio.wait([task], return_when=asyncio.FIRST_COMPLETED), timeout=5)
+    done, _ = await asyncio.wait_for(
+        asyncio.wait([task], return_when=asyncio.FIRST_COMPLETED), timeout=5
+    )
     assert len(done) == 1
     ports = task.result()
     assert any(p.get("error") == "scan cancelled" for p in ports)

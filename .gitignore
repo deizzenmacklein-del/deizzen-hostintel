@@ -1,9 +1,65 @@
+# Secrets and local state
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+
+# Credentials and key material
+recovery.key
+*.recovery.key
+
+# Virtual environment and package caches
 .venv/
+venv/
+env/
+.python-version
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+pip-cache/
+
+# Test and tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Local databases and backups (keep backups out of git)
 data/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
 backups/
 logs/
-__pycache__/
-*.pyc
-*.pyo
-*.db
+
+# Build output
+build/
+dist/
+*.egg
+
+# Editor and OS files
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+
+# Internal audit reports (remove these lines if you want them published)
+REVIEW_REPORT.md
+STABILIZATION_REPORT.md
+INTELLIGENCE_UPGRADE_REPORT.md
+LIVE_TELEGRAM_HARDENING_RESULTS.md
+TELEGRAM_LIVE_VERIFICATION.md
+
+# Build output
+build/
+dist/
+*.egg
+*.log
