@@ -52,6 +52,9 @@ class Config:
     DEPLOYMENT_MODE: str = os.getenv("DEPLOYMENT_MODE", "polling")  # polling or webhook
     WEBHOOK_URL: str = os.getenv("WEBHOOK_URL", "")
     WEBHOOK_PORT: int = _int("WEBHOOK_PORT", 8443)
+    WEBHOOK_SECRET_TOKEN: str = os.getenv("WEBHOOK_SECRET_TOKEN", "")
+    # Validation forbids the bot token in the webhook path.  Webhooks authenticate
+    # with the X-Telegram-Bot-Api-Secret-Token header instead.
 
     # Database
     DATABASE_PATH: str = os.getenv("DATABASE_PATH", "data/hostintel.db")
@@ -128,6 +131,12 @@ class Config:
             errors.append("TELEGRAM_BOT_TOKEN is required")
         if not cls.PRIMARY_OWNER_ID:
             errors.append("PRIMARY_OWNER_ID is required")
+        if cls.DEPLOYMENT_MODE == "webhook" and cls.WEBHOOK_URL:
+            if not cls.WEBHOOK_SECRET_TOKEN:
+                errors.append("WEBHOOK_SECRET_TOKEN is required for webhook mode")
+            token = cls.TELEGRAM_BOT_TOKEN
+            if token and ("/" + token) in cls.WEBHOOK_URL:
+                errors.append("TELEGRAM_BOT_TOKEN must not appear in WEBHOOK_URL")
         return errors
 
     @classmethod
@@ -153,4 +162,6 @@ class Config:
             "MONITORING_DEFAULT_INTERVAL": cls.MONITORING_DEFAULT_INTERVAL,
             "ACTIVE_USER_DAYS": cls.ACTIVE_USER_DAYS,
             "LOG_LEVEL": cls.LOG_LEVEL,
+            "WEBHOOK_URL": cls.WEBHOOK_URL if cls.WEBHOOK_URL else "",
+            "WEBHOOK_PORT": cls.WEBHOOK_PORT,
         }

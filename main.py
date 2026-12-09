@@ -84,8 +84,13 @@ def main():
 
     if Config.DEPLOYMENT_MODE == "webhook" and Config.WEBHOOK_URL:
         logger.info("Starting webhook mode")
-        app.run_webhook(listen="0.0.0.0", port=Config.WEBHOOK_PORT, url_path=Config.TELEGRAM_BOT_TOKEN,
-                        webhook_url=f"{Config.WEBHOOK_URL}/{Config.TELEGRAM_BOT_TOKEN}")
+        app.run_webhook(
+            listen="0.0.0.0",
+            port=Config.WEBHOOK_PORT,
+            url_path="",
+            webhook_url=Config.WEBHOOK_URL,
+            secret_token=Config.WEBHOOK_SECRET_TOKEN or None,
+        )
     else:
         logger.info("Starting polling mode")
         app.run_polling(allowed_updates=Update.ALL_TYPES)
