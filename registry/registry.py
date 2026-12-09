@@ -1,5 +1,11 @@
-"""Automatic host intelligence registry."""
+"""Automatic host intelligence registry.
+
+The registry stores evidence.  It is never a gate for a scan: a new host is
+accepted from any qualifying live observation, and an existing host is updated
+without losing its first-seen time or its change history.
+"""
 from database.db import get_db, now_iso
+from intelligence.realtime import qualifies_for_registry, registry_payload
 
 
 async def next_registry_number():
@@ -9,59 +15,126 @@ async def next_registry_number():
     return m + 1
 
 
+async def record_history(registry_number, change_type, field_name=None, old_value=None,
+                         new_value=None):
+    db = await get_db()
+    await db.insert("registry_history", {
+        "registry_number": registry_number,
+        "change_type": change_type,
+        "field_name": field_name,
+        "old_value": None if old_value is None else str(old_value),
+        "new_value": None if new_value is None else str(new_value),
+        "changed_at": now_iso(),
+    })
+
+
+async def _record_if_changed(registry_number, change_type, field_name, new_value):
+    """Record a history note only when the latest note has a different value."""
+    if new_value is None:
+        return
+    db = await get_db()
+    row = await db.fetchone(
+        "SELECT new_value FROM registry_history WHERE registry_number=? AND "
+        "change_type=? AND field_name=? ORDER BY id DESC LIMIT 1",
+        (registry_number, change_type, field_name),
+    )
+    if row and row.get("new_value") == str(new_value):
+        return
+    await record_history(
+        registry_number, change_type, field_name,
+        row.get("new_value") if row else None, new_value,
+    )
+
+
 async def add_or_update_host(host, data):
+    """Create or update one unique host record.
+
+    Every changed field keeps its old and new value in ``registry_history``.
+    ``first_discovered`` is never overwritten.
+    """
     db = await get_db()
     existing = await db.fetchone("SELECT * FROM registry_entries WHERE host=?", (host,))
     if existing:
-        # update
-        update_data = {
-            "resolved_ip": data.get("resolved_ip", existing["resolved_ip"]),
-            "http_status": data.get("http_status", existing["http_status"]),
-            "server_tech": data.get("server_tech", existing["server_tech"]),
-            "os_indicator": data.get("os_indicator", existing["os_indicator"]),
-            "cdn_proxy": data.get("cdn_proxy", existing["cdn_proxy"]),
-            "last_verified": now_iso(),
-        }
-        if data.get("working_subdomains"):
-            update_data["working_subdomains"] = data["working_subdomains"]
+        update_data = {}
+        changes = []
+        for field in (
+            "resolved_ip", "http_status", "server_tech", "os_indicator",
+            "cdn_proxy", "working_subdomains", "status", "confidence",
+        ):
+            if field not in data:
+                continue
+            new_value = data.get(field)
+            if new_value is None or new_value == "":
+                continue
+            old_value = existing.get(field)
+            if str(old_value) == str(new_value):
+                continue
+            update_data[field] = new_value
+            changes.append((field, old_value, new_value))
+        update_data["last_verified"] = now_iso()
         await db.update("registry_entries", update_data, "host=?", (host,))
-        # record history
-        await db.insert("registry_history", {
-            "registry_number": existing["registry_number"],
-            "change_type": "UPDATED",
-            "field_name": "reverified",
-            "old_value": None,
-            "new_value": now_iso(),
-            "changed_at": now_iso(),
-        })
+        for field, old_value, new_value in changes:
+            await record_history(
+                existing["registry_number"], "UPDATED", field, old_value, new_value
+            )
+        await record_history(
+            existing["registry_number"], "REVERIFIED", "last_verified",
+            existing.get("last_verified"), update_data["last_verified"],
+        )
         return existing["registry_number"], False
-    # new entry
+
     num = await next_registry_number()
-    await db.insert("registry_entries", {
-        "registry_number": num,
-        "host": host,
-        "resolved_ip": data.get("resolved_ip"),
-        "http_status": data.get("http_status"),
-        "server_tech": data.get("server_tech"),
-        "os_indicator": data.get("os_indicator"),
-        "cdn_proxy": data.get("cdn_proxy"),
-        "working_subdomains": data.get("working_subdomains"),
-        "discovery_source": data.get("discovery_source"),
-        "first_discovered": now_iso(),
-        "last_verified": now_iso(),
-        "monitoring_enabled": 0,
-        "status": "ACTIVE",
-        "confidence": data.get("confidence", "UNKNOWN"),
-    })
-    await db.insert("registry_history", {
-        "registry_number": num,
-        "change_type": "CREATED",
-        "field_name": "host",
-        "old_value": None,
-        "new_value": host,
-        "changed_at": now_iso(),
-    })
+    try:
+        await db.insert("registry_entries", {
+            "registry_number": num,
+            "host": host,
+            "resolved_ip": data.get("resolved_ip"),
+            "http_status": data.get("http_status"),
+            "server_tech": data.get("server_tech"),
+            "os_indicator": data.get("os_indicator"),
+            "cdn_proxy": data.get("cdn_proxy"),
+            "working_subdomains": data.get("working_subdomains"),
+            "discovery_source": data.get("discovery_source"),
+            "first_discovered": now_iso(),
+            "last_verified": now_iso(),
+            "monitoring_enabled": 0,
+            "status": data.get("status") or "ACTIVE",
+            "confidence": data.get("confidence", "UNKNOWN"),
+        })
+    except Exception:
+        # A concurrent scan may have inserted the same unique host first.
+        existing = await db.fetchone("SELECT * FROM registry_entries WHERE host=?", (host,))
+        if not existing:
+            raise
+        return existing["registry_number"], False
+    await record_history(num, "CREATED", "host", None, host)
+    for field in ("resolved_ip", "http_status", "server_tech", "cdn_proxy"):
+        if data.get(field) not in (None, ""):
+            await record_history(num, "CREATED", field, None, data.get(field))
     return num, True
+
+
+async def update_from_scan(scan, source="live_scan"):
+    """Register a qualifying live scan, or update the existing unique record.
+
+    Returns ``(registry_number, is_new, reason)``.  A failed or blocked target
+    returns ``(None, False, reason)`` and is not registered.
+    """
+    ok, reason = qualifies_for_registry(scan)
+    if not ok:
+        return None, False, reason
+    host = scan.get("host")
+    payload = registry_payload(scan, source=source)
+    number, is_new = await add_or_update_host(host, payload)
+    dnssec = (scan.get("dnssec") or (scan.get("dns") or {}).get("dnssec") or {})
+    await _record_if_changed(number, "DNSSEC", "status", dnssec.get("status"))
+    ports = scan.get("ports") if isinstance(scan.get("ports"), list) else None
+    if ports is not None:
+        open_ports = sorted(p.get("port") for p in ports if p.get("status") == "OPEN")
+        await _record_if_changed(number, "PORT_SCAN", "open_ports", f"open={open_ports}")
+    dns_state = (scan.get("dns_state") or {}).get("state")
+    await _record_if_changed(number, "DNS_STATE", "state", dns_state)
+    return number, is_new, reason
 
 
 async def get_registry_page(page=1, per_page=10, filter_status=None):
@@ -75,14 +148,21 @@ async def get_registry_page(page=1, per_page=10, filter_status=None):
     q += " ORDER BY registry_number ASC LIMIT ? OFFSET ?"
     params += [per_page, offset]
     rows = await db.fetchall(q, tuple(params))
-    total_row = await db.fetchone("SELECT COUNT(*) as c FROM registry_entries" + (" WHERE status=?" if filter_status else ""), tuple([filter_status] if filter_status else ()))
+    total_row = await db.fetchone(
+        "SELECT COUNT(*) as c FROM registry_entries"
+        + (" WHERE status=?" if filter_status else ""),
+        tuple([filter_status] if filter_status else ()),
+    )
     total = total_row["c"] if total_row else 0
     return rows, total
 
 
 async def search_registry(query):
     db = await get_db()
-    q = "SELECT * FROM registry_entries WHERE host LIKE ? OR resolved_ip LIKE ? ORDER BY registry_number ASC"
+    q = (
+        "SELECT * FROM registry_entries WHERE host LIKE ? OR resolved_ip LIKE ? "
+        "ORDER BY registry_number ASC"
+    )
     like = f"%{query}%"
     return await db.fetchall(q, (like, like))
 
@@ -90,10 +170,27 @@ async def search_registry(query):
 async def get_registry_entry(registry_number=None, host=None):
     db = await get_db()
     if registry_number is not None:
-        return await db.fetchone("SELECT * FROM registry_entries WHERE registry_number=?", (registry_number,))
+        return await db.fetchone(
+            "SELECT * FROM registry_entries WHERE registry_number=?", (registry_number,)
+        )
     if host:
         return await db.fetchone("SELECT * FROM registry_entries WHERE host=?", (host,))
     return None
+
+
+async def get_registry_history(host, limit=20):
+    """Change history for a host, newest first."""
+    db = await get_db()
+    entry = await db.fetchone(
+        "SELECT registry_number FROM registry_entries WHERE host=?", (host,)
+    )
+    if not entry:
+        return []
+    return await db.fetchall(
+        "SELECT change_type, field_name, old_value, new_value, changed_at "
+        "FROM registry_history WHERE registry_number=? ORDER BY id DESC LIMIT ?",
+        (entry["registry_number"], limit),
+    )
 
 
 async def toggle_monitoring(host, enabled, interval=None):
@@ -102,10 +199,14 @@ async def toggle_monitoring(host, enabled, interval=None):
     if interval is not None:
         data["monitoring_interval"] = interval
     await db.update("registry_entries", data, "host=?", (host,))
-    # monitoring_config
     existing = await db.fetchone("SELECT * FROM monitoring_config WHERE host=?", (host,))
     if existing:
-        await db.update("monitoring_config", {"enabled": 1 if enabled else 0, **({"interval_seconds": interval} if interval else {})}, "host=?", (host,))
+        await db.update(
+            "monitoring_config",
+            {"enabled": 1 if enabled else 0, **({"interval_seconds": interval} if interval else {})},
+            "host=?",
+            (host,),
+        )
     else:
         await db.insert("monitoring_config", {
             "host": host,
@@ -123,7 +224,8 @@ async def remove_from_monitoring(host):
 async def export_registry_csv():
     db = await get_db()
     rows = await db.fetchall("SELECT * FROM registry_entries ORDER BY registry_number ASC")
-    import csv, io
+    import csv
+    import io
     if not rows:
         return ""
     buf = io.StringIO()

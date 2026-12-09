@@ -1,7 +1,9 @@
 """Host scanner engine."""
 import asyncio
+import inspect
 import ssl
 import socket
+import threading
 import time
 import re
 from urllib.parse import urlparse, urljoin
@@ -9,6 +11,14 @@ from config.settings import Config
 from intelligence.dns.dns_intel import dns_full
 from intelligence.ip_intelligence.ip_intel import ip_lookup_basic, rdap_lookup, classify_ip
 from intelligence.cdn_detection.cdn import detect_cdn, detect_server_tech
+from intelligence.realtime import (
+    assess_freshness,
+    classify_dns_state,
+    domain_registration,
+    format_realtime_lines,
+    summarize_providers,
+    validate_target,
+)
 from security.ssrf import is_private_ip
 
 
@@ -85,28 +95,89 @@ def _measure_connection(host, port, scheme):
 
 
 async def scan_host(target, mode="auto", options=None):
-    """Perform a full host scan. Returns dict with sections."""
+    """Perform a full host scan with fresh direct checks.
+
+    The registry is not consulted and a cached result is never returned as a
+    new scan.  Every section records its own observation time.
+    """
+    started_at = _now()
     result = {
         "target": target,
-        "timestamp": _now(),
+        "timestamp": started_at,
+        "started_at": started_at,
+        "data_class": "LIVE RESULT",
+        "scan_mode": "FRESH DIRECT CHECKS",
         "errors": [],
         "status": "SUCCESS",
         "coverage": {},
     }
     options = options or {}
+    ok, validated_host, target_error = validate_target(target)
+    if not ok:
+        result["status"] = "ERROR"
+        result["errors"].append(f"Invalid target: {target_error}")
+        result["coverage"]["dns"] = "NOT TESTED"
+        result["completed_at"] = _now()
+        result["freshness"] = assess_freshness(result)
+        return result
     url, host, parsed = normalize_target(target)
-    result["host"] = host
+    result["host"] = host or validated_host
 
-    # DNS
+    # DNS (fresh direct queries, every record carries its query time)
     dns_result = None
     if mode in ("auto",) or (options and options.get("dns")):
+        cancel_event = threading.Event()
         try:
-            dns_result = await asyncio.to_thread(dns_full, host)
+            if _dns_accepts_cancel():
+                dns_result = await asyncio.to_thread(
+                    dns_full, host, cancel_check=cancel_event.is_set
+                )
+            else:
+                dns_result = await asyncio.to_thread(dns_full, host)
+        except asyncio.CancelledError:
+            # The worker thread cannot be killed.  It stops between bounded
+            # DNS queries, and the caller stops waiting immediately.
+            cancel_event.set()
+            result["status"] = "CANCELLED"
+            result["errors"].append("DNS work cancelled")
+            result["completed_at"] = _now()
+            result["freshness"] = assess_freshness(result)
+            raise
         except Exception as e:
-            dns_result = {"error": str(e)}
+            dns_result = {"error": str(e), "observed_at": _now()}
             result["errors"].append(f"DNS: {e}")
     result["dns"] = dns_result
     result["coverage"]["dns"] = "COMPLETED" if dns_result and not dns_result.get("error") else "PARTIALLY COMPLETED"
+
+    # Domain registration is reported only when RDAP confirms a record.
+    registration = None
+    if host:
+        try:
+            registration = await domain_registration(host)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            registration = {
+                "status": "LOOKUP FAILED",
+                "source": "RDAP (rdap.org)",
+                "error": str(e)[:160],
+                "observed_at": _now(),
+            }
+    result["registration"] = registration
+    result["coverage"]["registration"] = (
+        registration.get("status") if registration else "NOT TESTED"
+    )
+
+    # DNSSEC result (separate status; records alone never prove validation).
+    dnssec = (dns_result or {}).get("dnssec") if isinstance(dns_result, dict) else None
+    result["dnssec"] = dnssec
+    if dnssec:
+        result["coverage"]["dnssec"] = (
+            "COMPLETED" if dnssec.get("status") and dnssec.get("status") != "DNSSEC INDETERMINATE"
+            else "PARTIALLY COMPLETED"
+        )
+    else:
+        result["coverage"]["dnssec"] = "NOT TESTED"
 
     # Determine IP
     ip = None
@@ -127,6 +198,11 @@ async def scan_host(target, mode="auto", options=None):
         result["errors"].append("Private/blocked IP - scan aborted for safety")
         result["status"] = "ERROR"
         result["coverage"]["ip_intelligence"] = "NOT APPLICABLE"
+        result["dns_state"] = classify_dns_state(
+            result.get("dns"), None, registration, None, hostname=host
+        )
+        result["completed_at"] = _now()
+        result["freshness"] = assess_freshness(result)
         return result
 
     # HTTP/HTTPS analysis
@@ -174,18 +250,59 @@ async def scan_host(target, mode="auto", options=None):
     result["coverage"]["cdn"] = "COMPLETED" if result["cdn"].get("provider") else "PARTIALLY COMPLETED"
     result["coverage"]["tls"] = "NOT APPLICABLE (use /sni)"
     result["coverage"]["subdomains"] = "NOT TESTED"
+
+    # Controlled port/service identification (only when asked).
+    result["ports"] = None
+    if options and options.get("ports"):
+        try:
+            from scanner.port_scanner.port_scanner import scan_ports
+            wanted = options.get("ports")
+            result["ports"] = await scan_ports(
+                host, ports=wanted if isinstance(wanted, list) else None
+            )
+            result["coverage"]["ports"] = "COMPLETED"
+        except Exception as e:
+            result["ports"] = {"error": str(e)[:200]}
+            result["coverage"]["ports"] = "FAILED"
+    else:
+        result["coverage"]["ports"] = "NOT TESTED (allowlisted, on request)"
     result["coverage"]["reputation"] = "UNAVAILABLE (provider keys missing)" if not _has_reputation_keys() else "PARTIALLY COMPLETED"
     result["coverage"]["performance"] = "COMPLETED" if http_result and http_result.get("response_time_ms") is not None else "PARTIALLY COMPLETED"
     result["providers"] = None
+    result["provider_summary"] = None
     if options and options.get("providers"):
         try:
             from intelligence.providers.provider_intel import provider_intel_bundle
             result["providers"] = await provider_intel_bundle(host, ip)
-            result["coverage"]["reputation"] = "PARTIALLY COMPLETED"
+            result["provider_summary"] = summarize_providers(result["providers"])
+            result["coverage"]["reputation"] = result["provider_summary"]["source_status"]
         except Exception as e:
             result["providers"] = {"error": str(e)}
+            result["coverage"]["reputation"] = "FAILED"
 
+    # One honest DNS / reachability state for this live observation.
+    result["dns_state"] = classify_dns_state(
+        result.get("dns"), result.get("http"), registration, result.get("ports"),
+        hostname=host,
+    )
+    result["coverage"]["dns_state"] = result["dns_state"]["state"]
+    if (
+        result.get("status") == "SUCCESS"
+        and not (result["dns_state"].get("flags") or {}).get("application_responding")
+    ):
+        # DNS evidence exists, but no application answered.  This is not a
+        # complete live picture, so the overall status is PARTIAL.
+        result["status"] = "PARTIAL"
+    result["completed_at"] = _now()
+    result["freshness"] = assess_freshness(result)
     return result
+
+
+def _dns_accepts_cancel():
+    try:
+        return "cancel_check" in inspect.signature(dns_full).parameters
+    except Exception:
+        return False
 
 
 def _has_reputation_keys():
@@ -217,6 +334,7 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
         "protocol_version": None,
         "timings": {},
         "body_snippet": None,
+        "observed_at": None,
         "errors": [],
     }
     parsed = parsed or urlparse(original_target if "://" in (original_target or "") else "")
@@ -384,6 +502,7 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
         result["timings"] = {"error": str(e)}
 
     # body snippet already set; ensure server tech gets it
+    result["observed_at"] = _now()
     return result
 
 
@@ -395,6 +514,7 @@ def format_host_report(scan):
     lines.append(f"Target: {scan.get('target')}")
     lines.append(f"Host: {scan.get('host')}")
     lines.append(f"Timestamp: {scan.get('timestamp')}")
+    lines.extend(format_realtime_lines(scan))
     lines.append("")
     # Part 1 Executive Summary
     lines.append("--- PART 1: EXECUTIVE SUMMARY ---")
@@ -412,6 +532,13 @@ def format_host_report(scan):
     lines.append(f"ASN: {ipi.get('asn')}")
     st = scan.get("server_tech") or {}
     lines.append(f"Technologies: {st.get('technologies')}")
+    registration = scan.get("registration") or {}
+    if registration:
+        lines.append(
+            f"Registration: {registration.get('status')}  "
+            f"registrar: {registration.get('registrar')}  "
+            f"registered: {registration.get('registered_at')}"
+        )
     if scan.get("errors"):
         lines.append("Critical warnings:")
         for e in scan.get("errors", []):
@@ -428,6 +555,10 @@ def format_host_report(scan):
     rc = dns.get("resolver_comparison")
     if rc:
         lines.append(f"Resolver comparison: consistent={rc.get('consistent')}")
+    if dns.get("dnssec"):
+        from intelligence.dns.dnssec import format_dnssec_lines
+        lines.append("")
+        lines.extend(format_dnssec_lines(dns["dnssec"]))
     lines.append("")
     # Part 3 IP/Network
     lines.append("--- PART 3: IP, ASN & NETWORK INTELLIGENCE ---")
@@ -492,7 +623,24 @@ def format_host_report(scan):
     lines.append("")
     # Part 10 Ports
     lines.append("--- PART 10: PORT & SERVICE RESULTS ---")
-    lines.append("Port scanning not performed by default (allowlist required).")
+    ports = scan.get("ports")
+    if isinstance(ports, list) and ports:
+        from scanner.port_scanner.port_scanner import (
+            format_port_lines, summarize_port_results,
+        )
+        psum = summarize_port_results(ports)
+        lines.append(
+            f"Ports tested: {psum['tested']}  Open: {psum['open']}  "
+            f"Identified: {psum['identified']}"
+        )
+        lines.append(f"Open ports: {psum['open_ports']}")
+        lines.append(f"Open but not identified: {psum['not_identified_open']}")
+        lines.extend(format_port_lines(ports))
+        lines.append("Note: an open port is not proof of a vulnerable service.")
+    elif isinstance(ports, dict) and ports.get("error"):
+        lines.append(f"Port diagnostics failed: {ports.get('error')}")
+    else:
+        lines.append("Port scanning not performed by default (allowlist required). Use /ports.")
     lines.append("")
     # Part 11 Security/Reputation
     lines.append("--- PART 11: SECURITY & REPUTATION ---")
@@ -510,7 +658,22 @@ def format_host_report(scan):
     # Part 13 Sources/Coverage
     lines.append("--- PART 13: SOURCES, EVIDENCE & LIMITATIONS ---")
     lines.append(f"Coverage: {scan.get('coverage')}")
+    provider_summary = scan.get("provider_summary") or {}
+    if provider_summary:
+        lines.append(
+            f"Provider status: {provider_summary.get('source_status')} "
+            f"(completed={provider_summary.get('completed')}, "
+            f"unavailable={provider_summary.get('unavailable')})"
+        )
+        for row in provider_summary.get("providers", [])[:8]:
+            lines.append(
+                f"  - {row.get('provider')}: {row.get('status')} "
+                f"observed={row.get('observed_at')} error={row.get('error')}"
+            )
+        lines.append(provider_summary.get("note"))
     lines.append("Sources: DNS (dnspython), ip-api.com, RDAP (rdap.org), direct HTTP/TLS.")
+    lines.append("DNSSEC: local chain check from the IANA root trust anchors; AD flag is resolver-reported.")
+    lines.append("Ports: allowlisted ports only; read-only banner and HTTP HEAD identification.")
     lines.append("Limitations: approximate geolocation; origin IP uncertainty behind CDN.")
     lines.append("")
     lines.append("⚡ POWERED BY DEIZZEN 001")

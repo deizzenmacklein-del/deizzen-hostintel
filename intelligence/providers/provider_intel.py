@@ -130,7 +130,13 @@ async def securitytrails_lookup(domain):
 
 
 async def provider_intel_bundle(target_host, ip):
-    """Run all available providers (best-effort)."""
+    """Run all available providers (best-effort).
+
+    Each result gets its own observation time.  A provider answer that
+    contradicts the direct address observation is marked as a conflict; the
+    direct observation stays primary.
+    """
+    from datetime import datetime, timezone
     bundle = {}
     bundle["ipinfo"] = await ipinfo_lookup(ip) if ip else {"provider": "ipinfo", "status": "NOT APPLICABLE"}
     bundle["abuseipdb"] = await abuseipdb_lookup(ip) if ip else {"provider": "abuseipdb", "status": "NOT APPLICABLE"}
@@ -138,6 +144,17 @@ async def provider_intel_bundle(target_host, ip):
     bundle["virustotal"] = await virustotal_lookup(target_host)
     bundle["securitytrails"] = await securitytrails_lookup(target_host)
     for name, res in bundle.items():
+        if not isinstance(res, dict):
+            continue
+        res.setdefault("observed_at", datetime.now(timezone.utc).isoformat())
+        res.setdefault("stale", False)
+        data = res.get("data") or {}
+        reported_ip = None
+        if isinstance(data, dict):
+            reported_ip = data.get("ip") or (data.get("data") or {}).get("ipAddress")
+        res["conflict"] = bool(ip and reported_ip and reported_ip != ip)
+        if res["conflict"]:
+            res["conflict_detail"] = f"provider reported {reported_ip}, direct observation {ip}"
         try:
             record_source(name, (res or {}).get("status", "UNKNOWN"), (res or {}).get("error"))
         except Exception:

@@ -13,7 +13,7 @@ from scanner.websocket_tester.websocket_tester import test_websocket, format_ws_
 from discovery.recursive_discovery.recursive_discovery import recursive_discover
 from discovery.subdomain_discovery.subdomain_discovery import discover_subdomains
 from discovery.classification.classification import classify_host
-from registry.registry import add_or_update_host
+from registry.registry import add_or_update_host, update_from_scan
 from reports.reports import text_to_pdf, txt_bytes
 from config.settings import Config
 from bot.scan_cache import store_scan
@@ -21,6 +21,7 @@ from bot.handlers.scan_nav import exec_summary
 from bot.keyboards.scan_nav_kb import scan_result_menu
 from scanner.port_scanner.port_scanner import scan_ports
 from intelligence.url_intelligence.url_extractor import extract_urls
+from intelligence.realtime import DATA_HISTORICAL, assess_freshness
 
 logger = logging.getLogger(__name__)
 
@@ -116,25 +117,26 @@ async def run_single_scan(update, context, target, mode, cats):
             "scanned_at": now_iso(),
         })
         await db.update("scan_jobs", {"status": "COMPLETED", "finished_at": now_iso(), "result_summary": report[:500]}, "job_id=?", (job_id,))
-        http_status = http.get("https_status") or http.get("http_status")
-        if http_status == 200:
-            host = scan.get("host")
-            await add_or_update_host(host, {
-                "resolved_ip": scan.get("ip"),
-                "http_status": http_status,
-                "server_tech": str((scan.get("server_tech") or {}).get("technologies")),
-                "os_indicator": scan.get("os_indicator"),
-                "cdn_proxy": str((scan.get("cdn") or {}).get("provider")),
-                "discovery_source": "host_scan",
-                "confidence": "VERIFIED",
-            })
+        # Real-time registry update: any qualifying live observation, not only
+        # HTTP 200.  A 403 or a DNS answer is still a real host.
+        registry_note = ""
+        try:
+            number, is_new, reason = await update_from_scan(scan, source="host_scan")
+            if number is not None:
+                registry_note = (
+                    f"\nRegistry: {'NEW' if is_new else 'UPDATED'} host #{number} ({reason})"
+                )
+            else:
+                registry_note = f"\nRegistry: not registered ({reason})"
+        except Exception as e:
+            logger.error("registry update failed: %s", e)
         store_scan(job_id, "HOST_SCAN", scan, report, summary=exec_summary(scan), user_id=tg_id)
         try:
             import json as _json
             await db.update("scan_jobs", {"result_json": _json.dumps(scan)}, "job_id=?", (job_id,))
         except Exception as e:
             logger.error("result_json store failed: %s", e)
-        await msg.edit_text(exec_summary(scan), reply_markup=scan_result_menu(job_id))
+        await msg.edit_text(exec_summary(scan) + registry_note, reply_markup=scan_result_menu(job_id))
         try:
             pdf = text_to_pdf("Host Scan Report", report)
             await update.message.reply_document(document=pdf, filename=f"{job_id}.pdf")
@@ -351,7 +353,7 @@ async def discover_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 except Exception:
                     continue
             cls = classify_host(h, domain)
-            if status == 200:
+            if status is not None:
                 num, is_new = await add_or_update_host(h, {
                     "http_status": status,
                     "discovery_source": "discovery",
@@ -423,7 +425,8 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = (
         "Commands:\n"
         "/start - start bot\n"
-        "/scan <target> - run host scan\n"
+        "/scan <target> - run host scan (includes DNSSEC)\n"
+        "/ports <host> [ports] - allowlisted port & service identification\n"
         "/sni <target> [dest_ip] - SNI analysis\n"
         "/ws <endpoint> - WebSocket test\n"
         "/discover <target> - host discovery\n"
@@ -692,24 +695,99 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not target:
         await update.message.reply_text("Usage: /ports <host> [ports comma-separated]")
         return
-    # optional ports
-    ports = None
     host = target
+    ports = None
     if " " in target:
         host, ports_str = target.split(None, 1)
         try:
             ports = [int(p.strip()) for p in ports_str.split(",") if p.strip()]
         except ValueError:
             ports = None
-    await update.message.reply_text(f"Scanning ports for {host}...")
+    if "://" in host:
+        from urllib.parse import urlparse
+        parsed_target = urlparse(host)
+        host = parsed_target.hostname or host
+    else:
+        host = host.split("/")[0]
+    if not host or any(ord(ch) < 32 or ch == " " for ch in host):
+        await update.message.reply_text("Invalid host. Use a hostname or IP address.")
+        return
+    if ports is not None and any(p < 1 or p > 65535 for p in ports):
+        await update.message.reply_text("Invalid port number. Use 1-65535.")
+        return
+
+    from scanner.port_scanner.port_scanner import (
+        configured_allowlist, format_port_report, summarize_port_results,
+    )
+    allowlist = configured_allowlist()
+    rejected = [p for p in (ports or []) if p not in allowlist]
+    if rejected:
+        await update.message.reply_text(
+            f"These ports are not in the allowlist and will not be probed: {rejected}"
+        )
+
+    job_id = _job_id()
+    db = await get_db()
+    await db.insert("scan_jobs", {
+        "job_id": job_id, "user_telegram_id": tg_id, "scan_type": "PORT_SCAN",
+        "target": host, "status": "RUNNING", "mode": "allowlist",
+        "created_at": now_iso(), "started_at": now_iso(),
+    })
+    msg = await update.message.reply_text(
+        f"Running allowlisted port and service diagnostics for {host}... (job {job_id})"
+    )
     try:
         results = await scan_ports(host, ports=ports)
-        lines = [f"Port scan: {host}", ""]
-        for r in results:
-            lines.append(f"{r['port']}/{r.get('service') or '?'}: {r['status']} {r.get('latency_ms') or ''} {r.get('error') or ''}".strip())
-        await update.message.reply_text("\n".join(lines))
+        started_at = now_iso()
+        scan = {
+            "host": host,
+            "target": host,
+            "timestamp": started_at,
+            "started_at": started_at,
+            "completed_at": now_iso(),
+            "data_class": "LIVE RESULT",
+            "scan_mode": "FRESH DIRECT CHECKS",
+            "ports": results,
+            "allowlist": allowlist,
+            "summary": summarize_port_results(results),
+        }
+        scan["freshness"] = assess_freshness(scan)
+        scan["dns_state"] = {
+            "state": "PORT EVIDENCE ONLY",
+            "detail": "this job tested allowlisted ports; it did not run DNS or HTTP analysis",
+            "application_state": (
+                f"OPEN ALLOWLISTED PORT(S): {scan['summary']['open_ports']}"
+                if scan["summary"]["open_ports"] else "NO OPEN ALLOWLISTED PORT"
+            ),
+        }
+        report = format_port_report(host, results, allowlist)
+        summary = exec_summary(scan)
+        await db.update("scan_jobs", {
+            "status": "COMPLETED", "finished_at": now_iso(),
+            "result_summary": report[:500],
+        }, "job_id=?", (job_id,))
+        store_scan(job_id, "PORT_SCAN", scan, report, summary=summary, user_id=tg_id)
+        try:
+            import json as _json
+            await db.update("scan_jobs", {"result_json": _json.dumps(scan)}, "job_id=?", (job_id,))
+        except Exception as e:
+            logger.error("result_json store failed: %s", e)
+        await msg.edit_text(summary[:4000], reply_markup=scan_result_menu(job_id, "PORT_SCAN"))
+        # Real-time registry update from port evidence too.
+        try:
+            await update_from_scan(scan, source="port_scan")
+        except Exception as e:
+            logger.error("registry port update failed: %s", e)
+        try:
+            pdf = text_to_pdf("Port & Service Report", report)
+            await update.message.reply_document(document=pdf, filename=f"{job_id}.pdf")
+            await update.message.reply_document(document=txt_bytes(report), filename=f"{job_id}.txt")
+        except Exception as e:
+            logger.error("file send failed: %s", e)
     except Exception as e:
-        await update.message.reply_text(f"Port scan failed: {e}")
+        logger.exception("ports failed")
+        await db.update("scan_jobs", {"status": "FAILED", "finished_at": now_iso(), "error": str(e)[:300]}, "job_id=?", (job_id,))
+        await msg.edit_text(f"Port diagnostics failed: {e}")
 
 
 async def fetch_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -794,13 +872,13 @@ async def compare_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if r1.get("scan_type") == "SNI_SCAN" or r2.get("scan_type") == "SNI_SCAN":
         from intelligence.historical_comparison import compare_sni_scans
         diff = compare_sni_scans(a, b)
-        lines = ["SNI COMPARISON", f"{j1} vs {j2}", ""]
+        lines = ["SNI COMPARISON", f"{j1} vs {j2}", f"Data class: {DATA_HISTORICAL}", ""]
         for k, v in diff.items():
             lines.append(f"{k}: {v}")
     else:
         from intelligence.historical_comparison import compare_host_scans
         diff = compare_host_scans(a, b)
-        lines = ["HOST SCAN COMPARISON", f"{j1} vs {j2}", ""]
+        lines = ["HOST SCAN COMPARISON", f"{j1} vs {j2}", f"Data class: {DATA_HISTORICAL}", ""]
         # summarize NEW/CHANGED/REMOVED/UNCHANGED
         lines.append("Summary:")
         for s in diff.get("summary", []):
@@ -817,4 +895,12 @@ async def compare_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         lines.append(f"Server changed: {diff.get('server_changed')}")
         lines.append(f"CDN changed: {diff.get('cdn_changed')}")
         lines.append(f"Tech changed: {diff.get('tech_changed')}")
+        lines.append(f"DNSSEC changed: {diff.get('dnssec_changed')}")
+        if diff.get("dnssec_changed"):
+            lines.append(f"  {diff.get('dnssec')}")
+        port_changes = diff.get("port_changes") or {}
+        if port_changes:
+            lines.append(f"Ports opened: {port_changes.get('opened')}")
+            lines.append(f"Ports closed: {port_changes.get('closed')}")
+            lines.append(f"Services changed: {port_changes.get('services_changed')}")
     await update.message.reply_text("\n".join(lines)[:4000])

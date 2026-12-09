@@ -10,10 +10,14 @@ import socket
 from config.settings import Config
 
 
-def _resolver(servers=None):
+def _resolver(servers=None, timeout=None):
     r = dns.resolver.Resolver()
-    r.timeout = Config.CONN_TIMEOUT
-    r.lifetime = Config.RESP_TIMEOUT
+    if timeout is not None:
+        r.timeout = timeout
+        r.lifetime = max(timeout + 1, timeout)
+    else:
+        r.timeout = Config.CONN_TIMEOUT
+        r.lifetime = Config.RESP_TIMEOUT
     if servers:
         r.nameservers = servers
     return r
@@ -25,10 +29,10 @@ def resolve_records(hostname, rtype, servers=None):
     return vals, err
 
 
-def resolve_records_ex(hostname, rtype, servers=None):
+def resolve_records_ex(hostname, rtype, servers=None, timeout=None):
     """Extended resolve. Returns (values, ttl, error)."""
     try:
-        r = _resolver(servers)
+        r = _resolver(servers, timeout=timeout)
     except TypeError:
         r = _resolver()
         if servers:
@@ -49,6 +53,8 @@ def resolve_records_ex(hostname, rtype, servers=None):
         return [], None, "NXDOMAIN"
     except dns.resolver.NoAnswer:
         return [], None, "NO_ANSWER"
+    except dns.resolver.NoNameservers:
+        return [], None, "SERVFAIL"
     except dns.exception.Timeout:
         return [], None, "TIMEOUT"
     except Exception as e:
@@ -69,13 +75,26 @@ def resolve_ptr(ip):
             return [], str(e)
 
 
-def dns_full(hostname):
-    """Comprehensive DNS intelligence for a hostname."""
+def dns_full(hostname, cancel_check=None):
+    """Comprehensive DNS intelligence for a hostname.
+
+    Every record carries its real query time and TTL.  TTL values are reported
+    as the resolver returned them; they are not a promise about cache age.
+    """
     result = {}
     record_types = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA"]
     for rtype in record_types:
+        queried_at = __import__("datetime").datetime.now(
+            __import__("datetime").timezone.utc
+        ).isoformat()
         vals, ttl, err = resolve_records_ex(hostname, rtype)
-        result[rtype] = {"values": vals, "ttl": ttl, "error": err}
+        result[rtype] = {
+            "values": vals,
+            "ttl": ttl,
+            "ttl_source": "resolver answer" if ttl is not None else None,
+            "error": err,
+            "queried_at": queried_at,
+        }
 
     # Null MX detection: MX "0 ." means no mail service.
     mx_vals = result["MX"]["values"] or []
@@ -95,18 +114,71 @@ def dns_full(hostname):
     result["ipv4"] = a
     result["ipv6"] = aaaa
     result["timestamp"] = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
+    result["observed_at"] = result["timestamp"]
 
-    # Resolver comparison: default vs google (best-effort)
+    # Resolver comparison: default, Google and Cloudflare (best-effort).
+    # A resolver error is INCONCLUSIVE, never a disagreement.
     try:
-        vals_default, _, _ = resolve_records_ex(hostname, "A")
-        vals_google, _, _ = resolve_records_ex(hostname, "A", servers=["8.8.8.8"])
+        checks = []
+        for label, servers in (
+            ("default", None),
+            ("google", ["8.8.8.8"]),
+            ("cloudflare", ["1.1.1.1"]),
+        ):
+            vals, _, err = resolve_records_ex(hostname, "A", servers=servers, timeout=2)
+            checks.append({
+                "resolver": label,
+                "values": sorted(vals or []),
+                "error": err,
+                "observed_at": __import__("datetime").datetime.now(
+                    __import__("datetime").timezone.utc
+                ).isoformat(),
+            })
+        successful = [c for c in checks if c["error"] is None]
+        if len(successful) >= 2:
+            first = successful[0]["values"]
+            consistent = all(c["values"] == first for c in successful[1:])
+            comparison_status = "CONSISTENT" if consistent else "DISAGREEMENT"
+        else:
+            consistent = None
+            comparison_status = "INCONCLUSIVE"
         result["resolver_comparison"] = {
-            "default": vals_default,
-            "google": vals_google,
-            "consistent": sorted(vals_default or []) == sorted(vals_google or []),
+            "default": next(c["values"] for c in checks if c["resolver"] == "default"),
+            "google": next(c["values"] for c in checks if c["resolver"] == "google"),
+            "cloudflare": next(c["values"] for c in checks if c["resolver"] == "cloudflare"),
+            "consistent": consistent,
+            "status": comparison_status,
+            "results": checks,
+            "note": (
+                "Resolver disagreement can be propagation or a split-horizon answer. "
+                "It is not proof that the host is offline."
+            ),
         }
     except Exception as e:
-        result["resolver_comparison"] = {"error": str(e)}
+        result["resolver_comparison"] = {
+            "consistent": None,
+            "status": "INCONCLUSIVE",
+            "error": str(e),
+        }
+
+    # DNSSEC: collected and classified separately.  Record counts never prove
+    # validation, so this section keeps its own status and evidence.
+    try:
+        from intelligence.dns.dnssec import inspect_dnssec
+        try:
+            result["dnssec"] = inspect_dnssec(hostname, cancel_check=cancel_check)
+        except TypeError:
+            # Compatibility with older call shapes in tests and integrations.
+            result["dnssec"] = inspect_dnssec(hostname)
+    except Exception as e:
+        result["dnssec"] = {
+            "hostname": hostname,
+            "status": "DNSSEC INDETERMINATE",
+            "reason": f"DNSSEC check failed: {type(e).__name__}: {e}",
+            "validation_source": "NONE",
+            "confidence": "LOW",
+            "local_errors": [str(e)[:200]],
+        }
 
     return result
 

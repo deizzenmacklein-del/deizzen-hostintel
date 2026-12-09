@@ -7,7 +7,8 @@ _CACHE = {}
 _MAX = 200
 
 
-def store_scan(job_id, kind, result, report_text=None, summary=None, user_id=None):
+def store_scan(job_id, kind, result, report_text=None, summary=None, user_id=None,
+               data_class=None):
     if len(_CACHE) >= _MAX:
         # evict oldest
         try:
@@ -22,6 +23,7 @@ def store_scan(job_id, kind, result, report_text=None, summary=None, user_id=Non
         "report": report_text,
         "summary": summary,
         "user_id": user_id,
+        "data_class": data_class or (result or {}).get("data_class"),
     }
     return job_id
 
@@ -88,5 +90,6 @@ async def load_scan(job_id):
         report_text=None,
         summary=row.get("result_summary"),
         user_id=row.get("user_telegram_id"),
+        data_class="CACHED INTELLIGENCE",
     )
     return get_scan(entry)

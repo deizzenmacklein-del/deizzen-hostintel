@@ -3,6 +3,14 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 
 def scan_result_menu(job_id, kind="HOST_SCAN"):
+    if kind == "PORT_SCAN":
+        rows = [
+            [InlineKeyboardButton("🔌 Ports & Services", callback_data=f"scanview:{job_id}:ports"),
+             InlineKeyboardButton("📊 Complete Report", callback_data=f"scanview:{job_id}:full")],
+            [InlineKeyboardButton("📁 Export", callback_data=f"scanview:{job_id}:export"),
+             InlineKeyboardButton("🏠 Main Menu", callback_data="user:menu")],
+        ]
+        return InlineKeyboardMarkup(rows)
     if kind == "SNI_SCAN":
         rows = [
             [InlineKeyboardButton("🔐 TLS & Certificate", callback_data=f"scanview:{job_id}:tls"),
@@ -24,11 +32,12 @@ def scan_result_menu(job_id, kind="HOST_SCAN"):
         [InlineKeyboardButton("🖥️ Server & Tech", callback_data=f"scanview:{job_id}:tech"),
          InlineKeyboardButton("🌐 HTTP/HTTPS", callback_data=f"scanview:{job_id}:http")],
         [InlineKeyboardButton("🔐 TLS & Certs", callback_data=f"scanview:{job_id}:tls"),
-         InlineKeyboardButton("🛡️ Security", callback_data=f"scanview:{job_id}:security")],
+         InlineKeyboardButton("🔏 DNSSEC", callback_data=f"scanview:{job_id}:dnssec")],
+        [InlineKeyboardButton("🛡️ Security", callback_data=f"scanview:{job_id}:security"),
+         InlineKeyboardButton("🔌 Ports & Services", callback_data=f"scanview:{job_id}:ports")],
         [InlineKeyboardButton("☁️ CDN & Hosting", callback_data=f"scanview:{job_id}:cdn"),
-         InlineKeyboardButton("🔎 Related Hosts", callback_data=f"scanview:{job_id}:related")],
-        [InlineKeyboardButton("🔌 Ports", callback_data=f"scanview:{job_id}:ports"),
          InlineKeyboardButton("⚡ Performance", callback_data=f"scanview:{job_id}:perf")],
+        [InlineKeyboardButton("🔎 Related Hosts", callback_data=f"scanview:{job_id}:related")],
         [InlineKeyboardButton("📊 Complete Report", callback_data=f"scanview:{job_id}:full"),
          InlineKeyboardButton("📁 Export", callback_data=f"scanview:{job_id}:export")],
         [InlineKeyboardButton("🔄 Rescan", callback_data=f"scanview:{job_id}:rescan"),

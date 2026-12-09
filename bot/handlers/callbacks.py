@@ -133,6 +133,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await q.edit_message_text("Unauthorized: this scan belongs to another user.", reply_markup=back_to_user_menu())
             return
         scan = cached["result"]
+        if cached.get("data_class") == "CACHED INTELLIGENCE":
+            scan = {**scan, "view_data_class": "CACHED INTELLIGENCE"}
         from bot.handlers.scan_nav import section_pages, clamp_page, exec_summary
         from bot.keyboards.scan_nav_kb import section_nav
         if section == "menu":

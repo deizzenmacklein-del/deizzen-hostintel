@@ -41,6 +41,31 @@ def exec_summary(scan):
         lines.append("")
         lines.append("⚡ POWERED BY DEIZZEN 001")
         return "\n".join(lines)
+    if "ports" in scan and "http" not in scan and "dns" not in scan:
+        from scanner.port_scanner.port_scanner import summarize_port_results
+        ports = scan.get("ports") or []
+        summary = summarize_port_results(ports if isinstance(ports, list) else [])
+        lines = ["⚡ DEIZZEN HOSTINTEL", "━━━━━━━━━━━━━━━━━━", ""]
+        lines.append(f"🔌 TARGET: {scan.get('host')}")
+        lines.append(f"🧭 DATA: {scan.get('data_class') or 'LIVE RESULT'}")
+        lines.append(f"🕒 OBSERVED: {scan.get('timestamp')}")
+        lines.append(f"🧪 PORTS TESTED: {summary['tested']}")
+        lines.append(f"🟢 OPEN: {summary['open']} {summary['open_ports'] or ''}".rstrip())
+        lines.append(f"🔎 IDENTIFIED: {summary['identified']}")
+        if summary["services"]:
+            for svc in summary["services"][:6]:
+                lines.append(
+                    f"  - {svc['port']}: {svc['service']} {svc['product'] or ''} "
+                    f"{svc['version'] or ''} ({svc['confidence']})"
+                )
+        if summary["not_identified_open"]:
+            lines.append(f"❔ OPEN, NOT IDENTIFIED: {summary['not_identified_open']}")
+        lines.append("")
+        lines.append("Policy: allowlisted ports only. Read-only identification.")
+        lines.append("An open port is not proof of a vulnerable service.")
+        lines.append("")
+        lines.append("⚡ POWERED BY DEIZZEN 001")
+        return "\n".join(lines)
     http = scan.get("http") or {}
     ipi = scan.get("ip_intel") or {}
     cdn = scan.get("cdn") or {}
@@ -51,18 +76,26 @@ def exec_summary(scan):
     lines.append("⚡ DEIZZEN HOSTINTEL")
     lines.append("━━━━━━━━━━━━━━━━━━")
     lines.append("")
+    freshness = scan.get("freshness") or {}
+    dns_state = scan.get("dns_state") or {}
     lines.append(f"🌐 TARGET: {scan.get('host')}")
+    lines.append(
+        f"🧭 DATA: {scan.get('view_data_class') or freshness.get('data_class') or scan.get('data_class') or 'LIVE RESULT'}"
+    )
     lines.append(f"{emoji} STATUS: {status}")
+    lines.append(f"📡 DNS STATE: {dns_state.get('state') or 'NOT ASSESSED'}")
     lines.append(f"📟 HTTP: {http.get('http_status')}  HTTPS: {http.get('https_status')}")
     lines.append(f"📍 IP: {scan.get('ip')}")
     lines.append(f"🏢 PROVIDER: {ipi.get('isp') or ipi.get('org')}")
     lines.append(f"🖥️ SERVER: {http.get('server_header')}")
     lines.append(f"☁️ CDN: {cdn.get('provider')} ({cdn.get('classification')})")
+    dnssec = (scan.get("dnssec") or (scan.get("dns") or {}).get("dnssec") or {})
+    lines.append(f"🔏 DNSSEC: {dnssec.get('status') or 'NOT TESTED'}")
     lines.append(f"⏱️ RESPONSE: {http.get('response_time_ms')} ms")
     lines.append("")
     lines.append("🧠 INTELLIGENCE COVERAGE")
     cov = scan.get("coverage") or {}
-    for k in ("dns", "ip_intelligence", "http", "tls", "technology", "cdn", "performance"):
+    for k in ("dns", "dnssec", "ip_intelligence", "http", "tls", "technology", "cdn", "ports", "performance"):
         v = cov.get(k, "NOT TESTED")
         lines.append(f"{k.upper()}: {v}")
     lines.append("")
@@ -85,13 +118,65 @@ def section_text(scan, section):
         lines.append(f"PTR: {ptrs.get('values')}")
         rc = dns.get("resolver_comparison")
         if rc:
-            lines.append(f"Resolver comparison: consistent={rc.get('consistent')}")
+            lines.append(
+                f"Resolver comparison: status={rc.get('status')} "
+                f"consistent={rc.get('consistent')}"
+            )
+            for row in (rc.get("results") or []):
+                lines.append(
+                    f"  - {row.get('resolver')}: {row.get('values')} err={row.get('error')}"
+                )
+        state = scan.get("dns_state") or {}
+        if state:
+            lines.append(f"DNS state: {state.get('state')}")
+            lines.append(f"  {state.get('detail')}")
+            lines.append(f"Application: {state.get('application_state')}")
+        registration = scan.get("registration") or {}
+        if registration:
+            lines.append(
+                f"Registration: {registration.get('status')} "
+                f"(domain {registration.get('queried_domain')}, registrar "
+                f"{registration.get('registrar')}, source {registration.get('source')})"
+            )
         if dns.get("null_mx") or dns.get("mx_is_null"):
             lines.append("MX: NULL MX detected (no mail service).")
+        from intelligence.dns.dnssec import format_dnssec_lines
+        lines.append("")
+        lines.append("🔏 DNSSEC")
+        lines.extend(format_dnssec_lines(dns.get("dnssec") or scan.get("dnssec"), indent="  "))
+        return "\n".join(lines)
+    if section == "dnssec":
+        ds = dns.get("dnssec") or scan.get("dnssec") or {}
+        lines = ["🔏 DNSSEC INTELLIGENCE"]
+        if not ds:
+            lines.append("DNSSEC was not assessed for this scan.")
+            return "\n".join(lines)
+        from intelligence.dns.dnssec import format_dnssec_lines
+        lines.extend(format_dnssec_lines(ds, indent=""))
+        keys = ds.get("dnskey_records") or []
+        if keys:
+            lines.append("DNSKEY records:")
+            for key in keys[:8]:
+                lines.append(
+                    f"  - tag {key.get('key_tag')} algorithm {key.get('algorithm')} "
+                    f"flags {key.get('flags')}"
+                )
+        ds_records = ds.get("ds_records") or []
+        if ds_records:
+            lines.append("DS records (parent side):")
+            for rec in ds_records[:8]:
+                lines.append(
+                    f"  - tag {rec.get('key_tag')} algorithm {rec.get('algorithm')} "
+                    f"digest type {rec.get('digest_type')} {rec.get('digest')}"
+                )
+        lines.append("")
+        lines.append("An AD flag is resolver-reported, not local cryptographic proof.")
         return "\n".join(lines)
     if section == "ip":
         lines = ["🌍 IP & NETWORK INTELLIGENCE"]
         lines.append(f"IP: {scan.get('ip')}")
+        if ipi.get("observed_at"):
+            lines.append(f"Observed at: {ipi.get('observed_at')}")
         cls = ipi.get("classification") or {}
         lines.append(f"Classification: {cls}")
         lines.append(f"Country: {ipi.get('country')} Region: {ipi.get('region')} City: {ipi.get('city')}")
@@ -167,7 +252,35 @@ def section_text(scan, section):
     if section == "related":
         return "🔎 RELATED HOSTS\nUse /discover <target> for subdomain and related host intelligence."
     if section == "ports":
-        return "🔌 PORT & SERVICE RESULTS\nPort scanning not performed by default (allowlist required). Use /ports <host>."
+        ports = scan.get("ports")
+        if isinstance(ports, list) and ports:
+            from scanner.port_scanner.port_scanner import (
+                format_port_lines, summarize_port_results,
+            )
+            summary = summarize_port_results(ports)
+            lines = ["🔌 PORT & SERVICE IDENTIFICATION"]
+            lines.append(
+                f"Tested: {summary['tested']}  Open: {summary['open']}  "
+                f"Identified: {summary['identified']}"
+            )
+            lines.append(f"Open ports: {summary['open_ports']}")
+            lines.append(f"Open but not identified: {summary['not_identified_open']}")
+            lines.append("")
+            evidence = scan.get("evidence")
+            if evidence:
+                lines.append(f"Evidence characteristics: {evidence}")
+            from scanner.port_scanner.port_scanner import format_port_evidence_all
+            lines.append("--- COMPACT ---")
+            lines.extend(format_port_lines(ports))
+            lines.append("")
+            lines.append("--- DETAILED EVIDENCE ---")
+            lines.extend(format_port_evidence_all(ports))
+            lines.append("")
+            lines.append("An open port is not proof of a vulnerable service.")
+            return "\n".join(lines)
+        if isinstance(ports, dict) and ports.get("error"):
+            return f"🔌 PORT RESULTS\nDiagnostics failed: {ports.get('error')}"
+        return "🔌 PORT & SERVICE RESULTS\nNo port data in this scan. Ports are allowlisted and tested on request. Use /ports <host>."
     if section == "perf":
         lines = ["⚡ PERFORMANCE DETAILS"]
         lines.append(f"Response time ms: {http.get('response_time_ms')}")
@@ -209,6 +322,12 @@ def section_pages(scan, section, cached=None):
             try:
                 from scanner.websocket_tester.websocket_tester import format_ws_report
                 text = format_ws_report(scan)
+            except Exception as e:
+                text = f"Error generating report: {e}"
+        elif kind == "PORT_SCAN":
+            try:
+                from scanner.port_scanner.port_scanner import format_port_report
+                text = format_port_report(scan.get("host"), scan.get("ports") or [], scan.get("allowlist"))
             except Exception as e:
                 text = f"Error generating report: {e}"
         else:

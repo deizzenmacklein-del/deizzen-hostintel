@@ -78,6 +78,25 @@ class Config:
     BACKUP_RETENTION_DAYS: int = _int("BACKUP_RETENTION_DAYS", 30)
     BACKUP_DIR: str = os.getenv("BACKUP_DIR", "backups")
 
+    # Controlled port diagnostics.  Only these ports can ever be probed.
+    PORT_ALLOWLIST: str = os.getenv(
+        "PORT_ALLOWLIST", "80,443,8080,8443,22,21,25,53,110,143,993,995"
+    )
+    PORT_SCAN_TIMEOUT: int = _int("PORT_SCAN_TIMEOUT", 4)
+    PORT_BANNER_TIMEOUT: int = _int("PORT_BANNER_TIMEOUT", 3)
+    PORT_MAX_CONCURRENCY: int = _int("PORT_MAX_CONCURRENCY", 8)
+
+    # DNSSEC query bounds
+    DNSSEC_QUERY_TIMEOUT: int = _int("DNSSEC_QUERY_TIMEOUT", 3)
+    DNSSEC_QUERY_LIFETIME: int = _int("DNSSEC_QUERY_LIFETIME", 5)
+    DNSSEC_MAX_QUERIES: int = _int("DNSSEC_MAX_QUERIES", 40)
+    DNSSEC_MAX_CHAIN_DEPTH: int = _int("DNSSEC_MAX_CHAIN_DEPTH", 5)
+    DNSSEC_TOTAL_TIMEOUT: int = _int("DNSSEC_TOTAL_TIMEOUT", 12)
+    DNSSEC_MAX_RECORDS: int = _int("DNSSEC_MAX_RECORDS", 8)
+
+    # Real-time registration lookup (RDAP)
+    RDAP_TIMEOUT: int = _int("RDAP_TIMEOUT", 6)
+
     # Rate limits
     SCANS_PER_MINUTE: int = _int("SCANS_PER_MINUTE", 10)
     BULK_MAX_HOSTS: int = _int("BULK_MAX_HOSTS", 50)
