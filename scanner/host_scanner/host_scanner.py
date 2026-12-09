@@ -20,6 +20,8 @@ from intelligence.realtime import (
     validate_target,
 )
 from security.ssrf import is_private_ip
+from database.db import get_db, now_iso
+from bot.services.cancel_service import is_scan_cancelled
 
 
 SECURITY_HEADERS = [
@@ -94,11 +96,16 @@ def _measure_connection(host, port, scheme):
     return timings
 
 
-async def scan_host(target, mode="auto", options=None):
+async def scan_host(target, mode="auto", options=None, job_id=None):
     """Perform a full host scan with fresh direct checks.
 
     The registry is not consulted and a cached result is never returned as a
     new scan.  Every section records its own observation time.
+
+    When ``job_id`` is provided, the scan cooperatively checks the job's cancel
+    flag between stages and stops as cancelled when it is set.  This keeps the
+    Telegram cancel button hooked into real work cancellation rather than only
+    editing the message.
     """
     started_at = _now()
     result = {
@@ -112,6 +119,18 @@ async def scan_host(target, mode="auto", options=None):
         "coverage": {},
     }
     options = options or {}
+    db = None
+    if job_id is not None:
+        try:
+            db = await get_db()
+        except Exception:
+            db = None
+        if db is not None and is_scan_cancelled(db, job_id):
+            result["status"] = "CANCELLED"
+            result["errors"].append("scan cancelled before work started")
+            result["completed_at"] = _now()
+            result["freshness"] = assess_freshness(result)
+            return result
     ok, validated_host, target_error = validate_target(target)
     if not ok:
         result["status"] = "ERROR"
@@ -146,6 +165,12 @@ async def scan_host(target, mode="auto", options=None):
         except Exception as e:
             dns_result = {"error": str(e), "observed_at": _now()}
             result["errors"].append(f"DNS: {e}")
+        if job_id is not None and db is not None and is_scan_cancelled(db, job_id):
+            result["status"] = "CANCELLED"
+            result["errors"].append("scan cancelled during DNS stage")
+            result["completed_at"] = _now()
+            result["freshness"] = assess_freshness(result)
+            return result
     result["dns"] = dns_result
     result["coverage"]["dns"] = "COMPLETED" if dns_result and not dns_result.get("error") else "PARTIALLY COMPLETED"
 
@@ -163,6 +188,12 @@ async def scan_host(target, mode="auto", options=None):
                 "error": str(e)[:160],
                 "observed_at": _now(),
             }
+        if job_id is not None and db is not None and is_scan_cancelled(db, job_id):
+            result["status"] = "CANCELLED"
+            result["errors"].append("scan cancelled during registration stage")
+            result["completed_at"] = _now()
+            result["freshness"] = assess_freshness(result)
+            return result
     result["registration"] = registration
     result["coverage"]["registration"] = (
         registration.get("status") if registration else "NOT TESTED"
@@ -209,6 +240,12 @@ async def scan_host(target, mode="auto", options=None):
     http_result = await http_analyze(host, target, url)
     result["http"] = http_result
     result["coverage"]["http"] = "COMPLETED" if http_result and not (http_result.get("errors")) else "PARTIALLY COMPLETED"
+    if job_id is not None and db is not None and is_scan_cancelled(db, job_id):
+        result["status"] = "CANCELLED"
+        result["errors"].append("scan cancelled during HTTP stage")
+        result["completed_at"] = _now()
+        result["freshness"] = assess_freshness(result)
+        return result
 
     # IP intelligence
     ip_intel = None

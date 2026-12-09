@@ -19,6 +19,7 @@ from config.settings import Config
 from bot.scan_cache import store_scan
 from bot.handlers.scan_nav import exec_summary
 from bot.keyboards.scan_nav_kb import scan_result_menu
+from bot.keyboards.user_kb import back_to_user_menu
 from scanner.port_scanner.port_scanner import scan_ports
 from intelligence.url_intelligence.url_extractor import extract_urls
 from intelligence.realtime import DATA_HISTORICAL, assess_freshness
@@ -79,10 +80,25 @@ async def run_single_scan(update, context, target, mode, cats):
         "options": ",".join(cats),
         "created_at": now_iso(),
         "started_at": now_iso(),
+        "cancel_flag": 0,
+        "cancelled_at": None,
+        "cancelled_by": None,
+        "cancel_reason": None,
     })
     msg = await update.message.reply_text(f"Scanning {target}... (job {job_id})")
     try:
-        scan = await scan_host(target)
+        scan = await scan_host(target, job_id=job_id)
+        if scan.get("status") == "CANCELLED":
+            await db.update(
+                "scan_jobs",
+                {"status": "CANCELLED", "finished_at": now_iso()},
+                "job_id=?",
+                (job_id,),
+            )
+            await msg.edit_text(
+                f"Scan {job_id} cancelled by you.", reply_markup=back_to_user_menu(),
+            )
+            return
         report = format_host_report(scan)
         http = scan.get("http") or {}
         ipi = scan.get("ip_intel") or {}
@@ -732,12 +748,24 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "job_id": job_id, "user_telegram_id": tg_id, "scan_type": "PORT_SCAN",
         "target": host, "status": "RUNNING", "mode": "allowlist",
         "created_at": now_iso(), "started_at": now_iso(),
+        "cancel_flag": 0, "cancelled_at": None, "cancelled_by": None, "cancel_reason": None,
     })
     msg = await update.message.reply_text(
         f"Running allowlisted port and service diagnostics for {host}... (job {job_id})"
     )
     try:
         results = await scan_ports(host, ports=ports)
+        if results and results[0].get("error") == "scan cancelled":
+            await db.update(
+                "scan_jobs",
+                {"status": "CANCELLED", "finished_at": now_iso()},
+                "job_id=?",
+                (job_id,),
+            )
+            await msg.edit_text(
+                f"Scan {job_id} cancelled by you.", reply_markup=back_to_user_menu(),
+            )
+            return
         started_at = now_iso()
         scan = {
             "host": host,

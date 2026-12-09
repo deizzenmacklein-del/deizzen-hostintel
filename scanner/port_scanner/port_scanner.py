@@ -374,8 +374,13 @@ async def probe_port(host, port, timeout=None, allowlist=None, banner=True,
 
 
 async def scan_ports(host, ports=None, allowlist=None, concurrency=None, timeout=None,
-                     banner=True, banner_timeout=None):
-    """Probe allowlisted ports only.  Unlisted ports are reported, never probed."""
+                     banner=True, banner_timeout=None, cancel_check=None):
+    """Probe allowlisted ports only.  Unlisted ports are reported, never probed.
+
+    When ``cancel_check`` is a callable returning True, probing stops as soon as
+    possible and each unfinished port is reported with an error indicating the
+    scan was cancelled.
+    """
     allowlist = allowlist if allowlist is not None else configured_allowlist()
     if ports is None:
         ports = list(allowlist)
@@ -386,6 +391,19 @@ async def scan_ports(host, ports=None, allowlist=None, concurrency=None, timeout
         requested = limit
     concurrency = max(1, min(requested, MAX_CONCURRENCY_HARD_CAP))
     sem = asyncio.Semaphore(concurrency)
+
+    cancelled = False
+
+    async def _cancel_check():
+        nonlocal cancelled
+        if cancel_check is not None:
+            try:
+                if cancel_check():
+                    cancelled = True
+                    raise asyncio.CancelledError
+            except Exception:
+                cancelled = True
+                raise
 
     seen = set()
     targets = []
@@ -401,12 +419,64 @@ async def scan_ports(host, ports=None, allowlist=None, concurrency=None, timeout
 
     async def _run(port):
         async with sem:
-            return await probe_port(
+            await _cancel_check()
+            probe_task = asyncio.ensure_future(probe_port(
                 host, port, timeout=timeout, allowlist=allowlist, banner=banner,
                 banner_timeout=banner_timeout,
+            ))
+            done, _ = await asyncio.wait(
+                [probe_task], return_when=asyncio.FIRST_COMPLETED
             )
+            try:
+                await _cancel_check()
+            except asyncio.CancelledError:
+                if not probe_task.done():
+                    probe_task.cancel()
+                    try:
+                        await probe_task
+                    except asyncio.CancelledError:
+                        pass
+                return {
+                    "host": host,
+                    "port": port,
+                    "transport": "TCP",
+                    "status": "CLOSED",
+                    "service": None,
+                    "error": "scan cancelled",
+                }
+            if probe_task.done() and probe_task.cancelled():
+                return {
+                    "host": host,
+                    "port": port,
+                    "transport": "TCP",
+                    "status": "CLOSED",
+                    "service": None,
+                    "error": "scan cancelled",
+                }
+            try:
+                result = probe_task.result()
+            except Exception as e:
+                result = {
+                    "host": host,
+                    "port": port,
+                    "transport": "TCP",
+                    "status": "ERROR",
+                    "service": None,
+                    "error": str(e)[:200],
+                }
+            await _cancel_check()
+            return result
 
-    return list(await asyncio.gather(*[_run(port) for port in targets]))
+    tasks = [asyncio.ensure_future(_run(port)) for port in targets]
+    results = []
+    for fut in asyncio.as_completed(tasks):
+        try:
+            result = await fut
+            results.append(result)
+        except asyncio.CancelledError:
+            break
+
+    return results
 
 
 def scan_ports_sync(host, ports=None, allowlist=None, concurrency=None, timeout=None,

@@ -2,7 +2,7 @@
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 
-def scan_result_menu(job_id, kind="HOST_SCAN"):
+def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False):
     if kind == "PORT_SCAN":
         rows = [
             [InlineKeyboardButton("🔌 Ports & Services", callback_data=f"scanview:{job_id}:ports"),
@@ -10,6 +10,8 @@ def scan_result_menu(job_id, kind="HOST_SCAN"):
             [InlineKeyboardButton("📁 Export", callback_data=f"scanview:{job_id}:export"),
              InlineKeyboardButton("🏠 Main Menu", callback_data="user:menu")],
         ]
+        if cancellable:
+            rows.append([InlineKeyboardButton("❌ Cancel Scan", callback_data=f"scan_cancel:{job_id}:port")])
         return InlineKeyboardMarkup(rows)
     if kind == "SNI_SCAN":
         rows = [
@@ -43,6 +45,8 @@ def scan_result_menu(job_id, kind="HOST_SCAN"):
         [InlineKeyboardButton("🔄 Rescan", callback_data=f"scanview:{job_id}:rescan"),
          InlineKeyboardButton("🏠 Main Menu", callback_data="user:menu")],
     ]
+    if cancellable:
+        rows.append([InlineKeyboardButton("❌ Cancel Scan", callback_data=f"scan_cancel:{job_id}:host")])
     return InlineKeyboardMarkup(rows)
 
 

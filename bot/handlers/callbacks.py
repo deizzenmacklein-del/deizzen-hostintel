@@ -8,6 +8,12 @@ from security.lockdown import user_actions_allowed
 from config.settings import Config
 from bot.keyboards.user_kb import user_main_menu, back_to_user_menu, scan_mode_kb, custom_scan_categories_kb
 from bot.keyboards.scan_nav_kb import scan_result_menu, section_nav
+from bot.services.cancel_service import (
+    ACTION_CANCEL_HOST,
+    ACTION_CANCEL_PORT,
+    can_cancel_scan,
+    request_scan_cancel,
+)
 from bot.scan_cache import get_scan, load_scan
 from bot.handlers.scan_nav import exec_summary, section_text
 from bot.keyboards.admin_kb import admin_main_menu, back_to_admin_menu
@@ -113,6 +119,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data == "scan:bulk":
         context.user_data["scan_mode"] = "bulk"
         await q.edit_message_text("Send multiple targets separated by newlines.\nUse /scan with multiple lines.")
+    elif data.startswith("scan_cancel:"):
+        await handle_scan_cancel(q, tg_id, data)
     elif data.startswith("scanview:"):
         # parse: scanview:{job_id}:{section}[:page]
         parts = data.split(":")
@@ -138,7 +146,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         from bot.handlers.scan_nav import section_pages, clamp_page, exec_summary
         from bot.keyboards.scan_nav_kb import section_nav
         if section == "menu":
-            await q.edit_message_text(exec_summary(scan), reply_markup=scan_result_menu(job_id, cached.get("kind")))
+            cancellable = cached.get("kind") in ("HOST_SCAN", "PORT_SCAN") and cached.get("result", {}).get("status") in ("RUNNING", "PENDING", "STARTED")
+            await q.edit_message_text(exec_summary(scan), reply_markup=scan_result_menu(job_id, cached.get("kind"), cancellable=cancellable))
             return
         if section == "rescan":
             await q.edit_message_text(f"Rescan with /scan {scan.get('host')}", reply_markup=back_to_user_menu())
@@ -179,6 +188,47 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await admin_providers(q)
     else:
         await q.edit_message_text(f"Unknown action: {data}", reply_markup=back_to_user_menu())
+
+
+async def handle_scan_cancel(q, tg_id, data):
+    # parse: scan_cancel:{job_id}:{kind}
+    parts = data.split(":")
+    job_id = parts[1] if len(parts) > 1 else ""
+    kind = parts[2] if len(parts) > 2 else ""
+    action = {"host": ACTION_CANCEL_HOST, "port": ACTION_CANCEL_PORT}.get(kind)
+    if not job_id or not action:
+        await q.edit_message_text("Invalid cancel action.")
+        return
+
+    if not await user_actions_allowed(tg_id):
+        await q.edit_message_text("System is in emergency lockdown.")
+        return
+    allowed, reason = await check_user_access(tg_id)
+    if not allowed:
+        await q.edit_message_text(f"Access not allowed: {reason}")
+        return
+
+    outcome = await request_scan_cancel(job_id, tg_id, action)
+    if not outcome["ok"]:
+        if outcome["reason"] in ("scan already cancelled", "scan is already COMPLETED", "scan is already FAILED", "scan is already CANCELLED"):
+            await q.edit_message_text(f"Scan already finalized: {outcome['reason']}")
+        elif outcome["reason"] in ("not owner or admin", "no such scan"):
+            await q.edit_message_text(f"Cannot cancel: {outcome['reason']}")
+        else:
+            await q.edit_message_text(f"Cannot cancel: {outcome['reason']}")
+        return
+
+    job = outcome["job"]
+    status_line = (
+        f"Scan {job['job_id']} cancelled by you.\n"
+        f"Target: {job.get('target')}\n"
+        f"Type: {job.get('scan_type')}\n"
+        f"At: {outcome.get('now')}"
+    )
+    try:
+        await q.edit_message_text(status_line, reply_markup=back_to_user_menu())
+    except Exception as e:
+        logger.exception("cancel message edit failed: %s", e)
 
 
 async def show_user_history(q, tg_id):

@@ -54,7 +54,11 @@ CREATE TABLE IF NOT EXISTS scan_jobs (
     finished_at TEXT,
     error TEXT,
     result_summary TEXT,
-    result_json TEXT
+    result_json TEXT,
+    cancel_flag INTEGER NOT NULL DEFAULT 0,
+    cancelled_at TEXT,
+    cancelled_by INTEGER,
+    cancel_reason TEXT
 );
 
 CREATE TABLE IF NOT EXISTS host_scan_results (
