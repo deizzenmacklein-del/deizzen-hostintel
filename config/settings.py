@@ -1,0 +1,136 @@
+"""DEIZZEN HOSTINTEL - Configuration System.
+
+Loads and validates environment configuration from .env.
+"""
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+ENV_PATH = BASE_DIR / ".env"
+
+load_dotenv(ENV_PATH)
+
+
+def _int(name, default=0):
+    v = os.getenv(name, "")
+    if v == "":
+        return default
+    try:
+        return int(v)
+    except ValueError:
+        return default
+
+
+def _float(name, default=0.0):
+    v = os.getenv(name, "")
+    if v == "":
+        return default
+    try:
+        return float(v)
+    except ValueError:
+        return default
+
+
+def _bool(name, default=False):
+    v = os.getenv(name, "").strip().lower()
+    if v in ("1", "true", "yes", "on"):
+        return True
+    if v in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+class Config:
+    # Telegram
+    TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    PRIMARY_OWNER_ID: int = _int("PRIMARY_OWNER_ID", 0)
+    BACKUP_OWNER_ID: int = _int("BACKUP_OWNER_ID", 0)
+    CONTACT_USERNAME: str = os.getenv("CONTACT_USERNAME", "@YOUR_TELEGRAM_USERNAME")
+
+    # Deployment
+    DEPLOYMENT_MODE: str = os.getenv("DEPLOYMENT_MODE", "polling")  # polling or webhook
+    WEBHOOK_URL: str = os.getenv("WEBHOOK_URL", "")
+    WEBHOOK_PORT: int = _int("WEBHOOK_PORT", 8443)
+
+    # Database
+    DATABASE_PATH: str = os.getenv("DATABASE_PATH", "data/hostintel.db")
+    DATABASE_URL: str = os.getenv("DATABASE_URL", "")
+
+    # Timezone
+    TIMEZONE: str = os.getenv("TIMEZONE", "UTC")
+
+    # Scanning defaults
+    CONN_TIMEOUT: int = _int("CONN_TIMEOUT", 10)
+    RESP_TIMEOUT: int = _int("RESP_TIMEOUT", 15)
+    MAX_REDIRECTS: int = _int("MAX_REDIRECTS", 5)
+    DISCOVERY_DEPTH: int = _int("DISCOVERY_DEPTH", 2)
+    MAX_CONCURRENCY: int = _int("MAX_CONCURRENCY", 5)
+    QUEUE_CAPACITY: int = _int("QUEUE_CAPACITY", 100)
+
+    # Retention
+    SCAN_RETENTION_DAYS: int = _int("SCAN_RETENTION_DAYS", 30)
+    AUDIT_RETENTION_DAYS: int = _int("AUDIT_RETENTION_DAYS", 30)
+    REGISTRY_RETENTION_DAYS: int = _int("REGISTRY_RETENTION_DAYS", 30)
+
+    # Backup
+    BACKUP_INTERVAL_HOURS: int = _int("BACKUP_INTERVAL_HOURS", 12)
+    BACKUP_RETENTION_DAYS: int = _int("BACKUP_RETENTION_DAYS", 30)
+    BACKUP_DIR: str = os.getenv("BACKUP_DIR", "backups")
+
+    # Rate limits
+    SCANS_PER_MINUTE: int = _int("SCANS_PER_MINUTE", 10)
+    BULK_MAX_HOSTS: int = _int("BULK_MAX_HOSTS", 50)
+
+    # Monitoring
+    MONITORING_DEFAULT_INTERVAL: int = _int("MONITORING_DEFAULT_INTERVAL", 3600)
+    ACTIVE_USER_DAYS: int = _int("ACTIVE_USER_DAYS", 30)
+
+    # Security
+    RECOVERY_CODE: str = os.getenv("RECOVERY_CODE", "")
+    EMERGENCY_THRESHOLD: int = _int("EMERGENCY_THRESHOLD", 5)
+
+    # Provider API keys (optional)
+    IPINFO_TOKEN: str = os.getenv("IPINFO_TOKEN", "")
+    ABUSEIPDB_KEY: str = os.getenv("ABUSEIPDB_KEY", "")
+    SHODAN_KEY: str = os.getenv("SHODAN_KEY", "")
+    VIRUSTOTAL_KEY: str = os.getenv("VIRUSTOTAL_KEY", "")
+    SECURITYTRAILS_KEY: str = os.getenv("SECURITYTRAILS_KEY", "")
+
+    # Logging
+    LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")
+    LOG_DIR: str = os.getenv("LOG_DIR", "logs")
+
+    @classmethod
+    def validate(cls):
+        errors = []
+        if not cls.TELEGRAM_BOT_TOKEN:
+            errors.append("TELEGRAM_BOT_TOKEN is required")
+        if not cls.PRIMARY_OWNER_ID:
+            errors.append("PRIMARY_OWNER_ID is required")
+        return errors
+
+    @classmethod
+    def to_dict_safe(cls):
+        """Return config without secrets."""
+        return {
+            "PRIMARY_OWNER_ID": cls.PRIMARY_OWNER_ID,
+            "BACKUP_OWNER_ID": cls.BACKUP_OWNER_ID,
+            "DEPLOYMENT_MODE": cls.DEPLOYMENT_MODE,
+            "TIMEZONE": cls.TIMEZONE,
+            "CONN_TIMEOUT": cls.CONN_TIMEOUT,
+            "RESP_TIMEOUT": cls.RESP_TIMEOUT,
+            "MAX_REDIRECTS": cls.MAX_REDIRECTS,
+            "DISCOVERY_DEPTH": cls.DISCOVERY_DEPTH,
+            "MAX_CONCURRENCY": cls.MAX_CONCURRENCY,
+            "QUEUE_CAPACITY": cls.QUEUE_CAPACITY,
+            "SCAN_RETENTION_DAYS": cls.SCAN_RETENTION_DAYS,
+            "AUDIT_RETENTION_DAYS": cls.AUDIT_RETENTION_DAYS,
+            "BACKUP_INTERVAL_HOURS": cls.BACKUP_INTERVAL_HOURS,
+            "BACKUP_RETENTION_DAYS": cls.BACKUP_RETENTION_DAYS,
+            "SCANS_PER_MINUTE": cls.SCANS_PER_MINUTE,
+            "BULK_MAX_HOSTS": cls.BULK_MAX_HOSTS,
+            "MONITORING_DEFAULT_INTERVAL": cls.MONITORING_DEFAULT_INTERVAL,
+            "ACTIVE_USER_DAYS": cls.ACTIVE_USER_DAYS,
+            "LOG_LEVEL": cls.LOG_LEVEL,
+        }

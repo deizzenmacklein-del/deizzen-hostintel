@@ -1,0 +1,280 @@
+"""Callback query router."""
+import logging
+from telegram import Update
+from telegram.ext import ContextTypes
+from bot.middleware.auth_middleware import check_user_access
+from security.auth import is_admin, has_permission
+from config.settings import Config
+from bot.keyboards.user_kb import user_main_menu, back_to_user_menu, scan_mode_kb, custom_scan_categories_kb
+from bot.keyboards.admin_kb import admin_main_menu, back_to_admin_menu
+
+logger = logging.getLogger(__name__)
+
+# per-user custom scan selection state
+custom_selections = {}
+
+
+async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    data = q.data
+    tg_id = q.from_user.id
+
+    if data == "user:menu":
+        if await is_admin(tg_id):
+            await q.edit_message_text("Admin menu:", reply_markup=admin_main_menu())
+        else:
+            await q.edit_message_text("Main menu:", reply_markup=user_main_menu())
+        return
+
+    if data == "admin:menu":
+        if not await is_admin(tg_id):
+            await q.edit_message_text("Unauthorized.")
+            return
+        await q.edit_message_text("Admin menu:", reply_markup=admin_main_menu())
+        return
+
+    # User access check for user features
+    if data.startswith("user:"):
+        allowed, reason = await check_user_access(tg_id)
+        if not allowed:
+            await q.edit_message_text(f"Access not allowed: {reason}")
+            return
+
+    # Admin actions require admin
+    if data.startswith("admin:"):
+        if not await is_admin(tg_id):
+            await q.edit_message_text("Unauthorized.")
+            return
+
+    # Route
+    if data == "user:host_scanner":
+        await q.edit_message_text("Host Scanner - choose mode:", reply_markup=scan_mode_kb())
+    elif data == "user:sni":
+        await q.edit_message_text("SNI Analyzer.\nSend a hostname or hostname:ip to analyze.\nUse /sni <target>", reply_markup=back_to_user_menu())
+    elif data == "user:ws":
+        await q.edit_message_text("WebSocket Tester.\nSend /ws <endpoint>", reply_markup=back_to_user_menu())
+    elif data == "user:discovery":
+        await q.edit_message_text("Host Discovery.\nSend /discover <target>", reply_markup=back_to_user_menu())
+    elif data == "user:history":
+        await show_user_history(q, tg_id)
+    elif data == "user:reports":
+        await q.edit_message_text("Reports are generated after scans. Use scan history to reopen.", reply_markup=back_to_user_menu())
+    elif data == "user:account":
+        await show_account(q, tg_id)
+    elif data == "user:help":
+        await show_help(q)
+    elif data == "scan:auto":
+        context.user_data["scan_mode"] = "auto"
+        await q.edit_message_text("Send target (hostname/domain/URL/IP) for automatic scan.\nUse /scan <target>")
+    elif data == "scan:custom":
+        custom_selections.setdefault(tg_id, set())
+        await q.edit_message_text("Select categories:", reply_markup=custom_scan_categories_kb(custom_selections[tg_id]))
+    elif data.startswith("scan:cat:"):
+        cat = data.split(":")[-1]
+        s = custom_selections.setdefault(tg_id, set())
+        if cat in s:
+            s.discard(cat)
+        else:
+            s.add(cat)
+        await q.edit_message_text("Select categories:", reply_markup=custom_scan_categories_kb(s))
+    elif data == "scan:custom:run":
+        context.user_data["scan_mode"] = "custom"
+        context.user_data["scan_cats"] = list(custom_selections.get(tg_id, set()))
+        await q.edit_message_text("Send target for custom scan.\nUse /scan <target>")
+    elif data == "scan:bulk":
+        context.user_data["scan_mode"] = "bulk"
+        await q.edit_message_text("Send multiple targets separated by newlines.\nUse /scan with multiple lines.")
+
+    # Admin
+    elif data == "admin:overview":
+        await admin_overview(q)
+    elif data == "admin:users":
+        await admin_users_list(q, tg_id)
+    elif data == "admin:registry":
+        await admin_registry_page(q, page=1)
+    elif data.startswith("admin:registry:page:"):
+        page = int(data.split(":")[-1])
+        await admin_registry_page(q, page=page)
+    elif data == "admin:scans":
+        await admin_scans(q)
+    elif data == "admin:security":
+        await admin_security(q)
+    elif data == "admin:admins":
+        await admin_admins(q)
+    elif data == "admin:reports":
+        await admin_reports(q)
+    elif data == "admin:audit":
+        await admin_audit(q)
+    elif data == "admin:backup":
+        await admin_backup(q)
+    elif data == "admin:settings":
+        await admin_settings(q)
+    else:
+        await q.edit_message_text(f"Unknown action: {data}", reply_markup=back_to_user_menu())
+
+
+async def show_user_history(q, tg_id):
+    from database.db import get_db
+    db = await get_db()
+    rows = await db.fetchall("SELECT * FROM scan_jobs WHERE user_telegram_id=? ORDER BY id DESC LIMIT 20", (tg_id,))
+    if not rows:
+        await q.edit_message_text("No scan history yet.", reply_markup=back_to_user_menu())
+        return
+    lines = ["Your recent scans:"]
+    for r in rows:
+        lines.append(f"- {r['job_id']} | {r['scan_type']} | {r['target']} | {r['status']}")
+    await q.edit_message_text("\n".join(lines), reply_markup=back_to_user_menu())
+
+
+async def show_account(q, tg_id):
+    from security.auth import get_user
+    u = await get_user(tg_id)
+    if not u:
+        await q.edit_message_text("No account.", reply_markup=back_to_user_menu())
+        return
+    text = (
+        f"Telegram ID: {u['telegram_id']}\n"
+        f"Username: {u['username']}\n"
+        f"State: {u['state']}\n"
+        f"Registered: {u['created_at']}\n"
+        f"Last activity: {u['last_activity']}\n"
+    )
+    await q.edit_message_text(text, reply_markup=back_to_user_menu())
+
+
+async def show_help(q):
+    text = (
+        "Commands:\n"
+        "/start - start bot\n"
+        "/scan <target> - run scan\n"
+        "/sni <target> - SNI analysis\n"
+        "/ws <endpoint> - WebSocket test\n"
+        "/discover <target> - host discovery\n"
+        "/history - scan history\n"
+        "/account - account info\n"
+        "/help - this help\n"
+    )
+    await q.edit_message_text(text, reply_markup=back_to_user_menu())
+
+
+# Admin helpers
+
+async def admin_overview(q):
+    from database.db import get_db
+    db = await get_db()
+    users = await db.fetchone("SELECT COUNT(*) c FROM users")
+    approved = await db.fetchone("SELECT COUNT(*) c FROM users WHERE state='APPROVED'")
+    pending = await db.fetchone("SELECT COUNT(*) c FROM users WHERE state='PENDING'")
+    hosts = await db.fetchone("SELECT COUNT(*) c FROM registry_entries")
+    scans = await db.fetchone("SELECT COUNT(*) c FROM scan_jobs")
+    text = (
+        "System Overview:\n"
+        f"Total users: {users['c']}\n"
+        f"Approved: {approved['c']}\n"
+        f"Pending: {pending['c']}\n"
+        f"Registry hosts: {hosts['c']}\n"
+        f"Total scans: {scans['c']}\n"
+    )
+    await q.edit_message_text(text, reply_markup=back_to_admin_menu())
+
+
+async def admin_users_list(q, tg_id):
+    from database.db import get_db
+    db = await get_db()
+    rows = await db.fetchall("SELECT telegram_id, username, state, created_at FROM users ORDER BY id DESC LIMIT 30")
+    if not rows:
+        await q.edit_message_text("No users.", reply_markup=back_to_admin_menu())
+        return
+    lines = ["Users (latest 30):"]
+    for r in rows:
+        lines.append(f"{r['telegram_id']} @{r['username']} {r['state']} {r['created_at'][:10]}")
+    await q.edit_message_text("\n".join(lines), reply_markup=back_to_admin_menu())
+
+
+async def admin_registry_page(q, page=1):
+    from registry.registry import get_registry_page
+    rows, total = await get_registry_page(page=page, per_page=8)
+    if not rows:
+        await q.edit_message_text("Registry empty.", reply_markup=back_to_admin_menu())
+        return
+    lines = [f"Registry (page {page}, total {total}):"]
+    for r in rows:
+        lines.append(f"#{r['registry_number']} {r['host']} IP:{r['resolved_ip']} HTTP:{r['http_status']} SRV:{r['server_tech']}")
+    # pagination buttons
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    btns = []
+    if page > 1:
+        btns.append(InlineKeyboardButton("Prev", callback_data=f"admin:registry:page:{page-1}"))
+    if page * 8 < total:
+        btns.append(InlineKeyboardButton("Next", callback_data=f"admin:registry:page:{page+1}"))
+    kb = InlineKeyboardMarkup([btns] if btns else []) if btns else None
+    if kb:
+        await q.edit_message_text("\n".join(lines), reply_markup=kb)
+    else:
+        await q.edit_message_text("\n".join(lines), reply_markup=back_to_admin_menu())
+
+
+async def admin_scans(q):
+    from database.db import get_db
+    db = await get_db()
+    rows = await db.fetchall("SELECT job_id, user_telegram_id, scan_type, target, status, created_at FROM scan_jobs ORDER BY id DESC LIMIT 20")
+    if not rows:
+        await q.edit_message_text("No scans.", reply_markup=back_to_admin_menu())
+        return
+    lines = ["Recent scans:"]
+    for r in rows:
+        lines.append(f"{r['job_id']} u:{r['user_telegram_id']} {r['scan_type']} {r['target'][:40]} {r['status']}")
+    await q.edit_message_text("\n".join(lines), reply_markup=back_to_admin_menu())
+
+
+async def admin_security(q):
+    from database.db import get_db
+    db = await get_db()
+    alerts = await db.fetchall("SELECT * FROM alerts ORDER BY id DESC LIMIT 20")
+    if not alerts:
+        await q.edit_message_text("No security alerts.", reply_markup=back_to_admin_menu())
+        return
+    lines = ["Recent alerts:"]
+    for a in alerts:
+        lines.append(f"[{a['severity']}] {a['title']} ({a['created_at'][:16]})")
+    await q.edit_message_text("\n".join(lines), reply_markup=back_to_admin_menu())
+
+
+async def admin_admins(q):
+    from database.db import get_db
+    db = await get_db()
+    rows = await db.fetchall("SELECT telegram_id, is_primary_owner, permissions, active FROM administrators")
+    lines = ["Administrators:"]
+    for r in rows:
+        lines.append(f"{r['telegram_id']} owner={r['is_primary_owner']} active={r['active']} perms={r['permissions']}")
+    await q.edit_message_text("\n".join(lines), reply_markup=back_to_admin_menu())
+
+
+async def admin_reports(q):
+    await q.edit_message_text("Reports & Analytics - use System Overview for now.", reply_markup=back_to_admin_menu())
+
+
+async def admin_audit(q):
+    from security.audit import get_audit_logs
+    rows = await get_audit_logs(limit=20)
+    if not rows:
+        await q.edit_message_text("No audit logs.", reply_markup=back_to_admin_menu())
+        return
+    lines = ["Audit logs (latest 20):"]
+    for r in rows:
+        lines.append(f"{r['timestamp'][:16]} {r['actor_telegram_id']} {r['action']} {r['target_id'] or ''}")
+    await q.edit_message_text("\n".join(lines), reply_markup=back_to_admin_menu())
+
+
+async def admin_backup(q):
+    await q.edit_message_text("Backup: use /backup command (owner).", reply_markup=back_to_admin_menu())
+
+
+async def admin_settings(q):
+    from config.settings import Config
+    s = Config.to_dict_safe()
+    lines = ["System settings (safe):"]
+    for k, v in s.items():
+        lines.append(f"{k}={v}")
+    await q.edit_message_text("\n".join(lines), reply_markup=back_to_admin_menu())
