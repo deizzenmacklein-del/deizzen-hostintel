@@ -16,7 +16,7 @@ from discovery.classification.classification import classify_host
 from registry.registry import add_or_update_host, update_from_scan
 from config.settings import Config
 from bot.scan_cache import store_scan
-from bot.handlers.scan_nav import exec_summary, scan_completion_summary
+from bot.handlers.scan_nav import exec_summary, scan_completion_summary, host_state_line
 from bot.keyboards.scan_nav_kb import scan_result_menu
 from bot.keyboards.user_kb import back_to_user_menu, scan_running_kb
 from bot.ui import design
@@ -179,8 +179,7 @@ async def run_single_scan(update, context, target, mode, cats):
         try:
             done = [
                 design.category(design.GLYPH["done"], "Scan Complete"), "",
-                design.field("Target", target),
-                design.field("Job", job_id),
+                design.field("Status", host_state_line(scan)),
             ]
             await msg.edit_text(render("\n".join(done)), parse_mode="HTML")
         except Exception as e:

@@ -165,7 +165,15 @@ async def send_export(q, tg_id, job_id, fmt):
         return
     text = "\n".join(section_pages(cached["result"], "full", cached))
     if fmt == "pdf":
-        doc = text_to_pdf(f"DEIZZEN HOSTINTEL - {job_id}", text)
+        doc = None
+        if cached.get("kind") == "HOST_SCAN":
+            try:
+                from reports.pdf_report import host_scan_pdf
+                doc = host_scan_pdf(cached["result"], job_id=job_id)
+            except Exception as e:
+                logger.error("host pdf build failed: %s", e)
+        if doc is None:
+            doc = text_to_pdf(f"DEIZZEN HOSTINTEL - {job_id}", text)
     else:
         doc = txt_bytes(text)
     await q.message.reply_document(document=doc, filename=f"{job_id}.{fmt}")

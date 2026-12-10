@@ -63,3 +63,7 @@ build/
 dist/
 *.egg
 *.log
+
+# Emoji font source (the PDF uses the small subset; rebuild with
+# scripts/build_emoji_font.py when a new emoji is added)
+reports/fonts/NotoEmoji-Source.ttf

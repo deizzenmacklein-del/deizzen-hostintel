@@ -118,7 +118,7 @@ def panel_text(admin, admin_username=None):
             "🔐 Administrator access only.",
             "📋 All administrative actions are recorded.",
             "",
-            "👤 Administrator: " + _admin_username_display(admin_username),
+            "👤 Admin: " + _admin_username_display(admin_username),
         ]
         return render("\n".join(lines))
     lines = [

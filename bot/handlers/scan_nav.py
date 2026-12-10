@@ -86,22 +86,27 @@ def _scan_alive(scan):
     return host_status(scan) == "REACHABLE"
 
 
+def host_state(scan):
+    """Display status in two words only: LIVE or DEAD."""
+    return "LIVE" if host_status(scan) in ("REACHABLE", "RESOLVES") else "DEAD"
+
+
+def host_state_line(scan):
+    """Status field value with its indicator."""
+    if host_state(scan) == "LIVE":
+        return f"{GLYPH['ok']} LIVE"
+    return f"{GLYPH['bad']} DEAD"
+
+
 def scan_completion_summary(scan):
-    """Compact completion summary shown after a scan finishes."""
+    """Clean completion notice: status and essential results only."""
     http = scan.get("http") or {}
     dns = scan.get("dns") or {}
-    host = scan.get("host") or scan.get("target") or "—"
-    status = host_status(scan)
-    status_word = status
-    status_emoji = {
-        "REACHABLE": "🟢", "RESOLVES": "🟡",
-        "UNREACHABLE": "🔴", "UNKNOWN": "⚪",
-    }.get(status, "⚪")
     addresses = _dns_summary(dns)
     if not addresses and scan.get("ip"):
         addresses = [scan.get("ip")]
     ip_text = ", ".join(str(x) for x in addresses) if addresses else "—"
-    proto, code = _http_status(http)
+    _proto, code = _http_status(http)
     if code is None:
         http_text = "—"
     elif isinstance(code, int) and 200 <= code < 300:
@@ -110,126 +115,15 @@ def scan_completion_summary(scan):
         http_text = str(code)
     final_url = http.get("final_url") or "—"
     server = http.get("server_header") or "—"
-    finished = scan.get("status") not in ("CANCELLED", "ERROR", "FAILED")
-    lines = []
-    lines.append("⚡ DEIZZEN SCAN SUMMARY")
-    lines.append("")
-    if finished:
-        lines.append("✅ Scan: 100% complete")
-    else:
-        lines.append("⚠️ Scan: incomplete")
-    lines.append(f"🎯 Target: {host}")
-    lines.append(f"{status_emoji} Status: {status_word}")
-    lines.append(f"🌐 Resolved IP: {ip_text}")
-    lines.append(f"📡 HTTP: {http_text}")
-    lines.append(f"🔗 Final URL: {final_url}")
-    lines.append(f"🖥️ Server: {server}")
-    lines.append("")
-    lines.append(design.SIGNATURE)
-    return "\n".join(lines)
-
-
-def intelligence_overview(scan):
-    """Short overview built only from findings that really exist."""
-    http = scan.get("http") or {}
-    dns = scan.get("dns") or {}
-    ipi = scan.get("ip_intel") or {}
-    cdn = scan.get("cdn") or {}
-    st = scan.get("server_tech") or {}
-    dnssec = scan.get("dnssec") or dns.get("dnssec") or {}
-    dns_state = scan.get("dns_state") or {}
-    cov = scan.get("coverage") or {}
-    lines = [category(GLYPH["coverage"], "Intelligence Overview")]
-
-    addresses = _dns_summary(dns)
-    if addresses:
-        lines.append(design.evidence(
-            design.CONFIRMED,
-            f"Host resolved to {len(addresses)} address(es).",
-        ))
-    elif scan.get("ip"):
-        lines.append(design.evidence(
-            design.CONFIRMED, f"Host resolved to {scan.get('ip')}.",
-        ))
-    else:
-        lines.append(design.evidence(
-            design.UNKNOWN, "No DNS address was observed for this host.",
-        ))
-
-    proto, status = _http_status(http)
-    if status is not None:
-        lines.append(design.evidence(
-            design.CONFIRMED, f"{proto} endpoint answered with HTTP {status}.",
-        ))
-        if isinstance(status, int) and 200 <= status < 400:
-            lines.append(design.evidence(
-                design.CONFIRMED, "The web endpoint is reachable.",
-            ))
-    elif cov.get("http") in ("FAILED", "NOT TESTED"):
-        lines.append(design.evidence(
-            design.NOT_TESTED if cov.get("http") == "NOT TESTED" else design.FAILED,
-            "No HTTP response was recorded.",
-        ))
-    else:
-        lines.append(design.evidence(
-            design.FAILED, "No HTTP endpoint answered.",
-        ))
-
-    if dns_state.get("state"):
-        lines.append(note(f"DNS / reachability state: {dns_state.get('state')}."))
-
-    if cdn.get("provider"):
-        lines.append(design.evidence(
-            design.DETECTED, f"CDN or proxy presence: {cdn.get('provider')}.",
-        ))
-    elif cov.get("cdn") == "NOT TESTED":
-        lines.append(design.evidence(
-            design.NOT_TESTED, "CDN was not assessed.",
-        ))
-    else:
-        lines.append(design.evidence(
-            design.DETECTED, "No CDN signature detected in the response headers.",
-        ))
-
-    dnssec_status = str(dnssec.get("status") or "").upper()
-    if not dnssec_status or dnssec_status in ("UNKNOWN", "NOT TESTED"):
-        lines.append(design.evidence(
-            design.NOT_TESTED, "DNSSEC was not assessed.",
-        ))
-    elif "NOT ENABLED" in dnssec_status or "INSECURE" in dnssec_status:
-        lines.append(design.evidence(
-            design.CONFIRMED, "DNSSEC is not enabled for this domain.",
-        ))
-    elif "ENABLED" in dnssec_status or "SECURE" in dnssec_status:
-        lines.append(design.evidence(
-            design.CONFIRMED, "DNSSEC is enabled for this domain.",
-        ))
-    else:
-        lines.append(design.evidence(
-            design.UNKNOWN, f"DNSSEC state: {dnssec.get('status')}.",
-        ))
-
-    technologies = st.get("technologies") or []
-    if technologies:
-        lines.append(design.evidence(
-            design.DETECTED, f"Technology fingerprint: {', '.join(map(str, technologies))}.",
-        ))
-    elif st.get("classification"):
-        lines.append(design.evidence(
-            design.POSSIBLE, f"Technology class: {st.get('classification')}.",
-        ))
-    else:
-        lines.append(design.evidence(
-            design.UNKNOWN, "Technology identification remains incomplete.",
-        ))
-
-    if cov.get("tls") == "NOT TESTED":
-        lines.append(design.evidence(
-            design.NOT_TESTED, "TLS certificate not tested here. Use the SNI Analyzer.",
-        ))
-    if ipi.get("isp") or ipi.get("org"):
-        lines.append(note(f"Network operator: {ipi.get('org') or ipi.get('isp')}."))
-    return lines
+    return "\n".join([
+        f"{GLYPH['done']} DEIZZEN SCAN COMPLETE",
+        "",
+        f"Status: {host_state_line(scan)}",
+        f"📍 IP: {ip_text}",
+        f"🚀 HTTP: {http_text}",
+        f"🔗 URL: {final_url}",
+        f"🖥️ Server: {server}",
+    ])
 
 
 def summary_for(kind, scan):
@@ -294,7 +188,7 @@ def _host_summary(scan):
         network_fields.append(
             field("CDN / proxy", f"{cdn.get('provider')} ({cdn.get('classification') or design.UNKNOWN})")
         )
-    network_fields.append(field("Reachability", host_status(scan)))
+    network_fields.append(field("Status", host_state_line(scan)))
     lines.extend(_block(GLYPH["network"], "Network Intelligence", network_fields))
 
     tech_fields = []
@@ -340,9 +234,6 @@ def _host_summary(scan):
             lines.append(bullet(str(err)[:240]))
         lines.append("")
 
-    lines.extend(intelligence_overview(scan))
-    lines.append("")
-
     lines.extend(design.footer())
     return "\n".join(lines)
 
@@ -353,19 +244,6 @@ def _sni_summary(scan):
         meta=f"TARGET {scan.get('hostname')} · {scan.get('dest_ip') or 'IP not given'}",
     )
     lines.append("")
-    lines.append(category(GLYPH["tls"], "Intelligence Overview"))
-    lines.append(design.evidence(
-        design.CONFIRMED if scan.get("handshake_success") else design.FAILED,
-        "TLS handshake succeeded." if scan.get("handshake_success")
-        else "TLS handshake failed.",
-    ))
-    trust = str(scan.get("trust_status") or design.UNKNOWN)
-    level = design.CONFIRMED if "VERIFIED" in trust.upper() else design.POSSIBLE
-    lines.append(design.evidence(level, f"Certificate trust: {trust}."))
-    if scan.get("cert_remaining_days") is not None:
-        lines.append(note(f"Certificate expires in {scan.get('cert_remaining_days')} days."))
-    lines.append("")
-
     lines.extend(_block(GLYPH["tls"], "Target Intelligence", [
         field("Hostname", scan.get("hostname")),
         field("Destination IP", scan.get("dest_ip")),
@@ -390,20 +268,10 @@ def _ws_summary(scan):
         meta=f"ENDPOINT {scan.get('endpoint')}",
     )
     lines.append("")
-    lines.append(category(GLYPH["coverage"], "Intelligence Overview"))
-    ok = bool(scan.get("handshake_ok"))
-    lines.append(design.evidence(
-        design.CONFIRMED if ok else design.FAILED,
-        "WebSocket upgrade completed." if ok else "WebSocket upgrade did not complete.",
-    ))
-    if scan.get("tls_ok") is not None:
-        lines.append(design.evidence(
-            design.CONFIRMED if scan.get("tls_ok") else design.FAILED,
-            "TLS connection established." if scan.get("tls_ok") else "TLS connection failed.",
-        ))
-    lines.append("")
+    upgrade = f"{GLYPH['ok']} OK" if scan.get("handshake_ok") else f"{GLYPH['bad']} FAILED"
     lines.extend(_block(GLYPH["network"], "Endpoint Intelligence", [
         field("Endpoint", scan.get("endpoint")),
+        field("Upgrade", upgrade),
         design.status_field("Status", scan.get("status")),
         field("TLS", f"{design.flag(scan.get('tls_ok'))} · verified {design.flag(scan.get('tls_verified'))}"),
         field("HTTP status", scan.get("status_code")),
@@ -422,23 +290,14 @@ def _port_summary(scan):
         meta=f"TARGET {scan.get('host')} · {scan.get('data_class') or 'LIVE RESULT'}",
     )
     lines.append("")
-    lines.append(category(GLYPH["coverage"], "Intelligence Overview"))
-    lines.append(design.evidence(
-        design.CONFIRMED, f"{summary['open']} open port(s) of {summary['tested']} tested.",
-    ))
-    if summary["open_ports"]:
-        lines.append(note(f"Open: {summary['open_ports']}."))
-    if summary["not_identified_open"]:
-        lines.append(design.evidence(
-            design.UNKNOWN, f"Open but not identified: {summary['not_identified_open']}.",
-        ))
-    lines.append("")
     fields = [
         field("Target", scan.get("host")),
         field("Observed", scan.get("timestamp")),
         field("Ports tested", summary["tested"]),
         field("Open", summary["open"]),
         field("Identified", summary["identified"]),
+        field("Open ports", summary["open_ports"]),
+        field("Open, not identified", summary["not_identified_open"]),
     ]
     lines.extend(_block(GLYPH["ports"], "Port Intelligence", fields))
     if summary["services"]:
@@ -569,7 +428,7 @@ def section_text(scan, section):
         return "\n".join(lines)
 
     if section == "ip":
-        lines = [category(GLYPH["network"], "IP & Network Intelligence")]
+        lines = [category(GLYPH["ip"], "IP & Network Intelligence")]
         lines.append(field("IP", scan.get("ip")))
         if ipi.get("observed_at"):
             lines.append(field("Observed at", ipi.get("observed_at")))
@@ -600,7 +459,7 @@ def section_text(scan, section):
         return "\n".join(lines)
 
     if section == "tech":
-        lines = [category(GLYPH["tech"], "Server & Technology")]
+        lines = [category(GLYPH["server"], "Server & Technology")]
         lines.append(field("Technologies", st.get("technologies")))
         lines.append(field("Classification", st.get("classification")))
         lines.append(field("Confidence", st.get("confidence")))
@@ -618,7 +477,7 @@ def section_text(scan, section):
         return "\n".join(lines)
 
     if section == "http":
-        lines = [category(GLYPH["network"], "HTTP / HTTPS Analysis")]
+        lines = [category(GLYPH["http"], "HTTP / HTTPS Analysis")]
         lines.append(field("HTTP status", http.get("http_status")))
         lines.append(field("HTTPS status", http.get("https_status")))
         lines.append(field("Final URL", http.get("final_url")))

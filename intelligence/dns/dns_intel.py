@@ -7,6 +7,7 @@ values, resolution metadata and resolver comparison where available.
 import dns.resolver
 import dns.exception
 import socket
+from concurrent.futures import ThreadPoolExecutor
 from config.settings import Config
 
 
@@ -75,6 +76,38 @@ def resolve_ptr(ip):
             return [], str(e)
 
 
+def _timed_record(hostname, rtype):
+    """One record query with the time it really ran."""
+    queried_at = __import__("datetime").datetime.now(
+        __import__("datetime").timezone.utc
+    ).isoformat()
+    vals, ttl, err = resolve_records_ex(hostname, rtype)
+    return {
+        "values": vals,
+        "ttl": ttl,
+        "ttl_source": "resolver answer" if ttl is not None else None,
+        "error": err,
+        "queried_at": queried_at,
+    }
+
+
+def _ptr_record(ip):
+    pvals, perr = resolve_ptr(ip)
+    return {"ip": ip, "values": pvals, "error": perr}
+
+
+def _resolver_check(hostname, label, servers):
+    vals, _, err = resolve_records_ex(hostname, "A", servers=servers, timeout=2)
+    return {
+        "resolver": label,
+        "values": sorted(vals or []),
+        "error": err,
+        "observed_at": __import__("datetime").datetime.now(
+            __import__("datetime").timezone.utc
+        ).isoformat(),
+    }
+
+
 def dns_full(hostname, cancel_check=None):
     """Comprehensive DNS intelligence for a hostname.
 
@@ -83,29 +116,28 @@ def dns_full(hostname, cancel_check=None):
     """
     result = {}
     record_types = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA"]
-    for rtype in record_types:
-        queried_at = __import__("datetime").datetime.now(
-            __import__("datetime").timezone.utc
-        ).isoformat()
-        vals, ttl, err = resolve_records_ex(hostname, rtype)
-        result[rtype] = {
-            "values": vals,
-            "ttl": ttl,
-            "ttl_source": "resolver answer" if ttl is not None else None,
-            "error": err,
-            "queried_at": queried_at,
+    # The record types are independent.  Query them together so eight
+    # separate round trips do not run one after another.  Every query still
+    # runs, and each answer keeps its own query time.
+    with ThreadPoolExecutor(max_workers=len(record_types)) as pool:
+        futures = {
+            rtype: pool.submit(_timed_record, hostname, rtype)
+            for rtype in record_types
         }
+        for rtype in record_types:
+            result[rtype] = futures[rtype].result()
 
     # Null MX detection: MX "0 ." means no mail service.
     mx_vals = result["MX"]["values"] or []
     result["null_mx"] = any(str(v).strip().startswith("0 ") and str(v).strip().endswith(".") for v in mx_vals) or any(str(v).strip() == "0 ." for v in mx_vals)
     result["mx_is_null"] = result["null_mx"]
 
-    # PTR for resolved IPs
+    # PTR for resolved IPs, one reverse lookup per address in parallel.
+    addresses = (result["A"]["values"] or []) + (result["AAAA"]["values"] or [])
     ptrs = []
-    for ip in (result["A"]["values"] or []) + (result["AAAA"]["values"] or []):
-        pvals, perr = resolve_ptr(ip)
-        ptrs.append({"ip": ip, "values": pvals, "error": perr})
+    if addresses:
+        with ThreadPoolExecutor(max_workers=min(8, len(addresses))) as pool:
+            ptrs = list(pool.map(_ptr_record, addresses))
     result["PTR"] = {"values": ptrs, "error": None if ptrs else "NO_IPS"}
 
     a = result["A"]["values"]
@@ -119,21 +151,16 @@ def dns_full(hostname, cancel_check=None):
     # Resolver comparison: default, Google and Cloudflare (best-effort).
     # A resolver error is INCONCLUSIVE, never a disagreement.
     try:
-        checks = []
-        for label, servers in (
+        resolver_sets = (
             ("default", None),
             ("google", ["8.8.8.8"]),
             ("cloudflare", ["1.1.1.1"]),
-        ):
-            vals, _, err = resolve_records_ex(hostname, "A", servers=servers, timeout=2)
-            checks.append({
-                "resolver": label,
-                "values": sorted(vals or []),
-                "error": err,
-                "observed_at": __import__("datetime").datetime.now(
-                    __import__("datetime").timezone.utc
-                ).isoformat(),
-            })
+        )
+        with ThreadPoolExecutor(max_workers=len(resolver_sets)) as pool:
+            checks = list(pool.map(
+                lambda item: _resolver_check(hostname, item[0], item[1]),
+                resolver_sets,
+            ))
         successful = [c for c in checks if c["error"] is None]
         if len(successful) >= 2:
             first = successful[0]["values"]

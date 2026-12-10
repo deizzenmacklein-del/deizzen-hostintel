@@ -54,6 +54,27 @@ def test_scan_alive_not_fabricated_from_status():
 def test_scan_completion_summary_dead_host():
     scan = {"host": "dead.example", "status": "SUCCESS", "http": {}, "dns": {}, "ip": None}
     text = scan_completion_summary(scan)
-    assert "UNREACHABLE" in text
-    assert "Resolved IP: —" in text
+    assert "DEIZZEN SCAN COMPLETE" in text
+    assert "Status: 🔴 DEAD" in text
+    assert "IP: —" in text
     assert "HTTP: —" in text
+
+
+def test_scan_completion_summary_is_clean():
+    scan = {
+        "host": "example.com", "status": "SUCCESS", "job_id": "JOB-1234567890",
+        "http": {"https_status": 200, "final_url": "https://example.com/",
+                 "server_header": "nginx"},
+        "dns": {"A": {"values": ["93.184.216.34"]}},
+    }
+    text = scan_completion_summary(scan)
+    assert "Status: 🟢 LIVE" in text
+    assert "93.184.216.34" in text
+    assert "example.com" in text
+    assert "nginx" in text
+    # Target, job id, login and scheduling lines are gone.
+    assert "JOB-1234567890" not in text
+    assert "Target" not in text
+    assert "Job" not in text
+    assert "Scheduled" not in text
+    assert "Login" not in text

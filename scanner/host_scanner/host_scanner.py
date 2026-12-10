@@ -142,59 +142,47 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
     url, host, parsed = normalize_target(target)
     result["host"] = host or validated_host
 
-    # DNS (fresh direct queries, every record carries its query time)
-    dns_result = None
-    if mode in ("auto",) or (options and options.get("dns")):
-        cancel_event = threading.Event()
-        try:
-            if _dns_accepts_cancel():
-                dns_result = await asyncio.to_thread(
-                    dns_full, host, cancel_check=cancel_event.is_set
-                )
-            else:
-                dns_result = await asyncio.to_thread(dns_full, host)
-        except asyncio.CancelledError:
-            # The worker thread cannot be killed.  It stops between bounded
-            # DNS queries, and the caller stops waiting immediately.
-            cancel_event.set()
-            result["status"] = "CANCELLED"
-            result["errors"].append("DNS work cancelled")
-            result["completed_at"] = _now()
-            result["freshness"] = assess_freshness(result)
-            raise
-        except Exception as e:
-            dns_result = {"error": str(e), "observed_at": _now()}
-            result["errors"].append(f"DNS: {e}")
-        if job_id is not None and db is not None and await is_scan_cancelled_async(db, job_id):
-            result["status"] = "CANCELLED"
-            result["errors"].append("scan cancelled during DNS stage")
-            result["completed_at"] = _now()
-            result["freshness"] = assess_freshness(result)
-            return result
+    # DNS, domain registration and the HTTP probe are independent live
+    # lookups.  They run together, so a slow RDAP endpoint or a slow web
+    # server does not add its full time to the scan.  No check is skipped and
+    # every result keeps its own observation time.
+    cancel_event = threading.Event()
+    want_dns = mode in ("auto",) or bool(options and options.get("dns"))
+    dns_task = None
+    if want_dns:
+        dns_task = asyncio.ensure_future(_dns_lookup(host, cancel_event))
+    registration_task = (
+        asyncio.ensure_future(_registration_lookup(host)) if host else None
+    )
+    http_task = asyncio.ensure_future(_http_lookup(host, target, url))
+    pending = [t for t in (dns_task, registration_task, http_task) if t is not None]
+    try:
+        await asyncio.gather(*pending)
+    except asyncio.CancelledError:
+        # The DNS worker thread cannot be killed.  It stops between bounded
+        # DNS queries, and the caller stops waiting immediately.
+        cancel_event.set()
+        for task in pending:
+            task.cancel()
+        result["status"] = "CANCELLED"
+        result["errors"].append("DNS work cancelled")
+        result["completed_at"] = _now()
+        result["freshness"] = assess_freshness(result)
+        raise
+    dns_result = dns_task.result() if dns_task is not None else None
+    registration = registration_task.result() if registration_task is not None else None
+    http_result = http_task.result()
+    if isinstance(dns_result, dict) and dns_result.get("error"):
+        result["errors"].append(f"DNS: {dns_result['error']}")
     result["dns"] = dns_result
     result["coverage"]["dns"] = "COMPLETED" if dns_result and not dns_result.get("error") else "PARTIALLY COMPLETED"
-
-    # Domain registration is reported only when RDAP confirms a record.
-    registration = None
-    if host:
-        try:
-            registration = await domain_registration(host)
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:
-            registration = {
-                "status": "LOOKUP FAILED",
-                "source": "RDAP (rdap.org)",
-                "error": str(e)[:160],
-                "observed_at": _now(),
-            }
-        if job_id is not None and db is not None and await is_scan_cancelled_async(db, job_id):
-            result["status"] = "CANCELLED"
-            result["errors"].append("scan cancelled during registration stage")
-            result["completed_at"] = _now()
-            result["freshness"] = assess_freshness(result)
-            return result
     result["registration"] = registration
+    if job_id is not None and db is not None and await is_scan_cancelled_async(db, job_id):
+        result["status"] = "CANCELLED"
+        result["errors"].append("scan cancelled during lookup stage")
+        result["completed_at"] = _now()
+        result["freshness"] = assess_freshness(result)
+        return result
     result["coverage"]["registration"] = (
         registration.get("status") if registration else "NOT TESTED"
     )
@@ -236,8 +224,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
         result["freshness"] = assess_freshness(result)
         return result
 
-    # HTTP/HTTPS analysis
-    http_result = await http_analyze(host, target, url)
+    # HTTP/HTTPS analysis was collected with the DNS and registration lookups.
     result["http"] = http_result
     result["coverage"]["http"] = "COMPLETED" if http_result and not (http_result.get("errors")) else "PARTIALLY COMPLETED"
     if job_id is not None and db is not None and await is_scan_cancelled_async(db, job_id):
@@ -247,12 +234,14 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
         result["freshness"] = assess_freshness(result)
         return result
 
-    # IP intelligence
+    # IP intelligence: the geolocation lookup and the RDAP lookup are
+    # independent, so they run at the same time.
     ip_intel = None
     if ip:
         try:
-            ip_intel = await ip_lookup_basic(ip)
-            rdap = await rdap_lookup(ip)
+            ip_intel, rdap = await asyncio.gather(
+                ip_lookup_basic(ip), rdap_lookup(ip)
+            )
             ip_intel["rdap"] = rdap
             ip_intel["classification"] = _classify_ip(ip)
         except Exception as e:
@@ -335,6 +324,48 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
     return result
 
 
+async def _dns_lookup(host, cancel_event):
+    """Run the blocking DNS collector in a worker thread."""
+    try:
+        if _dns_accepts_cancel():
+            return await asyncio.to_thread(
+                dns_full, host, cancel_check=cancel_event.is_set
+            )
+        return await asyncio.to_thread(dns_full, host)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        return {"error": str(e), "observed_at": _now()}
+
+
+async def _registration_lookup(host):
+    """RDAP registration lookup that never stops the scan on its own error."""
+    try:
+        return await domain_registration(host)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        return {
+            "status": "LOOKUP FAILED",
+            "source": "RDAP (rdap.org)",
+            "error": str(e)[:160],
+            "observed_at": _now(),
+        }
+
+
+async def _http_lookup(host, target, url):
+    """HTTP probe with its own error record."""
+    try:
+        return await http_analyze(host, target, url)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        return {
+            "errors": [f"request failed: {str(e)[:160]}"],
+            "observed_at": _now(),
+        }
+
+
 def _dns_accepts_cancel():
     try:
         return "cancel_check" in inspect.signature(dns_full).parameters
@@ -381,17 +412,21 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
 
     from security.ssrf import pinned_fetch
     schemes_data = {}
-    for scheme in ("https", "http"):
+
+    async def _fetch_scheme(scheme):
+        """Fetch one scheme. Returns (data, error)."""
         start_url = f"{scheme}://{host}{path}"
         try:
             start = time.time()
-            r, chain, err = await pinned_fetch(start_url, timeout=Config.RESP_TIMEOUT, max_redirects=Config.MAX_REDIRECTS)
+            r, chain, err = await pinned_fetch(
+                start_url, timeout=Config.RESP_TIMEOUT,
+                max_redirects=Config.MAX_REDIRECTS,
+            )
             elapsed = int((time.time() - start) * 1000)
             if err:
-                result["errors"].append(f"{scheme}: {err}")
-                continue
+                return None, f"{scheme}: {err}"
             statuses = [r.status_code]  # pinned_fetch returns final only; chain has hops
-            data = {
+            return {
                 "status": r.status_code,
                 "final_url": str(r.url),
                 "chain": chain,
@@ -402,29 +437,39 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
                 "elapsed": elapsed,
                 "server": r.headers.get("server"),
                 "text": r.text[:20000] if (r.headers.get("content-type", "").startswith("text")) else "",
-            }
-            schemes_data[scheme] = data
-            if scheme == "https":
-                result["https_status"] = r.status_code
-            else:
-                result["http_status"] = r.status_code
-            if result["final_url"] is None:
-                result["final_url"] = str(r.url)
-            if not result["redirect_chain"]:
-                result["redirect_chain"] = chain
-                result["redirect_statuses"] = statuses
-            if not result["headers"]:
-                result["headers"] = dict(r.headers)
-            if result["content_type"] is None:
-                result["content_type"] = r.headers.get("content-type")
-            if result["content_length"] is None:
-                result["content_length"] = r.headers.get("content-length")
-            if result["response_time_ms"] is None:
-                result["response_time_ms"] = elapsed
-            if result["server_header"] is None:
-                result["server_header"] = r.headers.get("server")
+            }, None
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
-            result["errors"].append(f"{scheme}: {str(e)[:120]}")
+            return None, f"{scheme}: {str(e)[:120]}"
+
+    # HTTPS and HTTP are separate endpoints.  Probe both at the same time
+    # instead of waiting for one to finish before the other starts.
+    fetched = await asyncio.gather(_fetch_scheme("https"), _fetch_scheme("http"))
+    for scheme, (data, err) in zip(("https", "http"), fetched):
+        if err:
+            result["errors"].append(err)
+            continue
+        schemes_data[scheme] = data
+        if scheme == "https":
+            result["https_status"] = data["status"]
+        else:
+            result["http_status"] = data["status"]
+        if result["final_url"] is None:
+            result["final_url"] = data["final_url"]
+        if not result["redirect_chain"]:
+            result["redirect_chain"] = data["chain"]
+            result["redirect_statuses"] = data["statuses"]
+        if not result["headers"]:
+            result["headers"] = data["headers"]
+        if result["content_type"] is None:
+            result["content_type"] = data["content_type"]
+        if result["content_length"] is None:
+            result["content_length"] = data["content_length"]
+        if result["response_time_ms"] is None:
+            result["response_time_ms"] = data["elapsed"]
+        if result["server_header"] is None:
+            result["server_header"] = data["server"]
 
     # http->https redirect detection
     http_data = schemes_data.get("http")
@@ -503,31 +548,34 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
                 cookies.append(current)
         result["cookies"] = cookies
 
-        # OPTIONS and HEAD use the same pinned transport as GET.
+        # OPTIONS and HEAD use the same pinned transport as GET.  Both probes
+        # are independent, so they run together.
         primary_scheme = "https" if https_data else "http"
-        try:
-            ro, _, oerr = await pinned_fetch(
-                f"{primary_scheme}://{host}{path}",
-                timeout=Config.CONN_TIMEOUT,
-                max_redirects=Config.MAX_REDIRECTS,
-                method="OPTIONS",
-            )
-            if not oerr and ro:
-                allow = ro.headers.get("allow")
-                if allow:
-                    result["supported_methods"] = [m.strip() for m in allow.split(",")]
-        except Exception:
-            pass
-        try:
-            rh, _, herr = await pinned_fetch(
-                f"{primary_scheme}://{host}{path}",
-                timeout=Config.CONN_TIMEOUT,
-                max_redirects=Config.MAX_REDIRECTS,
-                method="HEAD",
-            )
-            result["head_status"] = rh.status_code if (rh and not herr) else None
-        except Exception:
-            result["head_status"] = None
+
+        async def _probe(method):
+            try:
+                resp, _, perr = await pinned_fetch(
+                    f"{primary_scheme}://{host}{path}",
+                    timeout=Config.CONN_TIMEOUT,
+                    max_redirects=Config.MAX_REDIRECTS,
+                    method=method,
+                )
+                return resp, perr
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                return None, "probe_failed"
+
+        options_probe, head_probe = await asyncio.gather(
+            _probe("OPTIONS"), _probe("HEAD")
+        )
+        ro, oerr = options_probe
+        if not oerr and ro:
+            allow = ro.headers.get("allow")
+            if allow:
+                result["supported_methods"] = [m.strip() for m in allow.split(",")]
+        rh, herr = head_probe
+        result["head_status"] = rh.status_code if (rh and not herr) else None
 
     # timings: measure connection for primary
     scheme_for_timing = "https" if https_data else "http"
@@ -547,14 +595,14 @@ def format_host_report(scan):
     lines = []
     lines.append("⚡ POWERED BY DEIZZEN 001")
     lines.append("")
-    lines.append("=== HOST INTELLIGENCE REPORT ===")
+    lines.append("🖥️ HOST INTELLIGENCE REPORT")
     lines.append(f"Target: {scan.get('target')}")
     lines.append(f"Host: {scan.get('host')}")
     lines.append(f"Timestamp: {scan.get('timestamp')}")
     lines.extend(format_realtime_lines(scan))
     lines.append("")
     # Part 1 Executive Summary
-    lines.append("--- PART 1: EXECUTIVE SUMMARY ---")
+    lines.append("🎯 PART 1: EXECUTIVE SUMMARY")
     http = scan.get("http") or {}
     ipi = scan.get("ip_intel") or {}
     dns = scan.get("dns") or {}
@@ -582,7 +630,7 @@ def format_host_report(scan):
             lines.append(f"  - {e}")
     lines.append("")
     # Part 2 DNS
-    lines.append("--- PART 2: DOMAIN & DNS INTELLIGENCE ---")
+    lines.append("📡 PART 2: DOMAIN & DNS INTELLIGENCE")
     for rtype in ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA", "PTR"]:
         v = dns.get(rtype, {})
         if rtype == "PTR":
@@ -598,7 +646,7 @@ def format_host_report(scan):
         lines.extend(format_dnssec_lines(dns["dnssec"]))
     lines.append("")
     # Part 3 IP/Network
-    lines.append("--- PART 3: IP, ASN & NETWORK INTELLIGENCE ---")
+    lines.append("🌐 PART 3: IP, ASN & NETWORK INTELLIGENCE")
     lines.append(f"IP: {scan.get('ip')}")
     cls = ipi.get("classification") or {}
     lines.append(f"Classification: {cls}")
@@ -612,13 +660,13 @@ def format_host_report(scan):
     lines.append(f"RDAP range: {rdap.get('startAddress')} - {rdap.get('endAddress')}  cidr: {rdap.get('cidr')}")
     lines.append("")
     # Part 4 Hosting/Geo
-    lines.append("--- PART 4: HOSTING & GEOLOCATION INTELLIGENCE ---")
+    lines.append("☁️ PART 4: HOSTING & GEOLOCATION INTELLIGENCE")
     lines.append(f"Lat: {ipi.get('lat')}  Lon: {ipi.get('lon')}  Timezone: {ipi.get('timezone')}")
     lines.append(f"Mobile: {ipi.get('mobile')}  Proxy: {ipi.get('proxy')}")
     lines.append("Note: geolocation is approximate, not exact physical server address.")
     lines.append("")
     # Part 5 HTTP/HTTPS
-    lines.append("--- PART 5: HTTP & HTTPS ANALYSIS ---")
+    lines.append("🚀 PART 5: HTTP & HTTPS ANALYSIS")
     lines.append(f"HTTP status: {http.get('http_status')}  HTTPS status: {http.get('https_status')}")
     lines.append(f"Final URL: {http.get('final_url')}")
     lines.append(f"Redirect chain: {http.get('redirect_chain')}")
@@ -638,28 +686,28 @@ def format_host_report(scan):
     lines.append(f"Timings: {http.get('timings')}")
     lines.append("")
     # Part 6 Server/Tech
-    lines.append("--- PART 6: SERVER & TECHNOLOGY FINGERPRINTING ---")
+    lines.append("🧠 PART 6: SERVER & TECHNOLOGY FINGERPRINTING")
     lines.append(f"Technologies: {st.get('technologies')}")
     lines.append(f"Classification: {st.get('classification')}  Confidence: {st.get('confidence')}")
     lines.append(f"Evidence: {st.get('evidence')}")
     lines.append(f"OS indicator: {scan.get('os_indicator')}")
     lines.append("")
     # Part 7 TLS (not applicable here)
-    lines.append("--- PART 7: TLS & CERTIFICATE ANALYSIS ---")
+    lines.append("🔒 PART 7: TLS & CERTIFICATE ANALYSIS")
     lines.append("TLS details available via /sni command.")
     lines.append("")
     # Part 8 CDN
-    lines.append("--- PART 8: CDN, PROXY & INFRASTRUCTURE ---")
+    lines.append("☁️ PART 8: CDN, PROXY & INFRASTRUCTURE")
     lines.append(f"Provider: {cdn.get('provider')}  Classification: {cdn.get('classification')}")
     lines.append(f"Evidence: {cdn.get('evidence')}")
     lines.append(f"Origin uncertainty: {cdn.get('origin_uncertainty')}")
     lines.append("")
     # Part 9 Related
-    lines.append("--- PART 9: RELATED DOMAINS & SUBDOMAINS ---")
+    lines.append("🗂️ PART 9: RELATED DOMAINS & SUBDOMAINS")
     lines.append("Use /discover for subdomain and related host intelligence.")
     lines.append("")
     # Part 10 Ports
-    lines.append("--- PART 10: PORT & SERVICE RESULTS ---")
+    lines.append("🔌 PART 10: PORT & SERVICE RESULTS")
     ports = scan.get("ports")
     if isinstance(ports, list) and ports:
         from scanner.port_scanner.port_scanner import (
@@ -680,7 +728,7 @@ def format_host_report(scan):
         lines.append("Port scanning not performed by default (allowlist required). Use /ports.")
     lines.append("")
     # Part 11 Security/Reputation
-    lines.append("--- PART 11: SECURITY & REPUTATION ---")
+    lines.append("🛡️ PART 11: SECURITY & REPUTATION")
     lines.append(f"SSRF protection: active. Private IP blocked: {scan.get('ip') and is_private_ip(scan.get('ip'))}")
     lines.append(f"Reputation providers available: {_has_reputation_keys()}")
     prov = scan.get("providers")
@@ -688,12 +736,12 @@ def format_host_report(scan):
         lines.append(f"Provider results: {prov}")
     lines.append("")
     # Part 12 Performance
-    lines.append("--- PART 12: PERFORMANCE & AVAILABILITY ---")
+    lines.append("⚡ PART 12: PERFORMANCE & AVAILABILITY")
     lines.append(f"Response time ms: {http.get('response_time_ms')}")
     lines.append(f"Timings: {http.get('timings')}")
     lines.append("")
     # Part 13 Sources/Coverage
-    lines.append("--- PART 13: SOURCES, EVIDENCE & LIMITATIONS ---")
+    lines.append("🧾 PART 13: SOURCES, EVIDENCE & LIMITATIONS")
     lines.append(f"Coverage: {scan.get('coverage')}")
     provider_summary = scan.get("provider_summary") or {}
     if provider_summary:
@@ -715,7 +763,7 @@ def format_host_report(scan):
     lines.append("")
     lines.append("⚡ POWERED BY DEIZZEN 001")
     lines.append("")
-    lines.append("--- ERRORS ---")
+    lines.append("⚠️ ERRORS")
     for e in (scan.get("errors") or []) + (http.get("errors") or []):
         lines.append(f"- {e}")
     return "\n".join(lines)

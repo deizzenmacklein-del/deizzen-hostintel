@@ -74,7 +74,7 @@ def test_pages_respect_telegram_limit_and_keep_pairs():
         assert ":" in first or first == "" or not first.startswith("value-")
 
 
-def test_overview_separates_untested_from_negative():
+def test_report_has_no_overview_or_reachability_field():
     scan = {
         "host": "example.com",
         "status": "SUCCESS",
@@ -83,17 +83,23 @@ def test_overview_separates_untested_from_negative():
         "coverage": {"http": "COMPLETED", "tls": "NOT TESTED", "ports": "NOT TESTED"},
     }
     out = exec_summary(scan)
-    assert "NOT TESTED" in out
-    assert "DNSSEC was not assessed" in out
-    assert "TLS certificate not tested" in out
-    assert "INTELLIGENCE OVERVIEW" in design.unstyle(out).upper()
+    upper = design.unstyle(out).upper()
+    assert "INTELLIGENCE OVERVIEW" not in upper
+    assert "REACHABILITY" not in upper
+    assert "NOT TESTED" in upper
+    assert "OK" in upper
+    assert "COMPLETED" not in upper
 
 
-def test_coverage_reports_completed_failed_and_untested():
+def test_coverage_reports_ok_failed_and_untested():
     block = "\n".join(design.coverage(
         {"dns": "COMPLETED", "http": "FAILED", "ports": "NOT TESTED"}
     ))
     assert "🟢" in block and "🔴" in block and "⚪" in block
+    assert "DNS: 🟢 OK" in block
+    assert "COMPLETED" not in block
+    assert "HTTP: 🔴 FAILED" in block
+    assert "PORTS: ⚪ NOT TESTED" in block
 
 
 def test_every_scan_kind_has_signature_and_footer():

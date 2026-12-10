@@ -33,14 +33,17 @@ INDENT = "  "
 GLYPH = {
     "target": "🎯",
     "dns": "📡",
-    "network": "🌍",
+    "network": "🌐",
     "security": "🛡️",
-    "tech": "🖥️",
+    "tech": "🧠",
+    "server": "🖥️",
+    "http": "🚀",
+    "ip": "📍",
     "performance": "⚡",
-    "coverage": "🧠",
+    "coverage": "📊",
     "evidence": "📜",
     "warning": "⚠️",
-    "tls": "🔐",
+    "tls": "🔒",
     "ports": "🔌",
     "cdn": "☁️",
     "job": "🆔",
@@ -211,8 +214,33 @@ def yes_no(value, yes="🟢 YES", no="🔴 NO"):
     return f"{GLYPH['unknown']} {UNKNOWN}"
 
 
+def coverage_label(value):
+    """Short status word and glyph for one coverage entry.
+
+    A successful check reads ``OK``.  Longer words such as ``COMPLETED`` are
+    not repeated in the report.
+    """
+    state = str(value or "").strip().upper()
+    detail = ""
+    if "(" in state:
+        detail = " " + state[state.index("("):]
+    if state.startswith("COMPLETED") or state == "OK":
+        return GLYPH["ok"], "OK"
+    if state.startswith("PARTIAL"):
+        return GLYPH["partial"], "PARTIAL"
+    if state.startswith("FAIL"):
+        return GLYPH["bad"], "FAILED"
+    if state.startswith("NOT APPLICABLE"):
+        return GLYPH["unknown"], "N/A" + detail
+    if state.startswith("NOT TESTED"):
+        return GLYPH["unknown"], "NOT TESTED" + detail
+    if state.startswith("UNAVAILABLE"):
+        return GLYPH["unknown"], "UNAVAILABLE"
+    return GLYPH["unknown"], state or UNKNOWN
+
+
 def coverage(coverage_map, order=None):
-    """Intelligence coverage block: completed, partial, untested, failed."""
+    """Intelligence coverage block: OK, partial, untested, failed."""
     data = coverage_map or {}
     keys = list(order or data.keys())
     lines = [category(GLYPH["coverage"], "Intelligence Coverage")]
@@ -220,19 +248,8 @@ def coverage(coverage_map, order=None):
         lines.append(note("No module reported its coverage."))
         return lines
     for key in keys:
-        value = data.get(key, NOT_TESTED)
-        state = str(value).upper()
-        if state.startswith("COMPLETED"):
-            mark = GLYPH["ok"]
-        elif state.startswith("PARTIAL"):
-            mark = GLYPH["partial"]
-        elif state.startswith("FAIL"):
-            mark = GLYPH["bad"]
-        elif state.startswith("NOT TESTED"):
-            mark = GLYPH["unknown"]
-        else:
-            mark = GLYPH["unknown"]
-        lines.append(f"{str(key).replace('_', ' ').upper()}: {mark} {value}")
+        mark, word = coverage_label(data.get(key, NOT_TESTED))
+        lines.append(f"{str(key).replace('_', ' ').upper()}: {mark} {word}")
     return lines
 
 
