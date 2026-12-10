@@ -45,7 +45,22 @@ if [ -f "$APP_DIR/.env" ]; then
     chmod 0640 "$APP_DIR/.env"
 fi
 
-# Shared virtual environment, if it already exists.
+# Shared virtual environment.
+PYTHON_BIN=""
+for cand in python3.12 python3.11 python3.10 python3; do
+    if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import venv, ensurepip" >/dev/null 2>&1; then
+        PYTHON_BIN="$cand"
+        break
+    fi
+done
+if [ ! -d "$APP_DIR/.venv" ]; then
+    if [ -n "$PYTHON_BIN" ]; then
+        echo "Creating shared virtual environment with $PYTHON_BIN"
+        "$PYTHON_BIN" -m venv "$APP_DIR/.venv"
+    else
+        echo "WARNING: no Python with venv module found. Install python3-venv (e.g. apt install python3-venv) as root, then re-run this script." >&2
+    fi
+fi
 if [ -d "$APP_DIR/.venv" ]; then
     chown -R "$SERVICE_USER:$SERVICE_USER" "$APP_DIR/.venv"
     find "$APP_DIR/.venv" -type d -exec chmod 775 {} +

@@ -48,8 +48,23 @@ ln -sfn "$APP_DIR/data"     "$RELEASE_DIR/data"
 ln -sfn "$APP_DIR/backups"  "$RELEASE_DIR/backups"
 ln -sfn "$APP_DIR/logs"     "$RELEASE_DIR/logs"
 
+# Pick a Python interpreter that has the venv module available.
+PYTHON_BIN=""
+for cand in python3.12 python3.11 python3.10 python3; do
+    if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import venv, ensurepip" >/dev/null 2>&1; then
+        PYTHON_BIN="$cand"
+        break
+    fi
+done
+if [ -z "$PYTHON_BIN" ]; then
+    echo "ERROR: no Python with venv module found." >&2
+    echo "Install python3-venv (e.g. apt install python3-venv or python3.10-venv) as root and retry." >&2
+    exit 1
+fi
+
 if [ ! -d "$APP_DIR/.venv" ]; then
-    python3 -m venv "$APP_DIR/.venv"
+    echo "Creating virtual environment with $PYTHON_BIN"
+    "$PYTHON_BIN" -m venv "$APP_DIR/.venv"
 fi
 ln -sfn "$APP_DIR/.venv" "$RELEASE_DIR/.venv"
 
