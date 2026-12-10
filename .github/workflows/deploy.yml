@@ -39,4 +39,11 @@ jobs:
           port: ${{ secrets.DEPLOY_PORT }}
           script_stop: true
           script: |
-            bash /opt/deizzen-hostintel/deploy.sh ${{ github.sha }}
+            set -e
+            APP_DIR=/opt/deizzen-hostintel
+            if [ ! -x "$APP_DIR/deploy.sh" ]; then
+              mkdir -p "$APP_DIR"
+              curl -fsSL "https://raw.githubusercontent.com/deizzenmacklein-del/deizzen-hostintel/freebuff/aca499fa7a22c75412d6f4cf/scripts/deploy.sh" -o "$APP_DIR/deploy.sh"
+              chmod 755 "$APP_DIR/deploy.sh"
+            fi
+            bash "$APP_DIR/deploy.sh" ${{ github.sha }}
