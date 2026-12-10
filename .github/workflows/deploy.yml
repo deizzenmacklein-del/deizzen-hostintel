@@ -42,6 +42,12 @@ jobs:
             set -e
             APP_DIR=/opt/deizzen-hostintel
             mkdir -p "$APP_DIR"
-            curl -fsSL "https://raw.githubusercontent.com/deizzenmacklein-del/deizzen-hostintel/freebuff/aca499fa7a22c75412d6f4cf/scripts/deploy.sh" -o "$APP_DIR/deploy.sh"
-            chmod 755 "$APP_DIR/deploy.sh"
+            TMP_SCRIPT="$(mktemp "$APP_DIR/.deploy.sh.XXXXXX")"
+            trap 'rm -f "$TMP_SCRIPT"' EXIT
+            curl -fsSL "https://raw.githubusercontent.com/deizzenmacklein-del/deizzen-hostintel/freebuff/aca499fa7a22c75412d6f4cf/scripts/deploy.sh" -o "$TMP_SCRIPT"
+            test -s "$TMP_SCRIPT"
+            bash -n "$TMP_SCRIPT"
+            chmod 755 "$TMP_SCRIPT"
+            mv -f "$TMP_SCRIPT" "$APP_DIR/deploy.sh"
+            trap - EXIT
             bash "$APP_DIR/deploy.sh" ${{ github.sha }}
