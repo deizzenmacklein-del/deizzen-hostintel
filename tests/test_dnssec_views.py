@@ -77,8 +77,9 @@ def test_dns_section_contains_dnssec_evidence():
 
 
 def test_dnssec_section_lists_keys_and_warning():
+    from bot.ui import design
     text = section_text(_host_scan(), "dnssec")
-    assert "DNSSEC INTELLIGENCE" in text
+    assert "DNSSEC INTELLIGENCE" in design.unstyle(text)
     assert "tag 1234" in text
     assert "resolver-reported" in text
 

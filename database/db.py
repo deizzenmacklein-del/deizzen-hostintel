@@ -32,7 +32,13 @@ class Database:
         from database.schema import SCHEMA_SQL
         await self.conn.executescript(SCHEMA_SQL)
         # lightweight migrations
-        for stmt in ("ALTER TABLE scan_jobs ADD COLUMN result_json TEXT",):
+        for stmt in (
+            "ALTER TABLE scan_jobs ADD COLUMN result_json TEXT",
+            "ALTER TABLE scan_jobs ADD COLUMN cancel_flag INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE scan_jobs ADD COLUMN cancelled_at TEXT",
+            "ALTER TABLE scan_jobs ADD COLUMN cancelled_by INTEGER",
+            "ALTER TABLE scan_jobs ADD COLUMN cancel_reason TEXT",
+        ):
             try:
                 await self.conn.execute(stmt)
             except Exception:

@@ -16,14 +16,15 @@ async def test_callback_unauthorized_scan_access():
         def __init__(self, data, uid):
             self.data = data; self.from_user = FakeUser(uid); self.edits = []
         async def answer(self): pass
-        async def edit_message_text(self, text, reply_markup=None): self.edits.append(text)
+        async def edit_message_text(self, text, reply_markup=None, **kwargs): self.edits.append(text)
     class FakeUpd:
         def __init__(self, data, uid): self.callback_query = FakeQuery(data, uid)
 
     ctx = MagicMock(); ctx.user_data = {}
     upd = FakeUpd("scanview:JOBX:dns", 9999)
     await callback_router(upd, ctx)
-    assert any("Unauthorized" in e for e in upd.callback_query.edits)
+    from bot.ui import design
+    assert any("unauthorized" in design.unstyle(e).lower() for e in upd.callback_query.edits)
 
 
 async def test_compare_command_requires_ownership(monkeypatch):
@@ -38,7 +39,7 @@ async def test_compare_command_requires_ownership(monkeypatch):
         def __init__(self, uid): self.id = uid; self.username = "u"; self.full_name = "U"
     class FakeMsg:
         def __init__(self): self.replies = []
-        async def reply_text(self, text, reply_markup=None): self.replies.append(text)
+        async def reply_text(self, text, reply_markup=None, **kwargs): self.replies.append(text)
     class FakeUpd:
         def __init__(self, uid):
             self.effective_user = FakeUser(uid)

@@ -14,12 +14,14 @@ from discovery.recursive_discovery.recursive_discovery import recursive_discover
 from discovery.subdomain_discovery.subdomain_discovery import discover_subdomains
 from discovery.classification.classification import classify_host
 from registry.registry import add_or_update_host, update_from_scan
-from reports.reports import text_to_pdf, txt_bytes
 from config.settings import Config
 from bot.scan_cache import store_scan
 from bot.handlers.scan_nav import exec_summary
 from bot.keyboards.scan_nav_kb import scan_result_menu
-from bot.keyboards.user_kb import back_to_user_menu
+from bot.keyboards.user_kb import back_to_user_menu, scan_running_kb
+from bot.ui import design
+from bot.ui.formatting import esc, render, render_pages
+from bot.ui.replies import reply, denied, usage, done, failed
 from scanner.port_scanner.port_scanner import scan_ports
 from intelligence.url_intelligence.url_extractor import extract_urls
 from intelligence.realtime import DATA_HISTORICAL, assess_freshness
@@ -32,17 +34,6 @@ def _job_id():
 
 
 async def scan_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    tg_id = update.effective_user.id
-    if await is_lockdown_active() and not await is_admin(tg_id):
-        await update.message.reply_text("System is in emergency lockdown.")
-        return
-    allowed, reason = await check_user_access(tg_id)
-    if not allowed:
-        await update.message.reply_text(f"Access not allowed: {reason}")
-        return
-    if not await rate_limit_check(tg_id, "scan"):
-        await update.message.reply_text("Rate limit exceeded. Try later.")
-        return
     args = context.args
     text = update.message.text or ""
     targets = []
@@ -55,7 +46,23 @@ async def scan_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if ln:
                 targets.append(ln)
     if not targets:
-        await update.message.reply_text("Usage: /scan <target>  (or multiple lines)")
+        await usage(update, "/scan <target>")
+        return
+    await scan_targets(update, context, targets)
+
+
+async def scan_targets(update, context, targets):
+    """Run a scan for one or more targets. Guarded by access, lockdown and rate limit."""
+    tg_id = update.effective_user.id
+    if await is_lockdown_active() and not await is_admin(tg_id):
+        await denied(update, "System is in emergency lockdown.", title="Emergency Lockdown")
+        return
+    allowed, reason = await check_user_access(tg_id)
+    if not allowed:
+        await denied(update, f"Access not allowed: {reason}")
+        return
+    if not await rate_limit_check(tg_id, "scan"):
+        await denied(update, "Rate limit exceeded. Try again later.", title="Rate Limit")
         return
     mode = context.user_data.get("scan_mode", "auto")
     cats = context.user_data.get("scan_cats", [])
@@ -85,7 +92,17 @@ async def run_single_scan(update, context, target, mode, cats):
         "cancelled_by": None,
         "cancel_reason": None,
     })
-    msg = await update.message.reply_text(f"Scanning {target}... (job {job_id})")
+    running = [
+        design.category(design.GLYPH["scan"], "Scan Running"), "",
+        design.field("Target", target),
+        design.field("Job", job_id),
+        design.note("Fresh direct checks. Tap Cancel to stop this scan."),
+    ]
+    msg = await update.message.reply_text(
+        render("\n".join(running)),
+        parse_mode="HTML",
+        reply_markup=scan_running_kb(job_id, "host"),
+    )
     try:
         scan = await scan_host(target, job_id=job_id)
         if scan.get("status") == "CANCELLED":
@@ -96,7 +113,13 @@ async def run_single_scan(update, context, target, mode, cats):
                 (job_id,),
             )
             await msg.edit_text(
-                f"Scan {job_id} cancelled by you.", reply_markup=back_to_user_menu(),
+                render("\n".join([
+                    design.category(design.GLYPH["cancel"], "Scan Cancelled"), "",
+                    design.field("Job", job_id),
+                    design.note("The scan stopped and its job is closed."),
+                ])),
+                parse_mode="HTML",
+                reply_markup=back_to_user_menu(),
             )
             return
         report = format_host_report(scan)
@@ -152,22 +175,50 @@ async def run_single_scan(update, context, target, mode, cats):
             await db.update("scan_jobs", {"result_json": _json.dumps(scan)}, "job_id=?", (job_id,))
         except Exception as e:
             logger.error("result_json store failed: %s", e)
-        await msg.edit_text(exec_summary(scan) + registry_note, reply_markup=scan_result_menu(job_id))
+        # Progress message is closed, the report is sent as new messages.
         try:
-            pdf = text_to_pdf("Host Scan Report", report)
-            await update.message.reply_document(document=pdf, filename=f"{job_id}.pdf")
-            await update.message.reply_document(document=txt_bytes(report), filename=f"{job_id}.txt")
+            done = [
+                design.category(design.GLYPH["done"], "Scan Complete"), "",
+                design.field("Target", target),
+                design.field("Job", job_id),
+            ]
+            await msg.edit_text(render("\n".join(done)), parse_mode="HTML")
         except Exception as e:
-            logger.error("file send failed: %s", e)
+            logger.error("progress message update failed: %s", e)
+        summary = exec_summary(scan)
+        if registry_note:
+            summary += f"\n{design.note(registry_note.strip())}"
+        pages = render_pages(summary)
+        for i, page in enumerate(pages):
+            last = i == len(pages) - 1
+            await update.message.reply_text(
+                page,
+                parse_mode="HTML",
+                reply_markup=scan_result_menu(job_id) if last else None,
+            )
     except Exception as e:
         logger.exception("scan failed")
         await db.update("scan_jobs", {"status": "FAILED", "finished_at": now_iso(), "error": str(e)}, "job_id=?", (job_id,))
-        await msg.edit_text(f"Scan failed: {e}")
+        await msg.edit_text(
+            render("\n".join([
+                design.category(design.GLYPH["bad"], "Scan Failed"), "",
+                design.field("Job", job_id),
+                design.warning(str(e)[:300]),
+            ])),
+            parse_mode="HTML",
+        )
 
 
 async def run_bulk_scan(update, context, targets, mode, cats):
     tg_id = update.effective_user.id
-    await update.message.reply_text(f"Bulk scanning {len(targets)} targets...")
+    await update.message.reply_text(
+        render("\n".join([
+            design.category("📦", "Bulk Scan"), "",
+            design.field("Targets", len(targets)),
+            design.note("Each target is scanned in turn."),
+        ])),
+        parse_mode="HTML",
+    )
     for t in targets:
         await run_single_scan(update, context, t, mode, cats)
 
@@ -175,11 +226,11 @@ async def run_bulk_scan(update, context, targets, mode, cats):
 async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     if await is_lockdown_active() and not await is_admin(tg_id):
-        await update.message.reply_text("System is in emergency lockdown.")
+        await denied(update, "System is in emergency lockdown.", title="Emergency Lockdown")
         return
     allowed, reason = await check_user_access(tg_id)
     if not allowed:
-        await update.message.reply_text(f"Access not allowed: {reason}")
+        await denied(update, f"Access not allowed: {reason}")
         return
     args = context.args
     if not args:
@@ -189,7 +240,7 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         target = " ".join(args)
     if not target:
-        await update.message.reply_text("Usage: /sni <hostname> [dest_ip]")
+        await usage(update, "/sni <hostname> [dest_ip]")
         return
     parts = target.split()
     hostname = parts[0]
@@ -205,7 +256,13 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "job_id": job_id, "user_telegram_id": tg_id, "scan_type": "SNI_SCAN",
         "target": target, "status": "RUNNING", "mode": "auto", "created_at": now_iso(), "started_at": now_iso(),
     })
-    msg = await update.message.reply_text(f"Analyzing SNI for {hostname}... (job {job_id})")
+    running = [
+        design.category("🛰️", "SNI Analysis Running"), "",
+        design.field("Hostname", hostname),
+        design.field("Destination IP", dest_ip or "resolved automatically"),
+        design.field("Job", job_id),
+    ]
+    msg = await update.message.reply_text(render("\n".join(running)), parse_mode="HTML")
     try:
         from diagnostics.executor import run_diagnostic
         r = await run_diagnostic(analyze_sni, hostname, dest_ip=dest_ip)
@@ -229,27 +286,43 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await db.update("scan_jobs", {"result_json": _json.dumps(r)}, "job_id=?", (job_id,))
         except Exception as e:
             logger.error("result_json store failed: %s", e)
-        await msg.edit_text(report[:4000])
-        try:
-            pdf = text_to_pdf("SNI Analysis Report", report)
-            await update.message.reply_document(document=pdf, filename=f"{job_id}.pdf")
-            await update.message.reply_document(document=txt_bytes(report), filename=f"{job_id}.txt")
-        except Exception as e:
-            logger.error("file send failed: %s", e)
+        await msg.edit_text(
+            render("\n".join([
+                design.category(design.GLYPH["done"], "Analysis Complete"), "",
+                design.field("Hostname", hostname),
+                design.field("Job", job_id),
+            ])),
+            parse_mode="HTML",
+        )
+        from bot.handlers.scan_nav import summary_for
+        pages = render_pages(summary_for("SNI_SCAN", r))
+        for i, page in enumerate(pages):
+            last = i == len(pages) - 1
+            await update.message.reply_text(
+                page, parse_mode="HTML",
+                reply_markup=scan_result_menu(job_id, "SNI_SCAN") if last else None,
+            )
     except Exception as e:
         logger.exception("sni failed")
         await db.update("scan_jobs", {"status": "FAILED", "finished_at": now_iso(), "error": str(e)}, "job_id=?", (job_id,))
-        await msg.edit_text(f"SNI analysis failed: {e}")
+        await msg.edit_text(
+            render("\n".join([
+                design.category(design.GLYPH["bad"], "SNI Analysis Failed"), "",
+                design.field("Job", job_id),
+                design.warning(str(e)[:300]),
+            ])),
+            parse_mode="HTML",
+        )
 
 
 async def ws_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     if await is_lockdown_active() and not await is_admin(tg_id):
-        await update.message.reply_text("System is in emergency lockdown.")
+        await denied(update, "System is in emergency lockdown.", title="Emergency Lockdown")
         return
     allowed, reason = await check_user_access(tg_id)
     if not allowed:
-        await update.message.reply_text(f"Access not allowed: {reason}")
+        await denied(update, f"Access not allowed: {reason}")
         return
     args = context.args
     if args:
@@ -259,7 +332,7 @@ async def ws_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parts = text.split(None, 1)
         endpoint = parts[1].strip() if len(parts) > 1 else ""
     if not endpoint:
-        await update.message.reply_text("Usage: /ws <endpoint>")
+        await usage(update, "/ws <endpoint>")
         return
     job_id = _job_id()
     db = await get_db()
@@ -267,7 +340,12 @@ async def ws_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "job_id": job_id, "user_telegram_id": tg_id, "scan_type": "WS_TEST",
         "target": endpoint, "status": "RUNNING", "mode": "auto", "created_at": now_iso(), "started_at": now_iso(),
     })
-    msg = await update.message.reply_text(f"Testing WebSocket {endpoint}... (job {job_id})")
+    running = [
+        design.category("🌐", "WebSocket Test Running"), "",
+        design.field("Endpoint", endpoint),
+        design.field("Job", job_id),
+    ]
+    msg = await update.message.reply_text(render("\n".join(running)), parse_mode="HTML")
     try:
         r = await test_websocket(endpoint)
         report = format_ws_report(r)
@@ -291,27 +369,43 @@ async def ws_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await db.update("scan_jobs", {"result_json": _json.dumps(r)}, "job_id=?", (job_id,))
         except Exception as e:
             logger.error("result_json store failed: %s", e)
-        await msg.edit_text(report[:4000])
-        try:
-            pdf = text_to_pdf("WebSocket Test Report", report)
-            await update.message.reply_document(document=pdf, filename=f"{job_id}.pdf")
-            await update.message.reply_document(document=txt_bytes(report), filename=f"{job_id}.txt")
-        except Exception as e:
-            logger.error("file send failed: %s", e)
+        await msg.edit_text(
+            render("\n".join([
+                design.category(design.GLYPH["done"], "Test Complete"), "",
+                design.field("Endpoint", endpoint),
+                design.field("Job", job_id),
+            ])),
+            parse_mode="HTML",
+        )
+        from bot.handlers.scan_nav import summary_for
+        pages = render_pages(summary_for("WS_TEST", r))
+        for i, page in enumerate(pages):
+            last = i == len(pages) - 1
+            await update.message.reply_text(
+                page, parse_mode="HTML",
+                reply_markup=scan_result_menu(job_id, "WS_TEST") if last else None,
+            )
     except Exception as e:
         logger.exception("ws failed")
         await db.update("scan_jobs", {"status": "FAILED", "finished_at": now_iso(), "error": str(e)}, "job_id=?", (job_id,))
-        await msg.edit_text(f"WebSocket test failed: {e}")
+        await msg.edit_text(
+            render("\n".join([
+                design.category(design.GLYPH["bad"], "WebSocket Test Failed"), "",
+                design.field("Job", job_id),
+                design.warning(str(e)[:300]),
+            ])),
+            parse_mode="HTML",
+        )
 
 
 async def discover_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     if await is_lockdown_active() and not await is_admin(tg_id):
-        await update.message.reply_text("System is in emergency lockdown.")
+        await denied(update, "System is in emergency lockdown.", title="Emergency Lockdown")
         return
     allowed, reason = await check_user_access(tg_id)
     if not allowed:
-        await update.message.reply_text(f"Access not allowed: {reason}")
+        await denied(update, f"Access not allowed: {reason}")
         return
     args = context.args
     if args:
@@ -321,7 +415,7 @@ async def discover_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parts = text.split(None, 1)
         target = parts[1].strip() if len(parts) > 1 else ""
     if not target:
-        await update.message.reply_text("Usage: /discover <target>")
+        await usage(update, "/discover <target>")
         return
     domain = target.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0]
     job_id = _job_id()
@@ -330,24 +424,37 @@ async def discover_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "session_id": job_id, "user_telegram_id": tg_id, "target": target,
         "depth": Config.DISCOVERY_DEPTH, "status": "RUNNING", "created_at": now_iso(),
     })
-    msg = await update.message.reply_text(f"Discovering hosts for {domain}... (session {job_id})")
+    running = [
+        design.category("🧭", "Discovery Running"), "",
+        design.field("Domain", domain),
+        design.field("Session", job_id),
+        design.note("Subdomain sources and recursive links are checked."),
+    ]
+    msg = await update.message.reply_text(render("\n".join(running)), parse_mode="HTML")
     try:
         subs = await discover_subdomains(domain)
         start_url = target if "://" in target else f"https://{domain}"
         rec = await recursive_discover(start_url, max_depth=Config.DISCOVERY_DEPTH)
-        lines = []
-        lines.append("=== DISCOVERY REPORT ===")
-        lines.append(f"Target: {target}")
-        lines.append(f"Domain: {domain}")
+        lines = design.signature(
+            "Discovery Report",
+            meta=f"TARGET {target} · SESSION {job_id}",
+        )
         lines.append("")
-        lines.append(f"Subdomains found (crt.sh+dns): {len(subs['all'])}")
-        for s in subs["all"][:50]:
-            lines.append(f"  - {s}")
+        lines.append(design.category("🧭", "Discovery Summary"))
+        lines.append(design.field("Domain", domain))
+        lines.append(design.field("Subdomains found", len(subs["all"])))
+        lines.append(design.field("Recursive hosts", rec["total"]))
         lines.append("")
-        lines.append(f"Recursive discovery total hosts: {rec['total']}")
-        for depth, hosts in rec["by_depth"].items():
-            lines.append(f"  Depth {depth}: {len(hosts)} hosts")
-        lines.append("")
+        if rec["by_depth"]:
+            lines.append(design.category("📡", "Depth Distribution"))
+            for depth, hosts in rec["by_depth"].items():
+                lines.append(design.bullet(f"Depth {depth}: {len(hosts)} hosts"))
+            lines.append("")
+        if subs["all"]:
+            lines.append(design.category("🌍", "Subdomains"))
+            for s in subs["all"][:40]:
+                lines.append(design.bullet(s))
+            lines.append("")
         from security.ssrf import pinned_fetch
         checked = 0
         registered = 0
@@ -387,37 +494,47 @@ async def discover_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "discovered_at": now_iso(),
             })
         await db.update("discovery_sessions", {"status": "COMPLETED", "finished_at": now_iso(), "total_discovered": checked}, "session_id=?", (job_id,))
-        lines.append(f"Hosts HTTP-checked: {checked}")
-        lines.append(f"Registered (HTTP 200): {registered}")
-        report = "\n".join(lines)
-        await msg.edit_text(report[:4000])
-        try:
-            pdf = text_to_pdf("Discovery Report", report)
-            await update.message.reply_document(document=pdf, filename=f"{job_id}.pdf")
-            await update.message.reply_document(document=txt_bytes(report), filename=f"{job_id}.txt")
-        except Exception as e:
-            logger.error("file send failed: %s", e)
+        lines.append(design.category("✅", "Coverage"))
+        lines.append(design.field("Hosts HTTP-checked", checked))
+        lines.append(design.field("Registered hosts", registered))
+        lines.append("")
+        lines.extend(design.footer())
+        pages = render_pages("\n".join(lines))
+        await msg.edit_text(pages[0], parse_mode="HTML")
+        for page in pages[1:]:
+            await update.message.reply_text(page, parse_mode="HTML")
     except Exception as e:
         logger.exception("discovery failed")
         await db.update("discovery_sessions", {"status": "FAILED", "finished_at": now_iso()}, "session_id=?", (job_id,))
-        await msg.edit_text(f"Discovery failed: {e}")
+        await msg.edit_text(
+            render("\n".join([
+                design.category(design.GLYPH["bad"], "Discovery Failed"), "",
+                design.field("Session", job_id),
+                design.warning(str(e)[:300]),
+            ])),
+            parse_mode="HTML",
+        )
 
 
 async def history_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     allowed, reason = await check_user_access(tg_id)
     if not allowed:
-        await update.message.reply_text(f"Access not allowed: {reason}")
+        await denied(update, f"Access not allowed: {reason}")
         return
     db = await get_db()
     rows = await db.fetchall("SELECT job_id, scan_type, target, status, created_at FROM scan_jobs WHERE user_telegram_id=? ORDER BY id DESC LIMIT 20", (tg_id,))
     if not rows:
-        await update.message.reply_text("No history.")
+        await reply(update, "Scan History", [design.note("No scans yet.")], emoji=design.GLYPH["history"])
         return
-    lines = ["Your scan history:"]
+    lines = design.signature("Scan History")
+    lines.append("")
     for r in rows:
-        lines.append(f"- {r['job_id']} | {r['scan_type']} | {r['target']} | {r['status']} | {r['created_at'][:16]}")
-    await update.message.reply_text("\n".join(lines))
+        glyph, _ = design.status_word(r["status"])
+        lines.append(f"{glyph} {r['job_id']} · {r['scan_type']}")
+        lines.append(f"{r['target']} · {r['status']} · {str(r['created_at'])[:16]}")
+        lines.append("")
+    await update.message.reply_text(render("\n".join(lines)), parse_mode="HTML")
 
 
 async def account_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -425,65 +542,67 @@ async def account_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     from security.auth import get_user
     u = await get_user(tg_id)
     if not u:
-        await update.message.reply_text("No account found. Use /start")
+        await reply(update, "My Account", [design.note("No account found.")], emoji=design.GLYPH["user"])
         return
-    text = (
-        f"Telegram ID: {u['telegram_id']}\n"
-        f"Username: {u['username']}\n"
-        f"State: {u['state']}\n"
-        f"Registered: {u['created_at']}\n"
-        f"Last activity: {u['last_activity']}\n"
-    )
-    await update.message.reply_text(text)
+    lines = design.signature("My Account")
+    lines.append("")
+    lines.append(design.field("Telegram ID", u["telegram_id"]))
+    lines.append(design.field("Username", u["username"]))
+    lines.append(design.field("State", u["state"]))
+    lines.append(design.field("Registered", u["created_at"]))
+    lines.append(design.field("Last activity", u["last_activity"]))
+    await update.message.reply_text(render("\n".join(lines)), parse_mode="HTML")
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = (
-        "Commands:\n"
-        "/start - start bot\n"
-        "/scan <target> - run host scan (includes DNSSEC)\n"
-        "/ports <host> [ports] - allowlisted port & service identification\n"
-        "/sni <target> [dest_ip] - SNI analysis\n"
-        "/ws <endpoint> - WebSocket test\n"
-        "/discover <target> - host discovery\n"
-        "/history - scan history\n"
-        "/account - account info\n"
-        "/help - this help\n"
-    )
-    await update.message.reply_text(text)
+    lines = design.signature("Help and Commands")
+    lines.append("")
+    for tool, cmd in (
+        ("Host scanner", "/scan <target>"),
+        ("Ports and services", "/ports <host> [ports]"),
+        ("SNI analysis", "/sni <target> [dest_ip]"),
+        ("WebSocket test", "/ws <endpoint>"),
+        ("Host discovery", "/discover <target>"),
+        ("Scan history", "/history"),
+        ("Account", "/account"),
+    ):
+        lines.append(design.field(tool, cmd))
+    lines.append("")
+    lines.append(design.note("Every tool is also a button on the dashboard."))
+    await update.message.reply_text(render("\n".join(lines)), parse_mode="HTML")
 
 
 async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     if not await is_admin(tg_id):
-        await update.message.reply_text("Unauthorized.")
+        await denied(update, "Administrator access is required.", title="Unauthorized")
         return
     from bot.keyboards.admin_kb import admin_main_menu
-    await update.message.reply_text("Admin menu:", reply_markup=admin_main_menu())
+    await update.message.reply_text("👑 Admin menu", reply_markup=admin_main_menu())
 
 
 async def approve_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     if not await is_admin(tg_id):
-        await update.message.reply_text("Unauthorized.")
+        await denied(update, "Administrator access is required.", title="Unauthorized")
         return
     if not await has_permission(tg_id, "user_management"):
-        await update.message.reply_text("Insufficient permissions.")
+        await denied(update, "This account lacks the required permission.", title="Insufficient Permissions")
         return
     if not context.args:
-        await update.message.reply_text("Usage: /approve <telegram_id>")
+        await usage(update, "/approve <telegram_id>")
         return
     try:
         target = int(context.args[0])
     except ValueError:
-        await update.message.reply_text("Invalid ID.")
+        await usage(update, "A numeric Telegram ID is required.")
         return
     if target == Config.PRIMARY_OWNER_ID:
-        await update.message.reply_text("Cannot modify primary owner.")
+        await denied(update, "The primary owner cannot be modified.", title="Protected Account")
         return
     from security.auth import set_user_state
     await set_user_state(target, "APPROVED", actor_id=tg_id, reason="approved by admin")
-    await update.message.reply_text(f"User {target} approved.")
+    await done(update, "User Approved", [design.field("Telegram ID", target)])
     try:
         await context.bot.send_message(chat_id=target, text="Your registration has been approved. Use /start to access the dashboard.")
     except Exception:
@@ -493,26 +612,26 @@ async def approve_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def reject_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     if not await is_admin(tg_id):
-        await update.message.reply_text("Unauthorized.")
+        await denied(update, "Administrator access is required.", title="Unauthorized")
         return
     if not await has_permission(tg_id, "user_management"):
-        await update.message.reply_text("Insufficient permissions.")
+        await denied(update, "This account lacks the required permission.", title="Insufficient Permissions")
         return
     if not context.args:
-        await update.message.reply_text("Usage: /reject <telegram_id> [reason]")
+        await usage(update, "/reject <telegram_id> [reason]")
         return
     try:
         target = int(context.args[0])
     except ValueError:
-        await update.message.reply_text("Invalid ID.")
+        await usage(update, "A numeric Telegram ID is required.")
         return
     if target == Config.PRIMARY_OWNER_ID:
-        await update.message.reply_text("Cannot modify primary owner.")
+        await denied(update, "The primary owner cannot be modified.", title="Protected Account")
         return
     reason = " ".join(context.args[1:]) if len(context.args) > 1 else "rejected"
     from security.auth import set_user_state
     await set_user_state(target, "REJECTED", actor_id=tg_id, reason=reason)
-    await update.message.reply_text(f"User {target} rejected.")
+    await done(update, "User Rejected", [design.field("Telegram ID", target), design.field("Reason", reason)])
     try:
         await context.bot.send_message(chat_id=target, text=f"Your registration was rejected. Contact admin.")
     except Exception:
@@ -522,185 +641,185 @@ async def reject_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def block_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     if not await is_admin(tg_id):
-        await update.message.reply_text("Unauthorized.")
+        await denied(update, "Administrator access is required.", title="Unauthorized")
         return
     if not await has_permission(tg_id, "user_management"):
-        await update.message.reply_text("Insufficient permissions.")
+        await denied(update, "This account lacks the required permission.", title="Insufficient Permissions")
         return
     if not context.args:
-        await update.message.reply_text("Usage: /block <telegram_id> [reason]")
+        await usage(update, "/block <telegram_id> [reason]")
         return
     try:
         target = int(context.args[0])
     except ValueError:
-        await update.message.reply_text("Invalid ID.")
+        await usage(update, "A numeric Telegram ID is required.")
         return
     if target == Config.PRIMARY_OWNER_ID:
-        await update.message.reply_text("Cannot modify primary owner.")
+        await denied(update, "The primary owner cannot be modified.", title="Protected Account")
         return
     reason = " ".join(context.args[1:]) if len(context.args) > 1 else "blocked"
     from security.auth import set_user_state
     await set_user_state(target, "BLOCKED", actor_id=tg_id, reason=reason)
-    await update.message.reply_text(f"User {target} blocked.")
+    await done(update, "User Blocked", [design.field("Telegram ID", target), design.field("Reason", reason)])
 
 
 async def suspend_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     if not await is_admin(tg_id):
-        await update.message.reply_text("Unauthorized.")
+        await denied(update, "Administrator access is required.", title="Unauthorized")
         return
     if not await has_permission(tg_id, "user_management"):
-        await update.message.reply_text("Insufficient permissions.")
+        await denied(update, "This account lacks the required permission.", title="Insufficient Permissions")
         return
     if not context.args:
-        await update.message.reply_text("Usage: /suspend <telegram_id> [reason]")
+        await usage(update, "/suspend <telegram_id> [reason]")
         return
     try:
         target = int(context.args[0])
     except ValueError:
-        await update.message.reply_text("Invalid ID.")
+        await usage(update, "A numeric Telegram ID is required.")
         return
     if target == Config.PRIMARY_OWNER_ID:
-        await update.message.reply_text("Cannot modify primary owner.")
+        await denied(update, "The primary owner cannot be modified.", title="Protected Account")
         return
     reason = " ".join(context.args[1:]) if len(context.args) > 1 else "suspended"
     from security.auth import set_user_state
     await set_user_state(target, "SUSPENDED", actor_id=tg_id, reason=reason)
-    await update.message.reply_text(f"User {target} suspended.")
+    await done(update, "User Suspended", [design.field("Telegram ID", target), design.field("Reason", reason)])
 
 
 async def restore_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     if not await is_admin(tg_id):
-        await update.message.reply_text("Unauthorized.")
+        await denied(update, "Administrator access is required.", title="Unauthorized")
         return
     if not await has_permission(tg_id, "user_management"):
-        await update.message.reply_text("Insufficient permissions.")
+        await denied(update, "This account lacks the required permission.", title="Insufficient Permissions")
         return
     if not context.args:
-        await update.message.reply_text("Usage: /restore <telegram_id>")
+        await usage(update, "/restore <telegram_id>")
         return
     try:
         target = int(context.args[0])
     except ValueError:
-        await update.message.reply_text("Invalid ID.")
+        await usage(update, "A numeric Telegram ID is required.")
         return
     if target == Config.PRIMARY_OWNER_ID:
-        await update.message.reply_text("Cannot modify primary owner.")
+        await denied(update, "The primary owner cannot be modified.", title="Protected Account")
         return
     from security.auth import set_user_state
     await set_user_state(target, "APPROVED", actor_id=tg_id, reason="restored")
-    await update.message.reply_text(f"User {target} restored.")
+    await done(update, "User Restored", [design.field("Telegram ID", target)])
 
 
 async def backup_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     if not await is_admin(tg_id):
-        await update.message.reply_text("Unauthorized.")
+        await denied(update, "Administrator access is required.", title="Unauthorized")
         return
     if not await has_permission(tg_id, "system_operations"):
-        await update.message.reply_text("Insufficient permissions.")
+        await denied(update, "This account lacks the required permission.", title="Insufficient Permissions")
         return
     from backup.backup_manager import create_backup
     ok, fname, err = await create_backup()
     if ok:
-        await update.message.reply_text(f"Backup created: {fname}")
+        await done(update, "Backup Created", [design.field("File", fname)])
     else:
-        await update.message.reply_text(f"Backup failed: {err}")
+        await failed(update, "Backup Failed", err)
 
 
 async def appoint_admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     if not await is_admin(tg_id):
-        await update.message.reply_text("Unauthorized.")
+        await denied(update, "Administrator access is required.", title="Unauthorized")
         return
     if not await has_permission(tg_id, "system_operations"):
-        await update.message.reply_text("Insufficient permissions.")
+        await denied(update, "This account lacks the required permission.", title="Insufficient Permissions")
         return
     if not context.args:
-        await update.message.reply_text("Usage: /appoint_admin <telegram_id> <perms comma-separated>")
+        await usage(update, "/appoint_admin <telegram_id> <permissions>")
         return
     try:
         target = int(context.args[0])
     except ValueError:
-        await update.message.reply_text("Invalid ID.")
+        await usage(update, "A numeric Telegram ID is required.")
         return
     perms = context.args[1].split(",") if len(context.args) > 1 else []
     perms = [p.strip() for p in perms if p.strip()]
     from security.auth import appoint_admin
     ok, msg = await appoint_admin(target, perms, tg_id)
-    await update.message.reply_text(msg)
+    await reply(update, "Administrator Appointed", [design.note(msg)], emoji=design.GLYPH["user"])
 
 
 async def remove_admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     if not await is_admin(tg_id):
-        await update.message.reply_text("Unauthorized.")
+        await denied(update, "Administrator access is required.", title="Unauthorized")
         return
     if not await has_permission(tg_id, "system_operations"):
-        await update.message.reply_text("Insufficient permissions.")
+        await denied(update, "This account lacks the required permission.", title="Insufficient Permissions")
         return
     if not context.args:
-        await update.message.reply_text("Usage: /remove_admin <telegram_id>")
+        await usage(update, "/remove_admin <telegram_id>")
         return
     try:
         target = int(context.args[0])
     except ValueError:
-        await update.message.reply_text("Invalid ID.")
+        await usage(update, "A numeric Telegram ID is required.")
         return
     from security.auth import remove_admin
     ok, msg = await remove_admin(target, tg_id)
-    await update.message.reply_text(msg)
+    await reply(update, "Administrator Removed", [design.note(msg)], emoji=design.GLYPH["user"])
 
 
 async def lockdown_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     if not await is_admin(tg_id):
-        await update.message.reply_text("Unauthorized.")
+        await denied(update, "Administrator access is required.", title="Unauthorized")
         return
     if not await has_permission(tg_id, "system_operations"):
-        await update.message.reply_text("Insufficient permissions.")
+        await denied(update, "This account lacks the required permission.", title="Insufficient Permissions")
         return
     reason = " ".join(context.args) if context.args else "manual lockdown"
     from security.lockdown import activate_lockdown
     ok, msg = await activate_lockdown(tg_id, reason=reason, auto=False)
-    await update.message.reply_text(msg)
+    await reply(update, "Emergency Lockdown", [design.note(msg)], emoji=design.GLYPH["security"])
 
 
 async def unlock_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     if not await is_admin(tg_id):
-        await update.message.reply_text("Unauthorized.")
+        await denied(update, "Administrator access is required.", title="Unauthorized")
         return
     if not await has_permission(tg_id, "system_operations"):
-        await update.message.reply_text("Insufficient permissions.")
+        await denied(update, "This account lacks the required permission.", title="Insufficient Permissions")
         return
     from security.lockdown import release_lockdown
     ok, msg = await release_lockdown(tg_id)
-    await update.message.reply_text(msg)
+    await reply(update, "Lockdown Released", [design.note(msg)], emoji=design.GLYPH["security"])
 
 
 async def recover_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     if not context.args:
-        await update.message.reply_text("Usage: /recover <recovery_code>")
+        await usage(update, "/recover <recovery_code>")
         return
     code = " ".join(context.args)
     from security.recovery import perform_recovery
     from telegram import Bot
     bot = update.get_bot()
     ok, msg = await perform_recovery(tg_id, code, bot=bot)
-    await update.message.reply_text(msg)
+    await reply(update, "Recovery", [design.note(msg)], emoji=design.GLYPH["security"])
 
 
 async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     if await is_lockdown_active() and not await is_admin(tg_id):
-        await update.message.reply_text("System is in emergency lockdown.")
+        await denied(update, "System is in emergency lockdown.", title="Emergency Lockdown")
         return
     allowed, reason = await check_user_access(tg_id)
     if not allowed:
-        await update.message.reply_text(f"Access not allowed: {reason}")
+        await denied(update, f"Access not allowed: {reason}")
         return
     args = context.args
     target = " ".join(args) if args else ""
@@ -709,7 +828,7 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parts = text.split(None, 1)
         target = parts[1].strip() if len(parts) > 1 else ""
     if not target:
-        await update.message.reply_text("Usage: /ports <host> [ports comma-separated]")
+        await usage(update, "/ports <host> [ports]")
         return
     host = target
     ports = None
@@ -726,10 +845,10 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         host = host.split("/")[0]
     if not host or any(ord(ch) < 32 or ch == " " for ch in host):
-        await update.message.reply_text("Invalid host. Use a hostname or IP address.")
+        await denied(update, "Use a hostname or IP address.", title="Invalid Target")
         return
     if ports is not None and any(p < 1 or p > 65535 for p in ports):
-        await update.message.reply_text("Invalid port number. Use 1-65535.")
+        await denied(update, "Use a port number from 1 to 65535.", title="Invalid Port")
         return
 
     from scanner.port_scanner.port_scanner import (
@@ -738,8 +857,10 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     allowlist = configured_allowlist()
     rejected = [p for p in (ports or []) if p not in allowlist]
     if rejected:
-        await update.message.reply_text(
-            f"These ports are not in the allowlist and will not be probed: {rejected}"
+        await reply(
+            update, "Ports Not Allowed",
+            [design.warning(f"Not in the allowlist and not probed: {rejected}")],
+            emoji=design.GLYPH["warning"],
         )
 
     job_id = _job_id()
@@ -750,8 +871,16 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "created_at": now_iso(), "started_at": now_iso(),
         "cancel_flag": 0, "cancelled_at": None, "cancelled_by": None, "cancel_reason": None,
     })
+    running = [
+        design.category(design.GLYPH["ports"], "Port Scan Running"), "",
+        design.field("Target", host),
+        design.field("Job", job_id),
+        design.note("Allowlisted ports only. Tap Cancel to stop this scan."),
+    ]
     msg = await update.message.reply_text(
-        f"Running allowlisted port and service diagnostics for {host}... (job {job_id})"
+        render("\n".join(running)),
+        parse_mode="HTML",
+        reply_markup=scan_running_kb(job_id, "port"),
     )
     try:
         results = await scan_ports(host, ports=ports)
@@ -763,7 +892,13 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 (job_id,),
             )
             await msg.edit_text(
-                f"Scan {job_id} cancelled by you.", reply_markup=back_to_user_menu(),
+                render("\n".join([
+                    design.category(design.GLYPH["cancel"], "Scan Cancelled"), "",
+                    design.field("Job", job_id),
+                    design.note("The scan stopped and its job is closed."),
+                ])),
+                parse_mode="HTML",
+                reply_markup=back_to_user_menu(),
             )
             return
         started_at = now_iso()
@@ -800,32 +935,43 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await db.update("scan_jobs", {"result_json": _json.dumps(scan)}, "job_id=?", (job_id,))
         except Exception as e:
             logger.error("result_json store failed: %s", e)
-        await msg.edit_text(summary[:4000], reply_markup=scan_result_menu(job_id, "PORT_SCAN"))
+        pages = render_pages(summary)
+        await msg.edit_text(pages[0], parse_mode="HTML")
+        for i, page in enumerate(pages):
+            if i == 0:
+                continue
+            await update.message.reply_text(
+                page, parse_mode="HTML",
+                reply_markup=scan_result_menu(job_id, "PORT_SCAN") if i == len(pages) - 1 else None,
+            )
+        if len(pages) == 1:
+            await msg.edit_text(pages[0], parse_mode="HTML", reply_markup=scan_result_menu(job_id, "PORT_SCAN"))
         # Real-time registry update from port evidence too.
         try:
             await update_from_scan(scan, source="port_scan")
         except Exception as e:
             logger.error("registry port update failed: %s", e)
-        try:
-            pdf = text_to_pdf("Port & Service Report", report)
-            await update.message.reply_document(document=pdf, filename=f"{job_id}.pdf")
-            await update.message.reply_document(document=txt_bytes(report), filename=f"{job_id}.txt")
-        except Exception as e:
-            logger.error("file send failed: %s", e)
     except Exception as e:
         logger.exception("ports failed")
         await db.update("scan_jobs", {"status": "FAILED", "finished_at": now_iso(), "error": str(e)[:300]}, "job_id=?", (job_id,))
-        await msg.edit_text(f"Port diagnostics failed: {e}")
+        await msg.edit_text(
+            render("\n".join([
+                design.category(design.GLYPH["bad"], "Port Diagnostics Failed"), "",
+                design.field("Job", job_id),
+                design.warning(str(e)[:300]),
+            ])),
+            parse_mode="HTML",
+        )
 
 
 async def fetch_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     if await is_lockdown_active() and not await is_admin(tg_id):
-        await update.message.reply_text("System is in emergency lockdown.")
+        await denied(update, "System is in emergency lockdown.", title="Emergency Lockdown")
         return
     allowed, reason = await check_user_access(tg_id)
     if not allowed:
-        await update.message.reply_text(f"Access not allowed: {reason}")
+        await denied(update, f"Access not allowed: {reason}")
         return
     args = context.args
     url = " ".join(args) if args else ""
@@ -834,46 +980,54 @@ async def fetch_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parts = text.split(None, 1)
         url = parts[1].strip() if len(parts) > 1 else ""
     if not url:
-        await update.message.reply_text("Usage: /fetch <url>")
+        await usage(update, "/fetch <url>")
         return
     from security.ssrf import pinned_fetch
-    await update.message.reply_text(f"Fetching {url}...")
+    await update.message.reply_text(
+        render("\n".join([
+            design.category("🔗", "Fetch Running"), "",
+            design.field("URL", url),
+            design.note("SSRF protections are active."),
+        ])),
+        parse_mode="HTML",
+    )
     try:
         r, chain, err = await pinned_fetch(url, timeout=Config.RESP_TIMEOUT, max_redirects=Config.MAX_REDIRECTS)
         if err:
-            await update.message.reply_text(f"Fetch blocked/failed: {err}")
+            await failed(update, "Fetch Blocked or Failed", err)
             return
         text_content = r.text[:20000] if (r.headers.get("content-type", "").startswith("text") or "html" in r.headers.get("content-type", "")) else ""
         extracted = extract_urls(text_content, base_url=str(r.url))
-        lines = []
-        lines.append("⚡ CURL-STYLE FETCH")
-        lines.append(f"URL: {url}")
-        lines.append(f"Final URL: {r.url}")
-        lines.append(f"Status: {r.status_code}")
-        lines.append(f"Content-Type: {r.headers.get('content-type')}")
-        lines.append(f"Size: {len(r.content)} bytes")
+        lines = design.signature("Fetch Report", meta=f"URL {url}")
         lines.append("")
-        lines.append(f"Redirects: {len(chain)-1}")
+        lines.append(design.category("📡", "Response Intelligence"))
+        lines.append(design.field("Final URL", r.url))
+        lines.append(design.field("HTTP status", r.status_code))
+        lines.append(design.field("Content type", r.headers.get("content-type")))
+        lines.append(design.field("Size", f"{len(r.content)} bytes"))
+        lines.append(design.field("Redirects", max(0, len(chain) - 1)))
         for c in chain[1:]:
-            lines.append(f"  -> {c}")
+            lines.append(design.bullet(c))
         lines.append("")
-        lines.append("Extracted hostnames:")
-        for h in extracted.get("unique_hosts", [])[:50]:
-            lines.append(f"  - {h}")
+        lines.append(design.category("🌐", "Extracted Hostnames"))
+        for h in extracted.get("unique_hosts", [])[:40]:
+            lines.append(design.bullet(h))
         lines.append("")
-        lines.append(f"Absolute HTTPS URLs: {len(extracted.get('absolute_https', []))}")
-        lines.append(f"Absolute HTTP URLs: {len(extracted.get('absolute_http', []))}")
-        lines.append("⚡ POWERED BY DEIZZEN 001")
-        await update.message.reply_text("\n".join(lines)[:4000])
+        lines.append(design.category("📜", "Coverage"))
+        lines.append(design.field("HTTPS URLs", len(extracted.get("absolute_https", []))))
+        lines.append(design.field("HTTP URLs", len(extracted.get("absolute_http", []))))
+        lines.extend(design.footer())
+        for page in render_pages("\n".join(lines)):
+            await update.message.reply_text(page, parse_mode="HTML")
     except Exception as e:
-        await update.message.reply_text(f"Fetch failed: {e}")
+        await failed(update, "Fetch Failed", e)
 
 
 async def compare_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
     allowed, reason = await check_user_access(tg_id)
     if not allowed:
-        await update.message.reply_text(f"Access not allowed: {reason}")
+        await denied(update, f"Access not allowed: {reason}")
         return
     args = context.args or []
     if len(args) < 2:
@@ -884,17 +1038,17 @@ async def compare_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     r1 = await db.fetchone("SELECT * FROM scan_jobs WHERE job_id=? AND user_telegram_id=?", (j1, tg_id))
     r2 = await db.fetchone("SELECT * FROM scan_jobs WHERE job_id=? AND user_telegram_id=?", (j2, tg_id))
     if not r1 or not r2:
-        await update.message.reply_text("One or both scans not found or not owned by you.")
+        await denied(update, "One or both scans were not found for this account.", title="Scan Not Found")
         return
     import json as _json
     try:
         a = _json.loads(r1.get("result_json") or "{}")
         b = _json.loads(r2.get("result_json") or "{}")
     except Exception as e:
-        await update.message.reply_text(f"Could not parse scan data: {e}")
+        await failed(update, "Comparison Failed", e)
         return
     if not a or not b:
-        await update.message.reply_text("Scan data missing or incomplete. Cannot compare.")
+        await denied(update, "Scan data is missing or incomplete.", title="Comparison Unavailable")
         return
     # determine comparison type
     if r1.get("scan_type") == "SNI_SCAN" or r2.get("scan_type") == "SNI_SCAN":
@@ -931,4 +1085,6 @@ async def compare_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             lines.append(f"Ports opened: {port_changes.get('opened')}")
             lines.append(f"Ports closed: {port_changes.get('closed')}")
             lines.append(f"Services changed: {port_changes.get('services_changed')}")
-    await update.message.reply_text("\n".join(lines)[:4000])
+    body = "\n".join(design.signature("Scan Comparison", meta=f"{j1} vs {j2}")) + "\n\n" + "\n".join(lines)
+    for page in render_pages(body):
+        await update.message.reply_text(page, parse_mode="HTML")

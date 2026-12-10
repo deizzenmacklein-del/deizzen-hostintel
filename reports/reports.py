@@ -3,6 +3,52 @@ from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
 from reportlab.lib import colors
 import io
+import unicodedata
+
+# The PDF core fonts cover Latin-1 only.  Replace presentation symbols with
+# plain words so exported reports never contain broken glyphs or raise.
+_PDF_SYMBOLS = {
+    "⚡": "*", "🔍": "", "🛰️": "", "🌐": "", "🧭": "", "📊": "", "📡": "",
+    "🌍": "", "🖥️": "", "🔐": "", "🔏": "", "🛡️": "", "☁️": "", "🧠": "",
+    "📟": "", "📍": "", "🏢": "", "🔌": "", "📜": "", "🧾": "", "⏳": "",
+    "🤝": "", "🔎": "", "❔": "?", "🕒": "", "🧪": "", "🟢": "[OK]",
+    "🔴": "[FAIL]", "🟡": "[PARTIAL]", "⚪": "[UNKNOWN]", "⚖️": "",
+    "📄": "", "📝": "", "🗂️": "", "👤": "", "❓": "?", "📈": "", "🗄️": "",
+    "👑": "", "💾": "", "⚙️": "", "🎛️": "", "📦": "", "🚀": "", "🔗": "",
+    "👉": "", "👇": "", "🎯": "", "🆔": "", "🛑": "", "🔄": "", "✅": "[OK]",
+    "⛔": "[DENIED]", "━": "-", "▬": "-", "·": "-", "•": "*", "…": "...",
+    "—": "-", "–": "-", "≤": "<=", "≥": ">=", "\u00a0": " ",
+}
+
+
+def pdf_safe(text, limit=4096):
+    """Return text that the PDF core fonts can draw."""
+    out = []
+    for ch in str(text or ""):
+        if ch in _PDF_SYMBOLS:
+            out.append(_PDF_SYMBOLS[ch])
+            continue
+        code = ord(ch)
+        # Mathematical alphanumeric symbols (display headings) -> ASCII.
+        if 0x1D400 <= code <= 0x1D7FF:
+            try:
+                name = unicodedata.name(ch)
+            except ValueError:
+                continue
+            if "CAPITAL" in name:
+                out.append(name.rsplit(" ", 1)[-1])
+            elif "SMALL" in name:
+                out.append(name.rsplit(" ", 1)[-1].lower())
+            elif "DIGIT" in name:
+                out.append(name.rsplit(" ", 1)[-1])
+            continue
+        if code < 128 or ch.isascii():
+            out.append(ch)
+        elif "\u00a0" < ch and code < 256:
+            out.append(ch)
+        else:
+            out.append("?")
+    return "".join(out)
 
 
 def text_to_pdf(title, text):
@@ -11,10 +57,10 @@ def text_to_pdf(title, text):
     width, height = letter
     y = height - 50
     c.setFont("Helvetica-Bold", 14)
-    c.drawString(50, y, title)
+    c.drawString(50, y, pdf_safe(title, 120))
     y -= 25
     c.setFont("Courier", 9)
-    for line in text.split("\n"):
+    for line in pdf_safe(text).split("\n"):
         if y < 50:
             c.showPage()
             y = height - 50

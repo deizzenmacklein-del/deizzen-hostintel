@@ -347,7 +347,7 @@ def test_ports_command_rejects_empty_host():
                 self.replies = []
                 self.edits = []
 
-            async def reply_text(self, text, reply_markup=None):
+            async def reply_text(self, text, reply_markup=None, **kwargs):
                 self.replies.append(text)
                 return self
 
@@ -368,7 +368,7 @@ def test_ports_command_rejects_empty_host():
         ctx = FakeCtx()
         upd = FakeUpd(1001)
         asyncio.run(ports_command(upd, ctx))
-        assert any("Usage" in r for r in upd.message.replies) or any(
+        assert any("USAGE" in (r or "").upper() for r in upd.message.replies) or any(
             "invalid" in (r or "").lower() for r in upd.message.replies + upd.message.edits
         )
     finally:

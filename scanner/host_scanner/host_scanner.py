@@ -21,7 +21,7 @@ from intelligence.realtime import (
 )
 from security.ssrf import is_private_ip
 from database.db import get_db, now_iso
-from bot.services.cancel_service import is_scan_cancelled
+from bot.services.cancel_service import is_scan_cancelled_async
 
 
 SECURITY_HEADERS = [
@@ -125,7 +125,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
             db = await get_db()
         except Exception:
             db = None
-        if db is not None and is_scan_cancelled(db, job_id):
+        if db is not None and await is_scan_cancelled_async(db, job_id):
             result["status"] = "CANCELLED"
             result["errors"].append("scan cancelled before work started")
             result["completed_at"] = _now()
@@ -165,7 +165,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
         except Exception as e:
             dns_result = {"error": str(e), "observed_at": _now()}
             result["errors"].append(f"DNS: {e}")
-        if job_id is not None and db is not None and is_scan_cancelled(db, job_id):
+        if job_id is not None and db is not None and await is_scan_cancelled_async(db, job_id):
             result["status"] = "CANCELLED"
             result["errors"].append("scan cancelled during DNS stage")
             result["completed_at"] = _now()
@@ -188,7 +188,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
                 "error": str(e)[:160],
                 "observed_at": _now(),
             }
-        if job_id is not None and db is not None and is_scan_cancelled(db, job_id):
+        if job_id is not None and db is not None and await is_scan_cancelled_async(db, job_id):
             result["status"] = "CANCELLED"
             result["errors"].append("scan cancelled during registration stage")
             result["completed_at"] = _now()
@@ -240,7 +240,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
     http_result = await http_analyze(host, target, url)
     result["http"] = http_result
     result["coverage"]["http"] = "COMPLETED" if http_result and not (http_result.get("errors")) else "PARTIALLY COMPLETED"
-    if job_id is not None and db is not None and is_scan_cancelled(db, job_id):
+    if job_id is not None and db is not None and await is_scan_cancelled_async(db, job_id):
         result["status"] = "CANCELLED"
         result["errors"].append("scan cancelled during HTTP stage")
         result["completed_at"] = _now()

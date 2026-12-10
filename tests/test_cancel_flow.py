@@ -119,11 +119,11 @@ async def test_ports_command_uses_fresh_timestamp(monkeypatch):
             self.replies = []
             self.edits = []
 
-        async def reply_text(self, text, reply_markup=None):
+        async def reply_text(self, text, reply_markup=None, **kwargs):
             self.replies.append(text)
             return self
 
-        async def edit_text(self, text, reply_markup=None):
+        async def edit_text(self, text, reply_markup=None, **kwargs):
             self.edits.append(text)
             return self
 
@@ -147,7 +147,8 @@ async def test_ports_command_uses_fresh_timestamp(monkeypatch):
     text = upd.message.replies[0]
     assert "example.com" in text
     assert "job" in text.lower()
-    assert any(r[0] == "doc" for r in upd.message.replies)
+    # Report files are sent only when the user asks for them.
+    assert not any(isinstance(r, tuple) and r[0] == "doc" for r in upd.message.replies)
     assert any("SSH" in e for e in upd.message.edits)
 
 
@@ -170,11 +171,11 @@ async def test_ports_command_rejects_invalid_port_number_input(monkeypatch):
             self.replies = []
             self.edits = []
 
-        async def reply_text(self, text, reply_markup=None):
+        async def reply_text(self, text, reply_markup=None, **kwargs):
             self.replies.append(text)
             return self
 
-        async def edit_text(self, text, reply_markup=None):
+        async def edit_text(self, text, reply_markup=None, **kwargs):
             self.edits.append(text)
             return self
 

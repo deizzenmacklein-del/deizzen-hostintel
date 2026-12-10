@@ -13,8 +13,14 @@ class FakeUser:
 class FakeMessage:
     def __init__(self):
         self.replies = []
-    async def reply_text(self, text, reply_markup=None):
+        self.message_id = 1
+        self.chat_id = 1
+    async def reply_text(self, text, reply_markup=None, **kwargs):
         self.replies.append(text)
+        return self
+    async def edit_text(self, text, reply_markup=None, **kwargs):
+        self.replies.append(text)
+        return self
 
 
 class FakeUpdate:
@@ -50,10 +56,11 @@ class FakeQuery:
     def __init__(self, data, uid):
         self.data = data
         self.from_user = FakeUser(uid)
-        self.edits = []
+        self.message = FakeMessage()
+        self.edits = self.message.replies
     async def answer(self):
         pass
-    async def edit_message_text(self, text, reply_markup=None):
+    async def edit_message_text(self, text, reply_markup=None, **kwargs):
         self.edits.append(text)
 
 
@@ -66,4 +73,5 @@ async def test_callback_unauthorized_admin():
     upd = FakeCallbackUpdate("admin:menu", 9999)
     ctx = FakeContext()
     await callback_router(upd, ctx)
-    assert any("Unauthorized" in e for e in upd.callback_query.edits)
+    from bot.ui import design
+    assert any("unauthorized" in design.unstyle(e).lower() for e in upd.callback_query.edits)

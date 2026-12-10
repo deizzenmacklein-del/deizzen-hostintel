@@ -25,6 +25,25 @@ async def post_init(app):
     logger.info("Database initialized. Primary owner: %s", Config.PRIMARY_OWNER_ID)
 
 
+async def on_error(update, context):
+    logger.exception("Handler error: %s", context.error)
+    try:
+        if update is not None and update.effective_message is not None:
+            from bot.ui import design
+            from bot.ui.formatting import render
+            lines = [
+                design.category(design.GLYPH["bad"], "Action Failed"), "",
+                design.warning(str(context.error)[:300]),
+                "",
+                design.note("The action did not complete. Try again from the dashboard."),
+            ]
+            await update.effective_message.reply_text(
+                render("\n".join(lines)), parse_mode="HTML",
+            )
+    except Exception:
+        logger.exception("Could not report the handler error to the user")
+
+
 async def post_shutdown(app):
     from workers.scheduler import stop_scheduler
     await stop_scheduler()
@@ -38,11 +57,20 @@ def main():
             logger.error("Config error: %s", e)
         raise SystemExit("Missing required configuration. See .env.example")
 
-    app = Application.builder().token(Config.TELEGRAM_BOT_TOKEN).post_init(post_init).post_shutdown(post_shutdown).build()
+    # Concurrent updates: the Cancel button must be handled while a scan runs.
+    app = (
+        Application.builder()
+        .token(Config.TELEGRAM_BOT_TOKEN)
+        .concurrent_updates(4)
+        .post_init(post_init)
+        .post_shutdown(post_shutdown)
+        .build()
+    )
 
     # imports handlers
     from bot.handlers.start import start_command
     from bot.handlers.callbacks import callback_router
+    from bot.handlers.text_router import text_router
     from bot.handlers.commands import (
         scan_command, sni_command, ws_command, discover_command,
         history_command, compare_command, account_command, help_command, admin_command,
@@ -77,6 +105,9 @@ def main():
     app.add_handler(CommandHandler("unlock", unlock_command))
     app.add_handler(CommandHandler("recover", recover_command))
     app.add_handler(CallbackQueryHandler(callback_router))
+    # Plain text: a typed host becomes a scan target after a scan mode is chosen.
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_router))
+    app.add_error_handler(on_error)
 
     os.makedirs(Config.LOG_DIR, exist_ok=True)
     os.makedirs(os.path.dirname(Config.DATABASE_PATH), exist_ok=True)

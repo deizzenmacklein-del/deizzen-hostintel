@@ -162,26 +162,13 @@ async def _signal_port_scan(job_id, job):
     )
 
 
-def is_scan_cancelled(db, job_id):
+async def is_scan_cancelled_async(db, job_id):
     """Return True when the job has a set cancel flag.
 
     Callers in the command handlers use this between stages.  If the flag is set,
     the handler should stop work and mark the job cancelled instead of writing a
     late success or failure result.
     """
-    try:
-        return bool(
-            db.fetchone(
-                "SELECT cancel_flag FROM scan_jobs WHERE job_id=?",
-                (job_id,),
-            ).get("cancel_flag", 0)
-        )
-    except Exception:
-        return False
-
-
-async def is_scan_cancelled_async(db, job_id):
-    """Async wrapper used by tests that pass the Database object directly."""
     try:
         return bool(
             (await db.fetchone(
