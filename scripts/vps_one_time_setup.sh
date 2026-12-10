@@ -18,6 +18,17 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
+# Ensure the Python venv module is available (one-time, as root).
+if ! python3 -c "import venv, ensurepip" >/dev/null 2>&1; then
+    if command -v apt-get >/dev/null 2>&1; then
+        echo "Installing python3-venv"
+        apt-get update
+        apt-get install -y python3-venv
+    else
+        echo "WARNING: python3-venv missing and apt-get not found; install it manually" >&2
+    fi
+fi
+
 # --- service user and group ---------------------------------------------------
 if ! id "$SERVICE_USER" >/dev/null 2>&1; then
     useradd --system --home-dir "$APP_DIR" --shell /usr/sbin/nologin "$SERVICE_USER"
