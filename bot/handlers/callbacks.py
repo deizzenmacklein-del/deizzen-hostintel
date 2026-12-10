@@ -3,8 +3,7 @@ import logging
 import re
 from telegram import Update
 from telegram.ext import ContextTypes
-from bot.middleware.auth_middleware import check_user_access
-from security.auth import is_admin, has_permission
+from security.auth import check_scan_access, is_admin, has_permission
 from security.lockdown import user_actions_allowed
 from config.settings import Config
 from bot.keyboards.user_kb import (
@@ -30,6 +29,22 @@ logger = logging.getLogger(__name__)
 custom_selections = {}
 
 TAG_RE = re.compile(r"<[^>]+>")
+JOB_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+ALLOWED_SCAN_SECTIONS = {
+    "menu", "full", "rescan", "dns", "ip", "tech", "http", "tls", "dnssec",
+    "security", "ports", "cdn", "perf", "related",
+}
+
+
+def _valid_job_id(job_id):
+    return bool(job_id) and bool(JOB_ID_RE.fullmatch(job_id))
+
+
+def _deny(q, title, message):
+    return page_message(
+        q, title, [design.warning(message)],
+        markup=back_to_user_menu(), emoji=design.GLYPH["denied"],
+    )
 
 
 async def say(q, text, markup=None):
@@ -75,7 +90,7 @@ async def page_message(q, title, lines=None, markup=None, emoji=None):
 async def show_panel(q, context, admin):
     """Show the dashboard by reusing its message, so it does not pile up."""
     from bot.handlers.start import panel_text
-    title = panel_text(admin)
+    title = panel_text(admin, admin_username=getattr(q, "from_user", None) and q.from_user.username)
     markup = admin_main_menu() if admin else user_main_menu()
     old = None
     if context is not None and getattr(context, "user_data", None) is not None:
@@ -117,8 +132,15 @@ async def send_export(q, tg_id, job_id, fmt):
     from bot.handlers.scan_nav import section_pages
     from reports.reports import text_to_pdf, txt_bytes
 
+    if not _valid_job_id(job_id):
+        await page_message(
+            q, "Report Not Found",
+            [design.warning("Run the scan again to create this report.")],
+            emoji=design.GLYPH["bad"],
+        )
+        return
     cached = await load_scan(job_id)
-    if not cached or not cached.get("result"):
+    if not cached or not isinstance(cached.get("result"), dict):
         await page_message(
             q, "Report Not Found",
             [design.warning("Run the scan again to create this report.")],
@@ -126,7 +148,15 @@ async def send_export(q, tg_id, job_id, fmt):
         )
         return
     owner = cached.get("user_id")
-    if owner is not None and owner != tg_id and not await is_admin(tg_id):
+    if owner is None:
+        if not await is_admin(tg_id):
+            await page_message(
+                q, "Report Not Available",
+                [design.warning("This report belongs to another user.")],
+                emoji=design.GLYPH["denied"],
+            )
+            return
+    elif owner != tg_id and not await is_admin(tg_id):
         await page_message(
             q, "Report Not Available",
             [design.warning("This report belongs to another user.")],
@@ -143,7 +173,10 @@ async def send_export(q, tg_id, job_id, fmt):
 
 async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
-    await q.answer()
+    try:
+        await q.answer()
+    except Exception as e:
+        logger.warning("callback answer failed: %s", e)
     data = q.data
     tg_id = q.from_user.id
     logger.info(
@@ -153,12 +186,77 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # Report files are sent only on request (PDF / TXT buttons after a scan).
     if data.startswith("export:"):
+        if not await user_actions_allowed(tg_id):
+            await page_message(
+                q, "Emergency Lockdown",
+                [design.warning("User actions are paused during lockdown.")],
+                emoji=design.GLYPH["security"],
+            )
+            return
+        allowed, reason = await check_scan_access(tg_id)
+        if not allowed:
+            await _deny(q, "Access Denied", f"Access not allowed: {reason}")
+            return
         parts = data.split(":")
         job_id = parts[1] if len(parts) > 1 else ""
         fmt = parts[2] if len(parts) > 2 else "txt"
         if fmt not in ("pdf", "txt"):
             fmt = "txt"
+        if not _valid_job_id(job_id):
+            await _deny(q, "Invalid Request", "The report reference is invalid.")
+            return
         await send_export(q, tg_id, job_id, fmt)
+        return
+
+    # Access request flow for not-yet-approved users.
+    if data == "access:request":
+        from security.auth import get_user, create_user
+        user = q.from_user
+        existing = await get_user(tg_id)
+        newly_created = existing is None
+        if existing is None:
+            await create_user(tg_id, username=user.username, display_name=user.full_name)
+            existing = await get_user(tg_id)
+            try:
+                from bot.handlers.start import notify_admins_new_registration
+                await notify_admins_new_registration(context, tg_id, user.username, user.full_name)
+            except Exception as e:
+                logger.error("notify admins failed: %s", e)
+        state = (existing or {}).get("state", "PENDING")
+        if state == "APPROVED":
+            await page_message(
+                q, "Access Status",
+                [design.note("Your access is already approved. Use the dashboard to continue.")],
+                emoji=design.GLYPH["ok"],
+            )
+            return
+        if state in ("REJECTED", "SUSPENDED", "BLOCKED", "REVOKED"):
+            await page_message(
+                q, "Access Restricted",
+                [design.warning("Your access has been restricted. Contact the administrator.")],
+                emoji=design.GLYPH["denied"],
+            )
+            return
+        if state == "PENDING" and not newly_created:
+            await page_message(
+                q, "Access Request",
+                [design.note("Your request is already pending review. You will be notified when it is approved.")],
+                emoji=design.GLYPH["partial"],
+            )
+            return
+        await page_message(
+            q, "Access Request",
+            [
+                "💙 Your access request has been received!",
+                "",
+                "Our administrator will review your request shortly.",
+                "",
+                "⏳ Thank you for your patience. You'll be notified when access is approved.",
+            ],
+            emoji="💙",
+        )
+        from security.audit import log_audit
+        await log_audit(tg_id, "access_requested", "user", tg_id)
         return
 
     # Dashboards are reused, so repeated taps do not pile up duplicate panels.
@@ -179,7 +277,29 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await show_full_menu(q, context, tg_id)
         return
 
-    # User access check for user features
+    # Scan callbacks are protected even when invoked directly.
+    if data.startswith("scan:"):
+        if not await user_actions_allowed(tg_id):
+            await page_message(
+                q, "Emergency Lockdown",
+                [design.warning("User actions are paused during lockdown.")],
+                emoji=design.GLYPH["security"],
+            )
+            return
+        # Primary owner and active administrators keep scan access without a
+        # user row. Ordinary users must be APPROVED, and a restricted account
+        # never passes, even when its administrator record is still active.
+        allowed, reason = await check_scan_access(tg_id)
+        if not allowed:
+            await page_message(
+                q, "Access Denied",
+                [design.warning(f"Access not allowed: {reason}")],
+                emoji=design.GLYPH["denied"],
+            )
+            return
+
+    # User access check for user features.  The dashboard shows the User Panel
+    # to administrators too, so the same scan access rule applies here.
     if data.startswith("user:"):
         if not await user_actions_allowed(tg_id):
             await page_message(
@@ -188,7 +308,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 emoji=design.GLYPH["security"],
             )
             return
-        allowed, reason = await check_user_access(tg_id)
+        allowed, reason = await check_scan_access(tg_id)
         if not allowed:
             await page_message(
                 q, "Access Denied",
@@ -234,7 +354,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data == "user:host_scanner":
         lines = [
             design.category(design.GLYPH["scan"], "Host Scanner"), "",
-            design.note("Choose a scan mode. Type the host after you choose."),
+            design.note("🔎 What would you like to scan?"),
         ]
         await say(q, render("\n".join(lines)), markup=scan_mode_kb())
     elif data == "user:sni":
@@ -286,8 +406,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data["scan_mode"] = "auto"
         lines = [
             design.category(design.GLYPH["scan"], "Automatic Scan"), "",
-            design.note("Type the host in this chat. No command is needed."),
-            design.field("Example", "example.com"),
+            design.note("🌐 Send me the domain or host you'd like to investigate."),
+            design.note("💡 Try: example.org"),
         ]
         await say(q, render("\n".join(lines)), markup=scan_input_kb())
     elif data == "scan:custom":
@@ -306,8 +426,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data["scan_cats"] = list(custom_selections.get(tg_id, set()))
         lines = [
             design.category("🎛️", "Custom Scan"), "",
-            design.note("Type the host in this chat. No command is needed."),
-            design.field("Example", "example.com"),
+            design.note("🌐 Send me the domain or host you'd like to investigate."),
+            design.note("💡 Try: example.org"),
         ]
         await say(q, render("\n".join(lines)), markup=scan_input_kb())
     elif data == "scan:bulk":
@@ -321,6 +441,18 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data.startswith("scan_cancel:"):
         await handle_scan_cancel(q, tg_id, data)
     elif data.startswith("scanview:"):
+        # Independent authorization: hidden buttons and prior navigation are not trusted.
+        if not await user_actions_allowed(tg_id):
+            await page_message(
+                q, "Emergency Lockdown",
+                [design.warning("User actions are paused during lockdown.")],
+                emoji=design.GLYPH["security"],
+            )
+            return
+        allowed, reason = await check_scan_access(tg_id)
+        if not allowed:
+            await _deny(q, "Access Denied", f"Access not allowed: {reason}")
+            return
         # parse: scanview:{job_id}:{section}[:page]
         parts = data.split(":")
         job_id = parts[1] if len(parts) > 1 else ""
@@ -329,18 +461,33 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if len(parts) > 3:
             try:
                 page = int(parts[3])
-            except ValueError:
+            except (TypeError, ValueError):
                 page = 1
+        if not _valid_job_id(job_id):
+            await _deny(q, "Invalid Request", "The scan reference is invalid.")
+            return
+        if section not in ALLOWED_SCAN_SECTIONS:
+            await _deny(q, "Invalid Section", "That report section is not available.")
+            return
         cached = get_scan(job_id) or await load_scan(job_id)
-        if not cached:
+        if not cached or not isinstance(cached.get("result"), dict):
             await page_message(
                 q, "Scan Not Found",
                 [design.warning("The result expired or does not exist. Run the scan again.")],
                 markup=back_to_user_menu(), emoji=design.GLYPH["bad"],
             )
             return
-        # authorization: owner isolation
-        if cached.get("user_id") is not None and cached.get("user_id") != tg_id and not await is_admin(tg_id):
+        # authorization: owner isolation; unknown owner is not public.
+        owner = cached.get("user_id")
+        if owner is None:
+            if not await is_admin(tg_id):
+                await page_message(
+                    q, "Unauthorized",
+                    [design.warning("This scan belongs to another user.")],
+                    markup=back_to_user_menu(), emoji=design.GLYPH["denied"],
+                )
+                return
+        elif owner != tg_id and not await is_admin(tg_id):
             await page_message(
                 q, "Unauthorized",
                 [design.warning("This scan belongs to another user.")],
@@ -390,7 +537,10 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data == "admin:registry":
         await admin_registry_page(q, page=1)
     elif data.startswith("admin:registry:page:"):
-        page = int(data.split(":")[-1])
+        try:
+            page = int(data.split(":")[-1])
+        except (TypeError, ValueError):
+            page = 1
         await admin_registry_page(q, page=page)
     elif data == "admin:scans":
         await admin_scans(q)
@@ -422,7 +572,7 @@ async def handle_scan_cancel(q, tg_id, data):
     job_id = parts[1] if len(parts) > 1 else ""
     kind = parts[2] if len(parts) > 2 else ""
     action = {"host": ACTION_CANCEL_HOST, "port": ACTION_CANCEL_PORT}.get(kind)
-    if not job_id or not action:
+    if not _valid_job_id(job_id) or not action:
         await page_message(
             q, "Invalid Cancel Request",
             [design.warning("The job reference is missing or invalid.")],
@@ -437,7 +587,9 @@ async def handle_scan_cancel(q, tg_id, data):
             emoji=design.GLYPH["security"],
         )
         return
-    allowed, reason = await check_user_access(tg_id)
+    # Same rule as the scan callbacks: an active administrator can stop a job
+    # without a users row; a restricted account never can.
+    allowed, reason = await check_scan_access(tg_id)
     if not allowed:
         await page_message(
             q, "Access Denied",

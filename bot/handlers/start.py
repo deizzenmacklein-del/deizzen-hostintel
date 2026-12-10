@@ -1,6 +1,11 @@
 """Start command, welcome message and dashboard entry."""
 import logging
 import time
+from datetime import datetime, timezone
+try:
+    from zoneinfo import ZoneInfo
+except Exception:  # pragma: no cover
+    ZoneInfo = None
 
 from telegram import Update
 from telegram.ext import ContextTypes
@@ -14,8 +19,6 @@ from security.auth import (
 )
 from security.audit import log_audit
 from security.lockdown import is_lockdown_active
-from bot.keyboards.user_kb import user_main_menu
-from bot.keyboards.admin_kb import admin_main_menu
 from bot.ui import design
 from bot.ui.formatting import render
 from config.settings import Config
@@ -27,66 +30,114 @@ _last_welcome = {}
 WELCOME_REPEAT_WINDOW = 30
 
 
-async def system_status_line():
-    """Real operational status, never an invented one."""
+async def system_online_line():
+    """Online line shown only when the application is actually ready."""
     try:
         if await is_lockdown_active():
             return "🔴 EMERGENCY LOCKDOWN"
     except Exception as e:
         logger.error("status check failed: %s", e)
         return "⚪ STATUS UNKNOWN"
-    return "🟢 OPERATIONAL"
+    try:
+        from database.db import get_db
+        db = await get_db()
+        await db.fetchone("SELECT 1")
+    except Exception as e:
+        logger.error("readiness check failed: %s", e)
+        return "⚪ STATUS UNKNOWN"
+    return "🟢 DEIZZEN SYSTEM ONLINE"
+
+
+def _greeting_for_now():
+    tzname = getattr(Config, "TIMEZONE", "UTC") or "UTC"
+    try:
+        tz = ZoneInfo(tzname) if ZoneInfo is not None else timezone.utc
+    except Exception:
+        tz = timezone.utc
+    hour = datetime.now(tz).hour
+    if hour < 12:
+        return "Good morning"
+    if hour < 17:
+        return "Good afternoon"
+    return "Good evening"
 
 
 async def welcome_text(user):
-    name = (getattr(user, "first_name", None) or user.full_name or "there").strip()
-    status = await system_status_line()
-    admin_id = Config.CONTACT_USERNAME or Config.PRIMARY_OWNER_ID
-    if admin_id and not str(admin_id).startswith("@"):
-        admin_id = f"ID {admin_id}"
-    lines = design.signature("Intelligence Terminal")
+    name = (getattr(user, "first_name", None) or "").strip()
+    if not name:
+        name = (getattr(user, "full_name", None) or "").strip()
+    if not name:
+        name = "there"
+    greeting = _greeting_for_now()
+    lines = []
+    lines.append(await system_online_line())
     lines.append("")
-    lines.append(f"👋 Welcome, {name}.")
-    lines.append(design.note("Host and network intelligence, at your command."))
+    lines.append(f"👋 {greeting}, {name}!")
     lines.append("")
-    lines.append(design.category("👨‍💻", "Developed By"))
-    lines.append(design.field("Team", "DEIZZEN"))
-    lines.append(design.field("Signature", "DEIZZEN 001"))
+    lines.append("Welcome to DEIZZEN.")
     lines.append("")
-    lines.append(design.category("⚙️", "Platform Status"))
-    lines.append(design.field("System status", status))
-    lines.append(design.field("Administrator", admin_id))
+    lines.append("I'm your network intelligence assistant, ready to help you investigate hosts, domains and network infrastructure.")
     lines.append("")
-    lines.append(design.category("🧰", "Intelligence Tools"))
-    lines.append(design.bullet("🔍 Host Intelligence and Scanning"))
-    lines.append(design.bullet("🛰️ SNI and TLS Analysis"))
-    lines.append(design.bullet("🌐 WebSocket Testing"))
-    lines.append(design.bullet("🧭 Host Discovery"))
-    lines.append(design.bullet("📊 Structured Technical Reports"))
+    lines.append("🔎 Host and domain scanning")
+    lines.append("🌐 DNS and network intelligence")
+    lines.append("🛡️ Web security and TLS inspection")
+    lines.append("⚙️ Technology and hosting detection")
+    lines.append("📄 Detailed intelligence reports")
     lines.append("")
-    lines.append(design.note(design.SIGNATURE))
+    lines.append(design.OWNER_LINE)
+    lines.append(design.DEV_LINE)
+    lines.append(design.SIGNATURE)
     return render("\n".join(lines))
 
 
-def panel_text(admin):
-    title = "Admin Control Panel" if admin else "User Panel"
-    lines = design.admin_signature(title) if admin else [
+def _admin_username_display(admin_username=None):
+    if admin_username:
+        value = str(admin_username).strip()
+        if value and not value.startswith("@"):
+            value = "@" + value
+        if value:
+            return value
+    contact = getattr(Config, "CONTACT_USERNAME", "") or ""
+    contact = contact.strip()
+    if contact and contact != "@YOUR_TELEGRAM_USERNAME":
+        return contact
+    primary = getattr(Config, "PRIMARY_OWNER_ID", 0)
+    if primary:
+        return f"ID {primary}"
+    return "—"
+
+
+def panel_text(admin, admin_username=None):
+    if admin:
+        lines = [
+            "⚡ DEIZZEN CONTROL CENTER",
+            design.RULE,
+            design.OWNER_LINE,
+            design.DEV_LINE,
+            design.SIGNATURE,
+            "🔐 Administrator access only.",
+            "📋 All administrative actions are recorded.",
+            "",
+            "👤 Administrator: " + _admin_username_display(admin_username),
+        ]
+        return render("\n".join(lines))
+    lines = [
         "👥 DEIZZEN HOSTINTEL · USER ACCESS",
         design.RULE,
-        design.display("USER PANEL"),
+        design.OWNER_LINE,
+        design.DEV_LINE,
+        design.SIGNATURE,
+        "",
+        design.note("Choose a tool. Your completed reports stay available."),
     ]
-    lines.append("")
-    lines.append(design.note(
-        "Authorized operators only. Every action is audited." if admin
-        else "Choose a tool. Your completed reports stay available."
-    ))
     return render("\n".join(lines))
 
 
-async def send_dashboard(update_or_message, admin):
-    markup = admin_main_menu() if admin else user_main_menu()
+async def send_dashboard(update_or_message, admin, admin_username=None, approved=False):
+    from bot.keyboards.user_kb import main_panel_kb
+    markup = main_panel_kb(admin, approved=approved)
     return await update_or_message.reply_text(
-        panel_text(admin), reply_markup=markup, parse_mode="HTML"
+        panel_text(admin, admin_username=admin_username), reply_markup=markup, parse_mode="HTML"
     )
 
 
@@ -107,9 +158,13 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await notify_admins_new_registration(context, tg_id, user.username, user.full_name)
         except Exception as e:
             logger.error("notify admins failed: %s", e)
+        status_line = await system_online_line()
         await update.message.reply_text(
+            f"{status_line}\n\n"
+            "💙 Your access request has been received!\n\n"
+            "Our administrator will review your request shortly.\n\n"
+            "⏳ Thank you for your patience. You'll be notified when access is approved.\n\n"
             "Your registration has been submitted and is pending approval.\n"
-            "You will be notified once an administrator reviews your request.\n"
             f"Contact: {Config.CONTACT_USERNAME}"
         )
         await log_audit(tg_id, "registration_submitted", "user", tg_id)
@@ -135,7 +190,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             logger.error("welcome send failed: %s", e)
             await update.message.reply_text(text.replace("<b>", "").replace("</b>", "").replace("<i>", "").replace("</i>", "").replace("<code>", "").replace("</code>", "").replace("&amp;", "&"))
     logger.info("start: dashboard tg_id=%s admin=%s", tg_id, admin)
-    await send_dashboard(update.message, admin)
+    await send_dashboard(update.message, admin, admin_username=user.username, approved=(state == "APPROVED" and not admin))
 
 
 async def notify_admins_new_registration(context, tg_id, username, full_name):

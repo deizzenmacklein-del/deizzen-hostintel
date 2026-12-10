@@ -80,3 +80,15 @@ def custom_scan_categories_kb(selected=None):
     rows.append([InlineKeyboardButton("🚀 Run Custom Scan", callback_data="scan:custom:run")])
     rows.append([InlineKeyboardButton("⬅️ Back to Scanner", callback_data="user:host_scanner")])
     return InlineKeyboardMarkup(rows)
+
+
+def main_panel_kb(admin=False, approved=False):
+    """Top-level dashboard: two main buttons side by side."""
+    row = [InlineKeyboardButton("👤 User Panel", callback_data="user:menu")]
+    if admin:
+        row.append(InlineKeyboardButton("👑 Admin Panel", callback_data="admin:menu"))
+    elif approved:
+        row.append(InlineKeyboardButton("📂 Full Menu", callback_data="user:usermenu"))
+    else:
+        row.append(InlineKeyboardButton("🔐 Request Access", callback_data="access:request"))
+    return InlineKeyboardMarkup([row])

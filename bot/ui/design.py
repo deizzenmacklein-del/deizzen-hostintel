@@ -22,6 +22,8 @@ titles and category labels, never for hostnames, IPs, URLs or other values.
 
 BRAND = "⚡ DEIZZEN HOSTINTEL"
 SIGNATURE = "⚡ POWERED BY DEIZZEN 001"
+OWNER_LINE = "👑 Project Owner: Deizzen"
+DEV_LINE = "🛠️ Developed by: Team Deizzen"
 RULE = "━━━━━━━━━━━━━━━━━━━━"
 ADMIN_RULE = "▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬"
 NOTE_PREFIX = "·· "

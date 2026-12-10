@@ -58,6 +58,77 @@ def _dns_summary(dns):
     return list(a) + list(aaaa)
 
 
+def host_status(scan):
+    """Evidence-based host status: REACHABLE, RESOLVES, UNREACHABLE or UNKNOWN."""
+    http = scan.get("http") or {}
+    dns = scan.get("dns") or {}
+    ds = scan.get("dns_state") or {}
+    state = str(ds.get("state") or "").upper()
+    scan_status = str(scan.get("status") or "").upper()
+    if scan_status in ("CANCELLED", "ERROR", "FAILED", "LOOKUP FAILED"):
+        return "UNKNOWN"
+    if http.get("http_status") is not None or http.get("https_status") is not None:
+        return "REACHABLE"
+    flags = ds.get("flags") or {}
+    if flags.get("application_responding"):
+        return "REACHABLE"
+    if _dns_summary(dns) or scan.get("ip"):
+        return "RESOLVES"
+    if "AVAILABLE" in state or "RESOLVES" in state:
+        return "RESOLVES"
+    if scan_status in ("SUCCESS", "PARTIAL"):
+        return "UNREACHABLE"
+    return "UNKNOWN"
+
+
+def _scan_alive(scan):
+    """Backward-compatible helper: True only when the host is REACHABLE."""
+    return host_status(scan) == "REACHABLE"
+
+
+def scan_completion_summary(scan):
+    """Compact completion summary shown after a scan finishes."""
+    http = scan.get("http") or {}
+    dns = scan.get("dns") or {}
+    host = scan.get("host") or scan.get("target") or "—"
+    status = host_status(scan)
+    status_word = status
+    status_emoji = {
+        "REACHABLE": "🟢", "RESOLVES": "🟡",
+        "UNREACHABLE": "🔴", "UNKNOWN": "⚪",
+    }.get(status, "⚪")
+    addresses = _dns_summary(dns)
+    if not addresses and scan.get("ip"):
+        addresses = [scan.get("ip")]
+    ip_text = ", ".join(str(x) for x in addresses) if addresses else "—"
+    proto, code = _http_status(http)
+    if code is None:
+        http_text = "—"
+    elif isinstance(code, int) and 200 <= code < 300:
+        http_text = f"{code} OK"
+    else:
+        http_text = str(code)
+    final_url = http.get("final_url") or "—"
+    server = http.get("server_header") or "—"
+    finished = scan.get("status") not in ("CANCELLED", "ERROR", "FAILED")
+    lines = []
+    lines.append("⚡ DEIZZEN SCAN SUMMARY")
+    lines.append("")
+    if finished:
+        lines.append("✅ Scan: 100% complete")
+    else:
+        lines.append("⚠️ Scan: incomplete")
+    lines.append(f"🎯 Target: {host}")
+    lines.append(f"{status_emoji} Status: {status_word}")
+    lines.append(f"🌐 Resolved IP: {ip_text}")
+    lines.append(f"📡 HTTP: {http_text}")
+    lines.append(f"🔗 Final URL: {final_url}")
+    lines.append(f"🖥️ Server: {server}")
+    lines.append("")
+    lines.append(design.SIGNATURE)
+    return "\n".join(lines)
+
+
 def intelligence_overview(scan):
     """Short overview built only from findings that really exist."""
     http = scan.get("http") or {}
@@ -110,6 +181,10 @@ def intelligence_overview(scan):
     if cdn.get("provider"):
         lines.append(design.evidence(
             design.DETECTED, f"CDN or proxy presence: {cdn.get('provider')}.",
+        ))
+    elif cov.get("cdn") == "NOT TESTED":
+        lines.append(design.evidence(
+            design.NOT_TESTED, "CDN was not assessed.",
         ))
     else:
         lines.append(design.evidence(
@@ -192,21 +267,10 @@ def _host_summary(scan):
         or scan.get("data_class") or "LIVE RESULT"
     )
     lines = design.signature(
-        "Host Intelligence Report",
-        meta=f"{data_class} · {scan.get('timestamp') or 'time not recorded'}",
+        "DEIZZEN HOST INTELLIGENCE REPORT",
+        meta=f"{scan.get('host') or scan.get('target') or 'target'} · {scan.get('timestamp') or 'time not recorded'}",
     )
     lines.append("")
-
-    lines.extend(intelligence_overview(scan))
-
-    target_fields = [
-        field("Target", scan.get("host")),
-        design.status_field("Status", scan.get("status")),
-        field("Data class", data_class),
-        field("Resolved IP", scan.get("ip")),
-        field("DNS state", dns_state.get("state") or "NOT ASSESSED"),
-    ]
-    lines.extend(_block(GLYPH["target"], "Target Intelligence", target_fields))
 
     network_fields = []
     a = (dns.get("A") or {}).get("values")
@@ -215,10 +279,11 @@ def _host_summary(scan):
         network_fields.append(field("IPv4", a))
     if _present(aaaa):
         network_fields.append(field("IPv6", aaaa))
-    if _present(ipi.get("isp")):
-        network_fields.append(field("Provider", ipi.get("isp")))
+    hosting = ipi.get("hosting") or ipi.get("isp")
+    if _present(hosting):
+        network_fields.append(field("Hosting provider", hosting))
     if _present(ipi.get("org")):
-        network_fields.append(field("Organisation", ipi.get("org")))
+        network_fields.append(field("Organization", ipi.get("org")))
     if _present(ipi.get("asn")):
         network_fields.append(field("ASN", ipi.get("asn")))
     if _present(ipi.get("country")):
@@ -229,29 +294,40 @@ def _host_summary(scan):
         network_fields.append(
             field("CDN / proxy", f"{cdn.get('provider')} ({cdn.get('classification') or design.UNKNOWN})")
         )
+    network_fields.append(field("Reachability", host_status(scan)))
     lines.extend(_block(GLYPH["network"], "Network Intelligence", network_fields))
 
-    http_fields = []
-    if http.get("http_status") is not None:
-        http_fields.append(field("HTTP", http.get("http_status")))
-    if http.get("https_status") is not None:
-        http_fields.append(field("HTTPS", http.get("https_status")))
+    tech_fields = []
     if http.get("server_header"):
-        http_fields.append(field("Server", http.get("server_header")))
-    if http.get("final_url"):
-        http_fields.append(field("Final URL", http.get("final_url")))
-    if http.get("response_time_ms") is not None:
-        http_fields.append(field("Response time", f"{http.get('response_time_ms')} ms"))
-    lines.extend(_block(GLYPH["tech"], "Technology Intelligence", http_fields))
+        tech_fields.append(field("Server", http.get("server_header")))
+    if _present(http.get("final_url")):
+        tech_fields.append(field("Final URL", http.get("final_url")))
+    techs = st.get("technologies")
+    if _present(techs):
+        tech_fields.append(field("Technologies", techs))
+    if _present(st.get("classification")):
+        tech_fields.append(field("Classification", st.get("classification")))
+    if _present(st.get("confidence")):
+        tech_fields.append(field("Confidence", st.get("confidence")))
+    if scan.get("os_indicator"):
+        tech_fields.append(field("OS indicator", scan.get("os_indicator")))
+    lines.extend(_block(GLYPH["tech"], "Technology Intelligence", tech_fields))
 
     dnssec = scan.get("dnssec") or dns.get("dnssec") or {}
     security_fields = []
     if dnssec.get("status"):
         security_fields.append(field("DNSSEC", dnssec.get("status")))
+    if http.get("http_status") is not None:
+        security_fields.append(field("HTTP", http.get("http_status")))
+    if http.get("https_status") is not None:
+        security_fields.append(field("HTTPS", http.get("https_status")))
+    sh = http.get("security_headers") or {}
+    if _present(sh.get("present")):
+        security_fields.append(field("Security headers present", sh.get("present")))
+    if _present(sh.get("missing")):
+        security_fields.append(field("Security headers missing", sh.get("missing")))
     if st.get("classification"):
         security_fields.append(field("Classification", st.get("classification")))
-    if st.get("confidence"):
-        security_fields.append(field("Confidence", st.get("confidence")))
     lines.extend(_block(GLYPH["security"], "Security Intelligence", security_fields))
 
     lines.extend(design.coverage(scan.get("coverage"), COVERAGE_ORDER))
@@ -263,6 +339,9 @@ def _host_summary(scan):
         for err in errors[:5]:
             lines.append(bullet(str(err)[:240]))
         lines.append("")
+
+    lines.extend(intelligence_overview(scan))
+    lines.append("")
 
     lines.extend(design.footer())
     return "\n".join(lines)

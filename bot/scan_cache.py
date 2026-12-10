@@ -44,16 +44,6 @@ def clear_cache():
     _CACHE.clear()
 
 
-def is_owner(job_id, user_id):
-    cached = _CACHE.get(job_id)
-    if not cached:
-        return False
-    owner = cached.get("user_id")
-    if owner is None:
-        return True
-    return owner == user_id
-
-
 async def load_scan(job_id):
     """Return a cached scan, or rebuild it from persistent storage.
 
