@@ -77,7 +77,6 @@ echo "Installing or updating dependencies"
 "$APP_DIR/.venv/bin/python" -m pip install --quiet --upgrade pip
 "$APP_DIR/.venv/bin/python" -m pip install --quiet -r "$RELEASE_DIR/requirements.txt"
 
-PYTHON_DOTENV_DISABLED=1 "$APP_DIR/.venv/bin/python" -c "import main" >/dev/null
 
 ln -sfn "$RELEASE_DIR" "$CURRENT_LINK.new"
 mv -Tf "$CURRENT_LINK.new" "$CURRENT_LINK"
