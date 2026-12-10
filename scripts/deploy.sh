@@ -62,7 +62,7 @@ if [ -z "$PYTHON_BIN" ]; then
     exit 1
 fi
 
-if [ ! -x "$APP_DIR/.venv/bin/python" ]; then
+if [ ! -x "$APP_DIR/.venv/bin/python" ] || [ ! -x "$APP_DIR/.venv/bin/pip" ]; then
     echo "Virtual environment missing or broken; recreating with $PYTHON_BIN"
     rm -rf "$APP_DIR/.venv"
     "$PYTHON_BIN" -m venv "$APP_DIR/.venv"
