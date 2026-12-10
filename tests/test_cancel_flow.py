@@ -377,6 +377,9 @@ async def test_port_scan_cooperative_cancel_stops_pending_probes():
 
     import scanner.port_scanner.port_scanner as psp
     import scanner.port_scanner.service_id as sid
+    _orig_resolve = psp.resolve_and_check_async
+    _orig_open = psp._open_connection
+    _orig_identify_service = sid.identify_service
     psp.resolve_and_check_async = slow_resolve
     psp._open_connection = slow_open
     sid._read_banner = slow_read
@@ -407,3 +410,11 @@ async def test_port_scan_cooperative_cancel_stops_pending_probes():
     assert len(done) == 1
     ports = task.result()
     assert any(p.get("error") == "scan cancelled" for p in ports)
+
+    # Restore monkeypatched functions to avoid test pollution.
+    psp.resolve_and_check_async = _orig_resolve
+    psp._open_connection = _orig_open
+    # Remove the test-injected attribute if it was not originally present.
+    if hasattr(sid, "_read_banner") and sid._read_banner is slow_read:
+        delattr(sid, "_read_banner")
+    sid.identify_service = _orig_identify_service
