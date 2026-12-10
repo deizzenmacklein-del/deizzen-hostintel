@@ -62,8 +62,9 @@ if [ -z "$PYTHON_BIN" ]; then
     exit 1
 fi
 
-if [ ! -d "$APP_DIR/.venv" ]; then
-    echo "Creating virtual environment with $PYTHON_BIN"
+if [ ! -x "$APP_DIR/.venv/bin/python" ]; then
+    echo "Virtual environment missing or broken; recreating with $PYTHON_BIN"
+    rm -rf "$APP_DIR/.venv"
     "$PYTHON_BIN" -m venv "$APP_DIR/.venv"
 fi
 ln -sfn "$APP_DIR/.venv" "$RELEASE_DIR/.venv"
