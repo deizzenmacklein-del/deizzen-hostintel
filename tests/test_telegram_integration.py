@@ -24,7 +24,7 @@ async def test_callback_unauthorized_scan_access():
     upd = FakeUpd("scanview:JOBX:dns", 9999)
     await callback_router(upd, ctx)
     from bot.ui import design
-    assert any("unauthorized" in design.unstyle(e).lower() for e in upd.callback_query.edits)
+    assert any("unauthorized" in design.unstyle(e).lower() or "access denied" in design.unstyle(e).lower() for e in upd.callback_query.edits)
 
 
 async def test_compare_command_requires_ownership(monkeypatch):

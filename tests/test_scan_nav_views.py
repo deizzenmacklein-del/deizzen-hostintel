@@ -1,5 +1,5 @@
 """Section views for SNI and WebSocket scan entries."""
-from bot.handlers.scan_nav import exec_summary, section_text
+from bot.handlers.scan_nav import exec_summary, section_text, scan_completion_summary, _scan_alive
 
 
 def test_sni_summary_uses_tls_labels():
@@ -44,3 +44,16 @@ def test_ws_summary():
     text = exec_summary(scan)
     assert "wss://example.com/socket" in text
     assert "101" in text
+
+
+def test_scan_alive_not_fabricated_from_status():
+    scan = {"host": "dead.example", "status": "SUCCESS", "http": {}, "dns": {}, "ip": None}
+    assert _scan_alive(scan) is False
+
+
+def test_scan_completion_summary_dead_host():
+    scan = {"host": "dead.example", "status": "SUCCESS", "http": {}, "dns": {}, "ip": None}
+    text = scan_completion_summary(scan)
+    assert "UNREACHABLE" in text
+    assert "Resolved IP: —" in text
+    assert "HTTP: —" in text
