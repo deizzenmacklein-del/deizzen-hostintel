@@ -81,10 +81,26 @@ echo "Installing or updating dependencies"
 ln -sfn "$RELEASE_DIR" "$CURRENT_LINK.new"
 mv -Tf "$CURRENT_LINK.new" "$CURRENT_LINK"
 
+# Moment the unit last became active, in epoch seconds.
+service_start_epoch() {
+    local stamp epoch
+    stamp="$(sudo systemctl show -p ActiveEnterTimestamp --value "$SERVICE_NAME" 2>/dev/null || true)"
+    if [ -n "$stamp" ]; then
+        epoch="$(date -d "$stamp" +%s 2>/dev/null || true)"
+        if [ -n "$epoch" ]; then
+            echo "$epoch"
+            return 0
+        fi
+    fi
+    return 1
+}
+
 echo "Restarting $SERVICE_NAME"
+RESTART_EPOCH="$(date +%s)"
 sudo systemctl restart "$SERVICE_NAME"
 
 health_check() {
+    local since_epoch err_lines
     if ! sudo systemctl is-active --quiet "$SERVICE_NAME"; then
         return 1
     fi
@@ -92,7 +108,19 @@ health_check() {
     if ! sudo systemctl is-active --quiet "$SERVICE_NAME"; then
         return 1
     fi
-    if sudo journalctl -u "$SERVICE_NAME" --since "1 minute ago" -p err --no-pager -q | grep -q .; then
+    # Only errors logged after this start can prove the release is broken.
+    since_epoch="$(service_start_epoch || true)"
+    if [ -z "$since_epoch" ]; then
+        since_epoch="$RESTART_EPOCH"
+    fi
+    if [ -z "$since_epoch" ]; then
+        echo "WARNING: service start time unknown; checking the last 2 minutes" >&2
+        since_epoch="$(( $(date +%s) - 120 ))"
+    fi
+    err_lines="$(sudo journalctl -u "$SERVICE_NAME" --since "@$since_epoch" -p err --no-pager -q || true)"
+    if [ -n "$err_lines" ]; then
+        echo "ERROR: service logged errors after start:" >&2
+        printf '%s\n' "$err_lines" | head -n 20 >&2
         return 1
     fi
     return 0
@@ -116,6 +144,7 @@ if [ -n "$PREVIOUS_RELEASE" ] && [ -d "$PREVIOUS_RELEASE" ]; then
     echo "Rolling back to $PREVIOUS_RELEASE"
     ln -sfn "$PREVIOUS_RELEASE" "$CURRENT_LINK.new"
     mv -Tf "$CURRENT_LINK.new" "$CURRENT_LINK"
+    RESTART_EPOCH="$(date +%s)"
     sudo systemctl restart "$SERVICE_NAME"
     if health_check; then
         echo "Rollback succeeded"

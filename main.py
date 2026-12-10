@@ -15,6 +15,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# Telegram polling logs every HTTP call at INFO. Keep warnings and errors only,
+# so the service log stays readable. Application logs are not affected.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
 
 async def post_init(app):
     db = await get_db()
