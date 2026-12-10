@@ -90,7 +90,26 @@ if [ -f "$UNIT_FILE" ]; then
     systemctl daemon-reload
     echo "Updated $UNIT_FILE and reloaded systemd (service not restarted)"
 else
-    echo "WARNING: $UNIT_FILE not found; create it first" >&2
+    cat > "$UNIT_FILE" <<EOF
+[Unit]
+Description=DEIZZEN HOSTINTEL
+After=network.target
+
+[Service]
+Type=simple
+User=$SERVICE_USER
+WorkingDirectory=$CURRENT_LINK
+EnvironmentFile=$APP_DIR/.env
+ExecStart=$CURRENT_LINK/.venv/bin/python main.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
+    echo "Created and enabled $UNIT_FILE (service not started)"
 fi
 
 # --- deploy script (download latest from production branch) -------------------
@@ -101,4 +120,5 @@ fi
 
 echo "One-time setup complete. Service was not restarted."
 echo "Deploy user: $DEPLOY_USER (member of $SERVICE_USER group)"
+echo "IMPORTANT: create $APP_DIR/.env with real values before the first deploy."
 echo "Next: add $DEPLOY_USER SSH public key and set GitHub secrets DEPLOY_HOST, DEPLOY_PORT, DEPLOY_USER, DEPLOY_SSH_KEY."
