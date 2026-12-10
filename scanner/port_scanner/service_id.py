@@ -259,6 +259,8 @@ def identify_service(port, banner=None, tls=None):
     if isinstance(banner, (bytes, bytearray)):
         banner = _strip_control_bytes_before_decoding(banner)
     text = sanitize_banner(banner)
+    import sys as _dbg_sys
+    print("DBG identify_service banner=", repr(banner), "text=", repr(text), file=_dbg_sys.stderr, flush=True)
     result = {
         "service": None,
         "product": None,
