@@ -4,7 +4,7 @@
 # Invoked by GitHub Actions over SSH. Does not print or handle secrets.
 
 set -euo pipefail
-umask 002
+umask 022
 
 COMMIT_SHA="${1:?commit SHA is required}"
 
@@ -77,7 +77,7 @@ echo "Installing or updating dependencies"
 "$APP_DIR/.venv/bin/python" -m pip install --quiet --upgrade pip
 "$APP_DIR/.venv/bin/python" -m pip install --quiet -r "$RELEASE_DIR/requirements.txt"
 
-"$APP_DIR/.venv/bin/python" -c "import main" >/dev/null
+PYTHON_DOTENV_DISABLED=1 "$APP_DIR/.venv/bin/python" -c "import main" >/dev/null
 
 ln -sfn "$RELEASE_DIR" "$CURRENT_LINK.new"
 mv -Tf "$CURRENT_LINK.new" "$CURRENT_LINK"

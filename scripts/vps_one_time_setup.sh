@@ -41,19 +41,23 @@ fi
 if ! id "$DEPLOY_USER" >/dev/null 2>&1; then
     useradd --create-home --shell /bin/bash "$DEPLOY_USER"
 fi
-# Deploy user works inside the hostintel group so it can write the app dir.
-usermod -aG "$SERVICE_USER" "$DEPLOY_USER"
+# Deployment account remains separate from the private hostintel group.
 
 # --- persistent directories ----------------------------------------------------
 mkdir -p "$APP_DIR" "$RELEASES_DIR" "$APP_DIR/data" "$APP_DIR/backups" "$APP_DIR/logs"
 
 # Group-writable app tree (setgid keeps the group on new files).
-chown "$SERVICE_USER:$SERVICE_USER" "$APP_DIR" "$RELEASES_DIR" "$APP_DIR/data" "$APP_DIR/backups" "$APP_DIR/logs"
-chmod 2775 "$APP_DIR" "$RELEASES_DIR" "$APP_DIR/data" "$APP_DIR/backups" "$APP_DIR/logs"
+# Deployment account owns application code and release directories.
+chown "$DEPLOY_USER:$DEPLOY_USER" "$APP_DIR" "$RELEASES_DIR"
+chmod 0755 "$APP_DIR" "$RELEASES_DIR"
+
+# Only the service account owns persistent application data.
+chown "$SERVICE_USER:$SERVICE_USER" "$APP_DIR/data" "$APP_DIR/backups" "$APP_DIR/logs"
+chmod 0750 "$APP_DIR/data" "$APP_DIR/backups" "$APP_DIR/logs"
 
 if [ -f "$APP_DIR/.env" ]; then
     chown "$SERVICE_USER:$SERVICE_USER" "$APP_DIR/.env"
-    chmod 0640 "$APP_DIR/.env"
+    chmod 0600 "$APP_DIR/.env"
 fi
 
 # Shared virtual environment.
@@ -73,16 +77,17 @@ if [ ! -d "$APP_DIR/.venv" ]; then
     fi
 fi
 if [ -d "$APP_DIR/.venv" ]; then
-    chown -R "$SERVICE_USER:$SERVICE_USER" "$APP_DIR/.venv"
-    find "$APP_DIR/.venv" -type d -exec chmod 775 {} +
-    find "$APP_DIR/.venv" -type f -name '*.py' -exec chmod 644 {} +
+    # Deployment account manages packages; service account gets read/execute access.
+    chown -R "$DEPLOY_USER:$DEPLOY_USER" "$APP_DIR/.venv"
+    find "$APP_DIR/.venv" -type d -exec chmod 755 {} +
+    find "$APP_DIR/.venv" -type f -exec chmod 644 {} +
     find "$APP_DIR/.venv/bin" -type f -exec chmod 755 {} +
 fi
 
 # --- sudo permissions (service control and read-only checks only) -------------
 SUDOERS_FILE="/etc/sudoers.d/deizzen-hostintel-deploy"
 cat > "$SUDOERS_FILE" <<EOF
-$DEPLOY_USER ALL=(ALL) NOPASSWD: /bin/systemctl restart $SERVICE_NAME, /bin/systemctl is-active $SERVICE_NAME, /bin/systemctl is-active --quiet $SERVICE_NAME, /usr/bin/systemctl restart $SERVICE_NAME, /usr/bin/systemctl is-active $SERVICE_NAME, /usr/bin/systemctl is-active --quiet $SERVICE_NAME, /usr/bin/journalctl -u $SERVICE_NAME *
+$DEPLOY_USER ALL=(ALL) NOPASSWD: /bin/systemctl restart $SERVICE_NAME, /bin/systemctl is-active --quiet $SERVICE_NAME, /usr/bin/systemctl restart $SERVICE_NAME, /usr/bin/systemctl is-active --quiet $SERVICE_NAME, /usr/bin/journalctl -u $SERVICE_NAME --since 1 minute ago -p err --no-pager -q
 EOF
 chmod 0440 "$SUDOERS_FILE"
 visudo -cf "$SUDOERS_FILE"
@@ -119,17 +124,10 @@ RestartSec=5
 WantedBy=multi-user.target
 EOF
     systemctl daemon-reload
-    systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
-    echo "Created and enabled $UNIT_FILE (service not started)"
-fi
-
-# --- deploy script (download latest from production branch) -------------------
-if command -v curl >/dev/null 2>&1; then
-    curl -fsSL "https://raw.githubusercontent.com/deizzenmacklein-del/deizzen-hostintel/$PROD_BRANCH/scripts/deploy.sh" -o "$APP_DIR/deploy.sh" || true
-    chmod 755 "$APP_DIR/deploy.sh" 2>/dev/null || true
+    echo "Created $UNIT_FILE (not enabled or started)"
 fi
 
 echo "One-time setup complete. Service was not restarted."
-echo "Deploy user: $DEPLOY_USER (member of $SERVICE_USER group)"
+echo "Deploy user: $DEPLOY_USER (separate from private service account)"
 echo "IMPORTANT: create $APP_DIR/.env with real values before the first deploy."
 echo "Next: add $DEPLOY_USER SSH public key and set GitHub secrets DEPLOY_HOST, DEPLOY_PORT, DEPLOY_USER, DEPLOY_SSH_KEY."
