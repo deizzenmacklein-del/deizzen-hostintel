@@ -62,16 +62,20 @@ if [ -z "$PYTHON_BIN" ]; then
     exit 1
 fi
 
-if [ ! -x "$APP_DIR/.venv/bin/python" ] || [ ! -x "$APP_DIR/.venv/bin/pip" ]; then
+if [ ! -x "$APP_DIR/.venv/bin/python" ] || ! "$APP_DIR/.venv/bin/python" -m pip --version >/dev/null 2>&1; then
     echo "Virtual environment missing or broken; recreating with $PYTHON_BIN"
     rm -rf "$APP_DIR/.venv"
     "$PYTHON_BIN" -m venv "$APP_DIR/.venv"
+    if ! "$APP_DIR/.venv/bin/python" -m pip --version >/dev/null 2>&1; then
+        echo "ERROR: virtual environment recreation did not provide pip" >&2
+        exit 1
+    fi
 fi
 ln -sfn "$APP_DIR/.venv" "$RELEASE_DIR/.venv"
 
 echo "Installing or updating dependencies"
-"$APP_DIR/.venv/bin/pip" install --quiet --upgrade pip
-"$APP_DIR/.venv/bin/pip" install --quiet -r "$RELEASE_DIR/requirements.txt"
+"$APP_DIR/.venv/bin/python" -m pip install --quiet --upgrade pip
+"$APP_DIR/.venv/bin/python" -m pip install --quiet -r "$RELEASE_DIR/requirements.txt"
 
 "$APP_DIR/.venv/bin/python" -c "import main" >/dev/null
 
