@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-time VPS preparation for DEIZZEN HOSTINTEL release-based deployment.
 # Run as root on the VPS. This script does NOT restart the service.
-# It prepares the deploy user, directories, sudo permissions, and systemd paths.
+# It prepares the deploy user, directories, permissions, sudo rights, and paths.
 
 set -euo pipefail
 
@@ -9,29 +9,54 @@ APP_DIR="/opt/deizzen-hostintel"
 SERVICE_NAME="deizzen-hostintel.service"
 RELEASES_DIR="$APP_DIR/releases"
 CURRENT_LINK="$APP_DIR/current"
-DEPLOY_USER="${DEPLOY_USER:-deploy}"
+DEPLOY_USER="${DEPLOY_USER:-hostintel-deploy}"
+SERVICE_USER="hostintel"
+PROD_BRANCH="freebuff/aca499fa7a22c75412d6f4cf"
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "ERROR: run this script as root" >&2
     exit 1
 fi
 
-# --- persistent directories (never overwrite data) ---------------------------
-mkdir -p "$APP_DIR" "$RELEASES_DIR" "$APP_DIR/data" "$APP_DIR/backups" "$APP_DIR/logs"
-if [ ! -f "$APP_DIR/.env" ]; then
-    echo "WARNING: $APP_DIR/.env not found; create it before deploying" >&2
+# --- service user and group ---------------------------------------------------
+if ! id "$SERVICE_USER" >/dev/null 2>&1; then
+    useradd --system --home-dir "$APP_DIR" --shell /usr/sbin/nologin "$SERVICE_USER"
+fi
+if ! getent group "$SERVICE_USER" >/dev/null 2>&1; then
+    groupadd "$SERVICE_USER"
 fi
 
-# --- deploy user -------------------------------------------------------------
+# --- deploy user --------------------------------------------------------------
 if ! id "$DEPLOY_USER" >/dev/null 2>&1; then
     useradd --create-home --shell /bin/bash "$DEPLOY_USER"
 fi
-usermod -aG sudo "$DEPLOY_USER" 2>/dev/null || true
+# Deploy user works inside the hostintel group so it can write the app dir.
+usermod -aG "$SERVICE_USER" "$DEPLOY_USER"
 
-# --- sudo permissions (only service control and read-only checks) -------------
+# --- persistent directories ----------------------------------------------------
+mkdir -p "$APP_DIR" "$RELEASES_DIR" "$APP_DIR/data" "$APP_DIR/backups" "$APP_DIR/logs"
+
+# Group-writable app tree (setgid keeps the group on new files).
+chown "$SERVICE_USER:$SERVICE_USER" "$APP_DIR" "$RELEASES_DIR" "$APP_DIR/data" "$APP_DIR/backups" "$APP_DIR/logs"
+chmod 2775 "$APP_DIR" "$RELEASES_DIR" "$APP_DIR/data" "$APP_DIR/backups" "$APP_DIR/logs"
+
+if [ -f "$APP_DIR/.env" ]; then
+    chown "$SERVICE_USER:$SERVICE_USER" "$APP_DIR/.env"
+    chmod 0640 "$APP_DIR/.env"
+fi
+
+# Shared virtual environment, if it already exists.
+if [ -d "$APP_DIR/.venv" ]; then
+    chown -R "$SERVICE_USER:$SERVICE_USER" "$APP_DIR/.venv"
+    find "$APP_DIR/.venv" -type d -exec chmod 775 {} +
+    find "$APP_DIR/.venv" -type f -name '*.py' -exec chmod 644 {} +
+    find "$APP_DIR/.venv/bin" -type f -exec chmod 755 {} +
+fi
+
+# --- sudo permissions (service control and read-only checks only) -------------
 SUDOERS_FILE="/etc/sudoers.d/deizzen-hostintel-deploy"
 cat > "$SUDOERS_FILE" <<EOF
-$DEPLOY_USER ALL=(ALL) NOPASSWD: /bin/systemctl restart $SERVICE_NAME, /bin/systemctl is-active $SERVICE_NAME, /bin/systemctl is-active --quiet $SERVICE_NAME, /usr/bin/journalctl -u $SERVICE_NAME *
+$DEPLOY_USER ALL=(ALL) NOPASSWD: /bin/systemctl restart $SERVICE_NAME, /bin/systemctl is-active $SERVICE_NAME, /bin/systemctl is-active --quiet $SERVICE_NAME, /usr/bin/systemctl restart $SERVICE_NAME, /usr/bin/systemctl is-active $SERVICE_NAME, /usr/bin/systemctl is-active --quiet $SERVICE_NAME, /usr/bin/journalctl -u $SERVICE_NAME *
 EOF
 chmod 0440 "$SUDOERS_FILE"
 visudo -cf "$SUDOERS_FILE"
@@ -53,8 +78,12 @@ else
     echo "WARNING: $UNIT_FILE not found; create it first" >&2
 fi
 
-# --- ownership (keep app readable/executable by deploy user) ------------------
-chown -R "$DEPLOY_USER:$DEPLOY_USER" "$RELEASES_DIR" 2>/dev/null || true
+# --- deploy script (download latest from production branch) -------------------
+if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "https://raw.githubusercontent.com/deizzenmacklein-del/deizzen-hostintel/$PROD_BRANCH/scripts/deploy.sh" -o "$APP_DIR/deploy.sh" || true
+    chmod 755 "$APP_DIR/deploy.sh" 2>/dev/null || true
+fi
 
 echo "One-time setup complete. Service was not restarted."
-echo "Next: add the deploy user's SSH public key and configure GitHub secrets."
+echo "Deploy user: $DEPLOY_USER (member of $SERVICE_USER group)"
+echo "Next: add $DEPLOY_USER SSH public key and set GitHub secrets DEPLOY_HOST, DEPLOY_PORT, DEPLOY_USER, DEPLOY_SSH_KEY."

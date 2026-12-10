@@ -1,0 +1,24 @@
+name: Test DEIZZEN HOSTINTEL
+
+on:
+  push:
+    branches:
+      - freebuff/aca499fa7a22c75412d6f4cf
+
+jobs:
+  test:
+    name: Syntax check
+    # Depot CI: test job copied from .github/workflows/deploy.yml (which stays unchanged).
+    # Runner label mapped from ubuntu-latest to the Depot CI sandbox label.
+    runs-on: depot-ubuntu-24.04
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compile Python sources
+        run: python -m compileall -q bot config main.py reports tests
