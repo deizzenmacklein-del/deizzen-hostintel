@@ -17,6 +17,9 @@ ALL_PERMS = [PERM_USER_MGMT, PERM_SECURITY, PERM_SCAN_MGMT, PERM_REPORTS, PERM_H
 
 ACCOUNT_STATES = ["PENDING", "APPROVED", "REJECTED", "SUSPENDED", "BLOCKED", "REVOKED"]
 
+# These states always deny access, even when an administrator record is active.
+DENIED_STATES = ("REJECTED", "SUSPENDED", "BLOCKED", "REVOKED")
+
 
 def is_primary_owner(telegram_id):
     return telegram_id == Config.PRIMARY_OWNER_ID
@@ -36,6 +39,29 @@ async def is_admin(telegram_id):
         return True
     a = await get_admin(telegram_id)
     return a is not None
+
+
+async def check_scan_access(telegram_id):
+    """Return (allowed, reason) for scans, scan views and report exports.
+
+    A restricted account never passes, even if its administrator record is
+    still active.  The primary owner keeps the configured exemption.
+    Administrators without a users row stay allowed when not restricted.
+    """
+    if is_primary_owner(telegram_id):
+        return True, "ok"
+    state = await get_user_state(telegram_id)
+    if state in DENIED_STATES:
+        return False, state.lower()
+    if await is_admin(telegram_id):
+        return True, "ok"
+    if state is None:
+        return False, "not_registered"
+    if state == "APPROVED":
+        return True, "ok"
+    if state == "PENDING":
+        return False, "pending"
+    return False, "unknown"
 
 
 async def has_permission(telegram_id, perm):
@@ -76,6 +102,32 @@ async def create_user(telegram_id, username=None, display_name=None):
     return await get_user(telegram_id)
 
 
+async def restore_admin_on_approval(telegram_id, actor_id=None):
+    """Reactivate an administrator record paused by an account restriction.
+
+    Only a record disabled by a restriction is restored.  A record removed
+    with remove_admin() keeps its removed_at value and stays removed.  This
+    function never inserts a row, so an ordinary user cannot become an
+    administrator here.  The previous permissions are kept as they were.
+    """
+    if is_primary_owner(telegram_id):
+        return False
+    db = await get_db()
+    row = await db.fetchone(
+        "SELECT * FROM administrators WHERE telegram_id=? AND active=0 "
+        "AND removed_at IS NULL AND is_primary_owner=0",
+        (telegram_id,),
+    )
+    if not row:
+        return False
+    await db.update("administrators", {"active": 1}, "telegram_id=?", (telegram_id,))
+    from security.audit import log_audit
+    await log_audit(
+        actor_id, "admin_restored", "user", telegram_id, row.get("permissions") or "",
+    )
+    return True
+
+
 async def set_user_state(telegram_id, state, actor_id=None, reason=None):
     db = await get_db()
     data = {"state": state, "updated_at": now_iso()}
@@ -89,6 +141,18 @@ async def set_user_state(telegram_id, state, actor_id=None, reason=None):
     if state == "BLOCKED":
         data["blocked_reason"] = reason
     await db.update("users", data, "telegram_id=?", (telegram_id,))
+    if state in DENIED_STATES:
+        # A restricted account must not keep administrator power.  This is a
+        # temporary pause: permissions stay, removed_at stays empty, so an
+        # approval can restore the record.  The owner row is never touched.
+        await db.update(
+            "administrators",
+            {"active": 0},
+            "telegram_id=? AND is_primary_owner=0",
+            (telegram_id,),
+        )
+    elif state == "APPROVED":
+        await restore_admin_on_approval(telegram_id, actor_id)
     from security.audit import log_audit
     await log_audit(actor_id, f"user_state_changed:{state}", "user", telegram_id, reason)
 
