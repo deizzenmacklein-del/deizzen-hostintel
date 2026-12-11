@@ -173,8 +173,8 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if state in ("REJECTED", "SUSPENDED", "BLOCKED", "REVOKED"):
         await update.message.reply_text(
-            "Your access has been restricted.\n"
-            f"Contact: {Config.CONTACT_USERNAME}"
+            "🚫 Your access has been restricted.\n"
+            f"📩 Contact: {Config.CONTACT_USERNAME}"
         )
         return
 
@@ -205,7 +205,13 @@ async def notify_admins_new_registration(context, tg_id, username, full_name):
         try:
             await context.bot.send_message(
                 chat_id=aid,
-                text=f"New registration request:\nTelegram ID: {tg_id}\nUsername: @{username}\nName: {full_name}\nUse admin panel to approve/reject.",
+                text=(
+                    "📝 New registration request\n"
+                    f"🆔 Telegram ID: {tg_id}\n"
+                    f"👤 Username: @{username}\n"
+                    f"🏷️ Name: {full_name}\n"
+                    "✅ Use the admin panel to approve or reject."
+                ),
             )
         except Exception:
             pass
