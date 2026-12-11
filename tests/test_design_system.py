@@ -86,20 +86,9 @@ def test_report_has_no_overview_or_reachability_field():
     upper = design.unstyle(out).upper()
     assert "INTELLIGENCE OVERVIEW" not in upper
     assert "REACHABILITY" not in upper
-    assert "NOT TESTED" in upper
-    assert "OK" in upper
+    assert "93.184.216.34" in out
+    assert "HTTPS 200" in upper
     assert "COMPLETED" not in upper
-
-
-def test_coverage_reports_ok_failed_and_untested():
-    block = "\n".join(design.coverage(
-        {"dns": "COMPLETED", "http": "FAILED", "ports": "NOT TESTED"}
-    ))
-    assert "🟢" in block and "🔴" in block and "⚪" in block
-    assert "DNS: 🟢 OK" in block
-    assert "COMPLETED" not in block
-    assert "HTTP: 🔴 FAILED" in block
-    assert "PORTS: ⚪ NOT TESTED" in block
 
 
 def test_every_scan_kind_has_signature_and_footer():

@@ -233,44 +233,46 @@ def _draw_rich(canvas, x, y, text, font="Helvetica", size=9, color=NAVY):
 
 
 def _section(title, rows, accent, styles):
-    """A coloured section card with label / value rows."""
+    """A coloured section card with label / value rows.
+
+    The heading is the first table row, so a page break repeats it above the
+    rows that continue on the next page.
+    """
     if not rows:
         return []
-    head = Table(
-        [[Paragraph(_rich(title, emoji_size=14), styles["section"])]],
-        colWidths=[CONTENT_W],
-    )
-    head.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), LIGHT),
-        ("LINEBEFORE", (0, 0), (0, -1), 4, accent),
-        ("LEFTPADDING", (0, 0), (-1, -1), 9),
-        ("TOPPADDING", (0, 0), (-1, -1), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-    ]))
-    data = []
+    data = [[Paragraph(_rich(title, emoji_size=14), styles["section"]), ""]]
     for row in rows:
         label, value = row[0], row[1]
         color = row[2] if len(row) > 2 else None
         data.append([
-            Paragraph(escape(_clean(label)).upper(), styles["label"]),
+            Paragraph(_rich(str(label).upper(), emoji_size=9), styles["label"]),
             _value_para(value, styles["value"], color),
         ])
-    body = Table(data, colWidths=[CONTENT_W * 0.28, CONTENT_W * 0.72])
+    body = Table(
+        data,
+        colWidths=[CONTENT_W * 0.28, CONTENT_W * 0.72],
+        repeatRows=1,
+    )
     style = [
+        ("SPAN", (0, 0), (-1, 0)),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LEFTPADDING", (0, 0), (-1, -1), 9),
         ("RIGHTPADDING", (0, 0), (-1, -1), 9),
         ("TOPPADDING", (0, 0), (-1, -1), 4),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-        ("TEXTCOLOR", (0, 0), (0, -1), GRAY),
+        ("BACKGROUND", (0, 0), (-1, 0), LIGHT),
+        ("LINEBEFORE", (0, 0), (0, -1), 4, accent),
+        ("TOPPADDING", (0, 0), (-1, 0), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, 0), 5),
+        ("TEXTCOLOR", (0, 1), (0, -1), GRAY),
         ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
-        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#FAFCFF")),
+        ("BACKGROUND", (0, 1), (0, -1), colors.HexColor("#FAFCFF")),
     ]
-    for index in range(len(data) - 1):
+    for index in range(1, len(data) - 1):
         style.append(("LINEBELOW", (0, index), (-1, index), 0.4, colors.HexColor("#E8EEF6")))
     body.setStyle(TableStyle(style))
     # Start a new page only when the section head would be left alone.
-    return [CondPageBreak(96), head, body, Spacer(1, 10)]
+    return [CondPageBreak(96), body, Spacer(1, 10)]
 
 
 def _stats(scan, styles):
@@ -282,11 +284,12 @@ def _stats(scan, styles):
     code = http.get("https_status")
     if code is None:
         code = http.get("http_status")
+    response = http.get("response_time_ms")
     cells = [
         ("STATUS", f"{'🟢' if state == 'LIVE' else '🔴'} {state}"),
-        ("IP ADDRESS", ", ".join(addresses) if addresses else "-"),
+        ("IP ADDRESS", _short_addresses(addresses)),
         ("HTTP", str(code) if code is not None else "-"),
-        ("SERVER", http.get("server_header") or "-"),
+        ("RESPONSE", f"{response} ms" if response is not None else "-"),
     ]
     data = [[Paragraph(_rich(value, emoji_size=11), styles["stat_value"]) for _, value in cells],
             [Paragraph(escape(label), styles["stat_label"]) for label, _ in cells]]
@@ -302,6 +305,15 @@ def _stats(scan, styles):
         ("TOPPADDING", (0, 1), (-1, 1), 1),
     ]))
     return [table, Spacer(1, 10)]
+
+
+def _short_addresses(addresses):
+    """The first address and a count, so a long IPv6 never wraps mid-address."""
+    if not addresses:
+        return "-"
+    if len(addresses) == 1:
+        return str(addresses[0])
+    return f"{addresses[0]} +{len(addresses) - 1}"
 
 
 def _addresses(dns):
@@ -323,27 +335,16 @@ def _state(scan):
     return "DEAD"
 
 
+_TONE_COLOR = {"ok": "#12A150", "warn": "#B77900", "bad": "#D93F3F", "unknown": "#5C6675"}
+
+
 def _coverage_rows(scan):
-    coverage = scan.get("coverage") or {}
-    rows = []
-    for key, value in coverage.items():
-        state = str(value or "").upper()
-        if state.startswith("COMPLETED") or state == "OK":
-            mark, color = "✅ OK", "#12A150"
-        elif state.startswith("PARTIAL"):
-            mark, color = "⚠️ PARTIAL", "#B77900"
-        elif state.startswith("FAIL"):
-            mark, color = "❌ FAILED", "#D93F3F"
-        elif state.startswith("NOT APPLICABLE"):
-            mark, color = "➖ N/A", "#5C6675"
-        elif state.startswith("NOT TESTED"):
-            mark, color = "⚪ NOT TESTED", "#5C6675"
-        elif state.startswith("UNAVAILABLE"):
-            mark, color = "⚪ UNAVAILABLE", "#5C6675"
-        else:
-            mark, color = f"⚪ {value}", "#5C6675"
-        rows.append((key.replace("_", " ").title(), mark, color))
-    return rows
+    """Coverage with real discoveries, never a bare status word."""
+    from intelligence.coverage import coverage_rows
+    return [
+        (f"{row['icon']} {row['label']}", row["value"], _TONE_COLOR.get(row["tone"], "#5C6675"))
+        for row in coverage_rows(scan)
+    ]
 
 
 def _story(scan, styles):
@@ -352,43 +353,43 @@ def _story(scan, styles):
     ipi = scan.get("ip_intel") or {}
     cdn = scan.get("cdn") or {}
     tech = scan.get("server_tech") or {}
-    dnssec = scan.get("dnssec") or dns.get("dnssec") or {}
     story = []
     story.extend(_stats(scan, styles))
 
+    reverse_dns = ipi.get("reverse_dns") or scan.get("reverse_dns")
+    if not reverse_dns and scan.get("ip"):
+        error = str(scan.get("reverse_dns_error") or ipi.get("reverse_dns_error") or "").upper()
+        reverse_dns = "Reverse lookup unavailable" if "FAILED" in error else "No PTR record found"
+    headers = http.get("security_headers") or {}
     network = [
         ("IPv4", (dns.get("A") or {}).get("values")),
         ("IPv6", (dns.get("AAAA") or {}).get("values")),
+        ("Reverse DNS", reverse_dns),
         ("Hosting provider", ipi.get("hosting") or ipi.get("isp")),
         ("Organization", ipi.get("org")),
         ("ASN", ipi.get("asn")),
         ("Country", ipi.get("country")),
-        ("Reverse DNS", ipi.get("reverse_dns")),
-        ("CDN / proxy", f"{cdn.get('provider')} ({cdn.get('classification')})"
-         if cdn.get("provider") else None),
+        ("CDN / proxy", cdn.get("provider") or "Not detected"),
+        ("HTTP status", http.get("http_status")),
+        ("HTTPS status", http.get("https_status")),
+        ("HTTP to HTTPS", "YES" if http.get("http_to_https_redirect") else "NO"),
+        ("Security headers", headers.get("present")),
+        ("Missing headers", headers.get("missing")),
+        ("TLS version", scan.get("tls_version")),
+        ("Certificate", scan.get("certificate_status")),
+        ("SNI hostname", scan.get("hostname") or (scan.get("host") if scan.get("tls_version") else None)),
     ]
     story.extend(_section("🌐 NETWORK INTELLIGENCE", network, BLUE, styles))
 
     technology = [
         ("Server", http.get("server_header")),
         ("Final URL", http.get("final_url")),
-        ("Technologies", tech.get("technologies")),
-        ("Classification", tech.get("classification")),
+        ("Technologies", tech.get("technologies") or "None detected"),
+        ("Evidence", tech.get("evidence")),
         ("Confidence", tech.get("confidence")),
         ("OS indicator", scan.get("os_indicator")),
     ]
     story.extend(_section("🧠 TECHNOLOGY INTELLIGENCE", technology, TEAL, styles))
-
-    headers = http.get("security_headers") or {}
-    security = [
-        ("DNSSEC", dnssec.get("status")),
-        ("HTTP status", http.get("http_status")),
-        ("HTTPS status", http.get("https_status")),
-        ("Security headers present", headers.get("present")),
-        ("Security headers missing", headers.get("missing")),
-        ("HTTP to HTTPS", "Yes" if http.get("http_to_https_redirect") else None),
-    ]
-    story.extend(_section("🛡️ SECURITY INTELLIGENCE", security, RED, styles))
 
     dns_rows = []
     for rtype in ("A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA"):
@@ -410,7 +411,7 @@ def _story(scan, styles):
         ("ISP", ipi.get("isp")),
         ("Organization", ipi.get("org")),
         ("Hosting", ipi.get("hosting")),
-        ("Reverse DNS", ipi.get("reverse_dns")),
+        ("Reverse DNS", reverse_dns),
         ("RDAP name", (ipi.get("rdap") or {}).get("name")),
         ("RDAP range", _rdap_range(ipi.get("rdap") or {})),
     ]
@@ -421,8 +422,7 @@ def _story(scan, styles):
         ("Redirect chain", http.get("redirect_chain")),
         ("Content type", http.get("content_type")),
         ("Content length", http.get("content_length")),
-        ("Response time", f"{http.get('response_time_ms')} ms"
-         if http.get("response_time_ms") is not None else None),
+        ("Response time", _response_time(http.get("response_time_ms"))),
         ("Compression", http.get("compression")),
         ("Timings", _timings(http.get("timings"))),
     ]
@@ -438,8 +438,7 @@ def _story(scan, styles):
     story.extend(_section("🖥️ SERVER INFORMATION", server, BLUE, styles))
 
     hosting = [
-        ("CDN / proxy", cdn.get("provider")),
-        ("Classification", cdn.get("classification")),
+        ("CDN / proxy", cdn.get("provider") or "Not detected"),
         ("Origin uncertainty", cdn.get("origin_uncertainty")),
         ("Registry organization", (ipi.get("rdap") or {}).get("org_name")),
         ("Abuse contact", (ipi.get("rdap") or {}).get("abuse_contact")),
@@ -447,10 +446,13 @@ def _story(scan, styles):
     ]
     story.extend(_section("☁️ HOSTING & INFRASTRUCTURE", hosting, TEAL, styles))
 
-    tls_rows = []
-    if scan.get("handshake_success") is not None:
+    if (
+        scan.get("handshake_success") is not None
+        or scan.get("tls_version")
+        or scan.get("certificate_status")
+    ):
         tls_rows = [
-            ("Hostname", scan.get("hostname")),
+            ("Hostname", scan.get("hostname") or scan.get("host")),
             ("Trust", scan.get("trust_status")),
             ("TLS version", scan.get("tls_version")),
             ("Certificate", scan.get("certificate_status")),
@@ -478,6 +480,15 @@ def _story(scan, styles):
     story.append(Paragraph(_rich("🛠️ Developed by: Team Deizzen"), styles["note"]))
     story.append(Paragraph(_rich("⚡ POWERED BY DEIZZEN 001"), styles["note"]))
     return story
+
+
+def _response_time(value):
+    """Response time and its rating, from the shared coverage rules."""
+    if value is None:
+        return None
+    from intelligence.coverage import performance_rating
+    rating = performance_rating(value)
+    return f"{value} ms · {rating}" if rating else f"{value} ms"
 
 
 def _rdap_range(rdap):

@@ -362,7 +362,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data == "user:host_scanner":
         lines = [
             design.category(design.GLYPH["scan"], "Host Scanner"), "",
-            design.note("🔎 What would you like to scan?"),
+            design.note(f"{design.GLYPH['ask']} What would you like to scan?"),
+            design.note("🔎 Enter a domain, hostname or IP address."),
         ]
         await say(q, render("\n".join(lines)), markup=scan_mode_kb())
     elif data == "user:sni":
@@ -414,13 +415,13 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data["scan_mode"] = "auto"
         lines = [
             design.category(design.GLYPH["scan"], "Automatic Scan"), "",
-            design.note("🌐 Send me the domain or host you'd like to investigate."),
+            design.note(f"{design.GLYPH['ask']} Send me the domain or host you'd like to investigate."),
             design.note("💡 Try: example.org"),
         ]
         await say(q, render("\n".join(lines)), markup=scan_input_kb())
     elif data == "scan:custom":
         custom_selections.setdefault(tg_id, set())
-        await q.message.reply_text("Select categories:", reply_markup=custom_scan_categories_kb(custom_selections[tg_id]))
+        await q.message.reply_text(f"{design.GLYPH['ask']} Select scan categories:", reply_markup=custom_scan_categories_kb(custom_selections[tg_id]))
     elif data.startswith("scan:cat:"):
         cat = data.split(":")[-1]
         s = custom_selections.setdefault(tg_id, set())
@@ -428,13 +429,13 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             s.discard(cat)
         else:
             s.add(cat)
-        await q.message.reply_text("Select categories:", reply_markup=custom_scan_categories_kb(s))
+        await q.message.reply_text(f"{design.GLYPH['ask']} Select scan categories:", reply_markup=custom_scan_categories_kb(s))
     elif data == "scan:custom:run":
         context.user_data["scan_mode"] = "custom"
         context.user_data["scan_cats"] = list(custom_selections.get(tg_id, set()))
         lines = [
             design.category("🎛️", "Custom Scan"), "",
-            design.note("🌐 Send me the domain or host you'd like to investigate."),
+            design.note(f"{design.GLYPH['ask']} Send me the domain or host you'd like to investigate."),
             design.note("💡 Try: example.org"),
         ]
         await say(q, render("\n".join(lines)), markup=scan_input_kb())

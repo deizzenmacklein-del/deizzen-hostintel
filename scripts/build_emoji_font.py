@@ -28,7 +28,7 @@ RANGES = (
     (0x2190, 0x21FF), (0x2300, 0x23FF), (0x25A0, 0x27BF),
     (0x2B00, 0x2BFF), (0x1F000, 0x1FAFF),
 )
-EXTRA = "\u2699\u26a1\u26d4\ufe0f\u200d"
+EXTRA = "\u2600\u2699\u26a1\u26d4\ufe0f\u200d"
 
 
 def _is_emoji(ch):

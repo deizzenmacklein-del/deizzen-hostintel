@@ -10,12 +10,6 @@ from bot.ui.design import field, note, bullet, category, GLYPH
 
 PAGE_SIZE = 3500
 
-COVERAGE_ORDER = (
-    "dns", "dnssec", "ip_intelligence", "http", "tls",
-    "technology", "cdn", "ports", "performance", "reputation",
-)
-
-
 def _chunk(text, size=PAGE_SIZE):
     text = text or ""
     if len(text) <= size:
@@ -42,6 +36,50 @@ def _block(emoji, title, lines):
 
 def _present(value):
     return value not in (None, "", [], {}, "None", "null")
+
+
+def _reverse_dns(scan):
+    """The real PTR result for the address that was observed."""
+    ipi = scan.get("ip_intel") or {}
+    name = ipi.get("reverse_dns") or scan.get("reverse_dns")
+    if name:
+        return name
+    if not scan.get("ip"):
+        return None
+    error = str(scan.get("reverse_dns_error") or ipi.get("reverse_dns_error") or "").upper()
+    if "FAILED" in error:
+        return "Reverse lookup unavailable"
+    return "No PTR record found"
+
+
+def _dnssec_line(scan):
+    """One DNSSEC line: the real status, or a clear reason why it is absent."""
+    from intelligence.dns.dnssec import format_dnssec_lines
+    ds = (scan.get("dns") or {}).get("dnssec") or scan.get("dnssec")
+    if not ds:
+        return "DNSSEC: not assessed in this scan"
+    status = str(ds.get("status") or "").strip()
+    if not status:
+        return "DNSSEC: no status returned"
+    if "VALIDATED" in status.upper() and "NOT" not in status.upper():
+        word = "DNSSEC: VALIDATED"
+    elif "NOT ENABLED" in status.upper():
+        word = "DNSSEC: NOT ENABLED"
+    elif "FAILED" in status.upper() or "SIGNED BUT NOT VALIDATED" in status.upper():
+        word = f"DNSSEC: INVALID ({status})"
+    else:
+        word = f"DNSSEC: {status}"
+    details = [r for r in format_dnssec_lines(ds, indent="") if r.strip()]
+    extra = ""
+    if len(details) > 1:
+        extra = "" + details[1].split("  ", 1)[-1]
+    return word + (f" · {extra}" if extra else "")
+
+
+def _coverage_lines(scan):
+    """Coverage with actual discoveries, not generic status words."""
+    from intelligence.coverage import coverage_text
+    return [category(GLYPH["coverage"], "Intelligence Coverage"), *coverage_text(scan), ""]
 
 
 def _http_status(http):
@@ -154,12 +192,6 @@ def _host_summary(scan):
     cdn = scan.get("cdn") or {}
     st = scan.get("server_tech") or {}
     dns = scan.get("dns") or {}
-    freshness = scan.get("freshness") or {}
-    dns_state = scan.get("dns_state") or {}
-    data_class = (
-        scan.get("view_data_class") or freshness.get("data_class")
-        or scan.get("data_class") or "LIVE RESULT"
-    )
     lines = design.signature(
         "DEIZZEN HOST INTELLIGENCE REPORT",
         meta=f"{scan.get('host') or scan.get('target') or 'target'} · {scan.get('timestamp') or 'time not recorded'}",
@@ -182,12 +214,26 @@ def _host_summary(scan):
         network_fields.append(field("ASN", ipi.get("asn")))
     if _present(ipi.get("country")):
         network_fields.append(field("Country", ipi.get("country")))
-    if _present(ipi.get("reverse_dns")):
-        network_fields.append(field("Reverse DNS", ipi.get("reverse_dns")))
-    if _present(cdn.get("provider")):
-        network_fields.append(
-            field("CDN / proxy", f"{cdn.get('provider')} ({cdn.get('classification') or design.UNKNOWN})")
-        )
+    if _present(_reverse_dns(scan)):
+        network_fields.append(field("Reverse DNS", _reverse_dns(scan)))
+    network_fields.append(field("CDN / proxy", cdn.get("provider") or "Not detected"))
+    if http.get("http_status") is not None:
+        network_fields.append(field("HTTP status", http.get("http_status")))
+    if http.get("https_status") is not None:
+        network_fields.append(field("HTTPS status", http.get("https_status")))
+    network_fields.append(field(
+        "HTTP to HTTPS", "YES" if http.get("http_to_https_redirect") else "NO",
+    ))
+    if scan.get("tls_version") or scan.get("certificate_status"):
+        network_fields.append(field(
+            "TLS",
+            " · ".join(str(x) for x in (scan.get("tls_version"), scan.get("certificate_status")) if x),
+        ))
+    sh = http.get("security_headers") or {}
+    if _present(sh.get("present")):
+        network_fields.append(field("Security headers present", sh.get("present")))
+    if _present(sh.get("missing")):
+        network_fields.append(field("Security headers missing", sh.get("missing")))
     network_fields.append(field("Status", host_state_line(scan)))
     lines.extend(_block(GLYPH["network"], "Network Intelligence", network_fields))
 
@@ -199,33 +245,14 @@ def _host_summary(scan):
     techs = st.get("technologies")
     if _present(techs):
         tech_fields.append(field("Technologies", techs))
-    if _present(st.get("classification")):
-        tech_fields.append(field("Classification", st.get("classification")))
     if _present(st.get("confidence")):
         tech_fields.append(field("Confidence", st.get("confidence")))
     if scan.get("os_indicator"):
         tech_fields.append(field("OS indicator", scan.get("os_indicator")))
     lines.extend(_block(GLYPH["tech"], "Technology Intelligence", tech_fields))
 
-    dnssec = scan.get("dnssec") or dns.get("dnssec") or {}
-    security_fields = []
-    if dnssec.get("status"):
-        security_fields.append(field("DNSSEC", dnssec.get("status")))
-    if http.get("http_status") is not None:
-        security_fields.append(field("HTTP", http.get("http_status")))
-    if http.get("https_status") is not None:
-        security_fields.append(field("HTTPS", http.get("https_status")))
-    sh = http.get("security_headers") or {}
-    if _present(sh.get("present")):
-        security_fields.append(field("Security headers present", sh.get("present")))
-    if _present(sh.get("missing")):
-        security_fields.append(field("Security headers missing", sh.get("missing")))
-    if st.get("classification"):
-        security_fields.append(field("Classification", st.get("classification")))
-    lines.extend(_block(GLYPH["security"], "Security Intelligence", security_fields))
-
-    lines.extend(design.coverage(scan.get("coverage"), COVERAGE_ORDER))
-    lines.append("")
+    lines.append(_dnssec_line(scan))
+    lines.extend(_coverage_lines(scan))
 
     errors = [e for e in (scan.get("errors") or []) if str(e).strip()]
     if errors:
@@ -341,8 +368,11 @@ def section_text(scan, section):
             lines.append(field(rtype, value))
             if record.get("error"):
                 lines.append(note(f"{rtype} lookup error: {record.get('error')}"))
-        ptr = dns.get("PTR", {})
-        lines.append(field("PTR", ptr.get("values")))
+        ptr_names = []
+        for row in (dns.get("PTR") or {}).get("values") or []:
+            if isinstance(row, dict):
+                ptr_names.extend(row.get("values") or [])
+        lines.append(field("PTR", ptr_names))
         rc = dns.get("resolver_comparison")
         if rc:
             lines.append("")
@@ -446,7 +476,7 @@ def section_text(scan, section):
         lines.append(field("Organisation", ipi.get("org")))
         lines.append(field("ASN", ipi.get("asn")))
         lines.append(field("Hosting", ipi.get("hosting")))
-        lines.append(field("Reverse DNS", ipi.get("reverse_dns")))
+        lines.append(field("Reverse DNS", _reverse_dns(scan)))
         rdap = ipi.get("rdap") or {}
         if rdap:
             lines.append("")
@@ -461,7 +491,6 @@ def section_text(scan, section):
     if section == "tech":
         lines = [category(GLYPH["server"], "Server & Technology")]
         lines.append(field("Technologies", st.get("technologies")))
-        lines.append(field("Classification", st.get("classification")))
         lines.append(field("Confidence", st.get("confidence")))
         lines.append(field("OS indicator", scan.get("os_indicator")))
         lines.append(field("Server header", http.get("server_header")))

@@ -57,6 +57,7 @@ GLYPH = {
     "unknown": "⚪",
     "cancel": "🛑",
     "scan": "🔄",
+    "ask": "🤷",
     "done": "✅",
     "denied": "⛔",
 }
@@ -214,43 +215,14 @@ def yes_no(value, yes="🟢 YES", no="🔴 NO"):
     return f"{GLYPH['unknown']} {UNKNOWN}"
 
 
-def coverage_label(value):
-    """Short status word and glyph for one coverage entry.
-
-    A successful check reads ``OK``.  Longer words such as ``COMPLETED`` are
-    not repeated in the report.
-    """
-    state = str(value or "").strip().upper()
-    detail = ""
-    if "(" in state:
-        detail = " " + state[state.index("("):]
-    if state.startswith("COMPLETED") or state == "OK":
-        return GLYPH["ok"], "OK"
-    if state.startswith("PARTIAL"):
-        return GLYPH["partial"], "PARTIAL"
-    if state.startswith("FAIL"):
-        return GLYPH["bad"], "FAILED"
-    if state.startswith("NOT APPLICABLE"):
-        return GLYPH["unknown"], "N/A" + detail
-    if state.startswith("NOT TESTED"):
-        return GLYPH["unknown"], "NOT TESTED" + detail
-    if state.startswith("UNAVAILABLE"):
-        return GLYPH["unknown"], "UNAVAILABLE"
-    return GLYPH["unknown"], state or UNKNOWN
-
-
-def coverage(coverage_map, order=None):
-    """Intelligence coverage block: OK, partial, untested, failed."""
-    data = coverage_map or {}
-    keys = list(order or data.keys())
-    lines = [category(GLYPH["coverage"], "Intelligence Coverage")]
-    if not keys:
-        lines.append(note("No module reported its coverage."))
-        return lines
-    for key in keys:
-        mark, word = coverage_label(data.get(key, NOT_TESTED))
-        lines.append(f"{str(key).replace('_', ' ').upper()}: {mark} {word}")
-    return lines
+def progress_bar(percent, width=12):
+    """A bar that shows a real completed-stage percentage."""
+    try:
+        value = max(0, min(100, int(percent)))
+    except (TypeError, ValueError):
+        value = 0
+    filled = round(width * value / 100)
+    return "▰" * filled + "▱" * (width - filled)
 
 
 def page_marker(index, total):

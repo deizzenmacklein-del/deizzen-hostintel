@@ -4,7 +4,6 @@ Provides IP geolocation, network ownership, ASN, RDAP prefix/abuse
 contact, reverse DNS and public/private classification.
 """
 import httpx
-import socket
 import ipaddress
 from config.settings import Config
 
@@ -52,12 +51,8 @@ async def ip_lookup_basic(ip):
                     result["proxy"] = d.get("proxy")
     except Exception as e:
         result["error"] = str(e)
-    # reverse dns via socket if missing
-    if not result["reverse_dns"]:
-        try:
-            result["reverse_dns"] = socket.gethostbyaddr(ip)[0]
-        except Exception:
-            pass
+    # The host scanner runs its own PTR lookup on the observed address.  Do
+    # not repeat a reverse lookup here; the provider answer stays as a hint.
     return result
 
 

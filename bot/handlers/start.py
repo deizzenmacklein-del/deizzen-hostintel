@@ -56,10 +56,10 @@ def _greeting_for_now():
         tz = timezone.utc
     hour = datetime.now(tz).hour
     if hour < 12:
-        return "Good morning"
+        return "☀️ Good morning"
     if hour < 17:
-        return "Good afternoon"
-    return "Good evening"
+        return "🌤️ Good afternoon"
+    return "🌙 Good evening"
 
 
 async def welcome_text(user):
@@ -72,11 +72,13 @@ async def welcome_text(user):
     lines = []
     lines.append(await system_online_line())
     lines.append("")
-    lines.append(f"👋 {greeting}, {name}!")
+    lines.append(f"{greeting}, {name}!")
     lines.append("")
-    lines.append("Welcome to DEIZZEN.")
+    lines.append("⚡ Welcome to DEIZZEN HOSTINTEL.")
     lines.append("")
-    lines.append("I'm your network intelligence assistant, ready to help you investigate hosts, domains and network infrastructure.")
+    lines.append("🌐 Your host intelligence assistant is ready.")
+    lines.append("")
+    lines.append("I can investigate hosts, domains and network infrastructure.")
     lines.append("")
     lines.append("🔎 Host and domain scanning")
     lines.append("🌐 DNS and network intelligence")

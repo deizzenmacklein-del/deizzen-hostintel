@@ -434,7 +434,7 @@ async def test_scan_approved_admin_without_user_record_allowed():
         edits = [design.unstyle(e).lower() for e in upd.callback_query.edits]
         assert edits
         assert not any("access denied" in e or "access not allowed" in e for e in edits)
-        assert any("select categories" in e for e in edits)
+        assert any("scan categories" in e for e in edits)
     finally:
         await _drop_account(db, admin_id)
 

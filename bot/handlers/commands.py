@@ -1,5 +1,6 @@
 """Command handlers for scans and features."""
 import logging
+import time
 import uuid
 from telegram import Update
 from telegram.ext import ContextTypes
@@ -92,19 +93,40 @@ async def run_single_scan(update, context, target, mode, cats):
         "cancelled_by": None,
         "cancel_reason": None,
     })
-    running = [
-        design.category(design.GLYPH["scan"], "Scan Running"), "",
-        design.field("Target", target),
-        design.field("Job", job_id),
-        design.note("Fresh direct checks. Tap Cancel to stop this scan."),
-    ]
+    state = {"percent": 0, "stage": "starting direct checks", "last": 0.0}
+
+    def _progress_text():
+        return "\n".join([
+            design.category(design.GLYPH["scan"], "Latest Scanner Analysis"), "",
+            design.field("Target", target),
+            f"{design.progress_bar(state['percent'])}  {state['percent']}%",
+            design.note(f"🔎 Current activity: {state['stage']}"),
+        ])
+
+    async def report(percent, stage):
+        """Edit one message with real stage progress; never invent a stage."""
+        state["percent"] = max(state["percent"], int(percent))
+        state["stage"] = stage
+        now = time.monotonic()
+        if state["last"] and now - state["last"] < 1.2:
+            return
+        state["last"] = now
+        try:
+            await msg.edit_text(
+                render(_progress_text()),
+                parse_mode="HTML",
+                reply_markup=scan_running_kb(job_id, "host"),
+            )
+        except Exception as e:
+            logger.debug("progress update skipped: %s", e)
+
     msg = await update.message.reply_text(
-        render("\n".join(running)),
+        render(_progress_text()),
         parse_mode="HTML",
         reply_markup=scan_running_kb(job_id, "host"),
     )
     try:
-        scan = await scan_host(target, job_id=job_id)
+        scan = await scan_host(target, job_id=job_id, progress=report)
         if scan.get("status") == "CANCELLED":
             await db.update(
                 "scan_jobs",

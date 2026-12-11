@@ -8,7 +8,7 @@ import time
 import re
 from urllib.parse import urlparse, urljoin
 from config.settings import Config
-from intelligence.dns.dns_intel import dns_full
+from intelligence.dns.dns_intel import dns_full, resolve_ptr
 from intelligence.ip_intelligence.ip_intel import ip_lookup_basic, rdap_lookup, classify_ip
 from intelligence.cdn_detection.cdn import detect_cdn, detect_server_tech
 from intelligence.realtime import (
@@ -82,6 +82,23 @@ def _measure_connection(host, port, scheme):
             ctx = ssl.create_default_context()  # verify cert + hostname
             ssock = ctx.wrap_socket(sock, server_hostname=host)
             timings["tls_ms"] = int((time.time() - t2) * 1000)
+            # The verified handshake already proves the certificate.  Keep the
+            # real protocol and certificate facts instead of discarding them.
+            try:
+                timings["tls_version"] = ssock.version()
+                cert = ssock.getpeercert() or {}
+                if cert:
+                    timings["certificate_status"] = "CERTIFICATE VALID"
+                    timings["cert_not_after"] = cert.get("notAfter")
+                    issuer = []
+                    for rdn in cert.get("issuer") or ():
+                        for key, value in rdn:
+                            if key == "organizationName":
+                                issuer.append(value)
+                    if issuer:
+                        timings["cert_issuer"] = ", ".join(issuer)
+            except Exception:
+                pass
             try:
                 ssock.close()
             except Exception:
@@ -96,7 +113,7 @@ def _measure_connection(host, port, scheme):
     return timings
 
 
-async def scan_host(target, mode="auto", options=None, job_id=None):
+async def scan_host(target, mode="auto", options=None, job_id=None, progress=None):
     """Perform a full host scan with fresh direct checks.
 
     The registry is not consulted and a cached result is never returned as a
@@ -119,6 +136,16 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
         "coverage": {},
     }
     options = options or {}
+
+    async def _emit(percent, stage):
+        """Report a stage that really finished.  Progress never breaks a scan."""
+        if progress is None:
+            return
+        try:
+            await progress(percent, stage)
+        except Exception:
+            pass
+
     db = None
     if job_id is not None:
         try:
@@ -141,6 +168,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
         return result
     url, host, parsed = normalize_target(target)
     result["host"] = host or validated_host
+    await _emit(8, "Target validated")
 
     # DNS, domain registration and the HTTP probe are independent live
     # lookups.  They run together, so a slow RDAP endpoint or a slow web
@@ -156,8 +184,20 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
     )
     http_task = asyncio.ensure_future(_http_lookup(host, target, url))
     pending = [t for t in (dns_task, registration_task, http_task) if t is not None]
+    stage_map = {
+        dns_task: (28, "DNS records complete"),
+        registration_task: (34, "domain registration complete"),
+        http_task: (52, "HTTP and HTTPS probes complete"),
+    }
     try:
-        await asyncio.gather(*pending)
+        remaining = set(pending)
+        while remaining:
+            finished, remaining = await asyncio.wait(
+                remaining, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in finished:
+                percent, stage = stage_map[task]
+                await _emit(percent, stage)
     except asyncio.CancelledError:
         # The DNS worker thread cannot be killed.  It stops between bounded
         # DNS queries, and the caller stops waiting immediately.
@@ -212,6 +252,25 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
             pass
     result["ip"] = ip
 
+    # Real reverse DNS (PTR) for the address that was just observed.  The DNS
+    # stage already runs a PTR lookup for every A and AAAA address, so reuse
+    # that answer.  A direct lookup runs only when DNS was not part of this
+    # scan.  A missing record is reported as such; it is never fabricated.
+    result["reverse_dns"] = None
+    result["reverse_dns_error"] = None
+    if ip:
+        ptr_name, ptr_error = _ptr_from_dns(dns_result, ip)
+        if dns_result is None or ptr_error == "DNS lookup failed":
+            try:
+                ptr_values, ptr_error = await asyncio.to_thread(resolve_ptr, ip)
+            except Exception as e:
+                ptr_values, ptr_error = [], str(e)
+            ptr_name = next((str(v) for v in (ptr_values or []) if str(v).strip()), None)
+        # Store the real name only.  A missing record stays empty in data and
+        # becomes "No PTR record found" at display time.
+        result["reverse_dns"] = ptr_name
+        result["reverse_dns_error"] = None if ptr_name else (ptr_error or "NO_PTR_RECORD")
+
     # SSRF check
     if ip and is_private_ip(ip):
         result["errors"].append("Private/blocked IP - scan aborted for safety")
@@ -226,6 +285,10 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
 
     # HTTP/HTTPS analysis was collected with the DNS and registration lookups.
     result["http"] = http_result
+    if isinstance(http_result, dict):
+        for key in ("tls_version", "certificate_status", "cert_issuer", "cert_not_after"):
+            if http_result.get(key):
+                result[key] = http_result[key]
     result["coverage"]["http"] = "COMPLETED" if http_result and not (http_result.get("errors")) else "PARTIALLY COMPLETED"
     if job_id is not None and db is not None and await is_scan_cancelled_async(db, job_id):
         result["status"] = "CANCELLED"
@@ -244,11 +307,14 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
             )
             ip_intel["rdap"] = rdap
             ip_intel["classification"] = _classify_ip(ip)
+            ip_intel["reverse_dns"] = result.get("reverse_dns")
+            ip_intel["reverse_dns_error"] = result.get("reverse_dns_error")
         except Exception as e:
             ip_intel = {"error": str(e)}
             result["errors"].append(f"IP intel: {e}")
     result["ip_intel"] = ip_intel
     result["coverage"]["ip_intelligence"] = "COMPLETED" if ip_intel and not ip_intel.get("error") else "PARTIALLY COMPLETED"
+    await _emit(58, "reverse DNS and IP intelligence complete")
 
     # Server tech
     headers = {}
@@ -276,6 +342,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
     result["coverage"]["cdn"] = "COMPLETED" if result["cdn"].get("provider") else "PARTIALLY COMPLETED"
     result["coverage"]["tls"] = "NOT APPLICABLE (use /sni)"
     result["coverage"]["subdomains"] = "NOT TESTED"
+    await _emit(70, "technology and CDN detection complete")
 
     # Controlled port/service identification (only when asked).
     result["ports"] = None
@@ -290,9 +357,9 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
         except Exception as e:
             result["ports"] = {"error": str(e)[:200]}
             result["coverage"]["ports"] = "FAILED"
+        await _emit(90, "port and service checks complete")
     else:
         result["coverage"]["ports"] = "NOT TESTED (allowlisted, on request)"
-    result["coverage"]["reputation"] = "UNAVAILABLE (provider keys missing)" if not _has_reputation_keys() else "PARTIALLY COMPLETED"
     result["coverage"]["performance"] = "COMPLETED" if http_result and http_result.get("response_time_ms") is not None else "PARTIALLY COMPLETED"
     result["providers"] = None
     result["provider_summary"] = None
@@ -301,10 +368,8 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
             from intelligence.providers.provider_intel import provider_intel_bundle
             result["providers"] = await provider_intel_bundle(host, ip)
             result["provider_summary"] = summarize_providers(result["providers"])
-            result["coverage"]["reputation"] = result["provider_summary"]["source_status"]
         except Exception as e:
             result["providers"] = {"error": str(e)}
-            result["coverage"]["reputation"] = "FAILED"
 
     # One honest DNS / reachability state for this live observation.
     result["dns_state"] = classify_dns_state(
@@ -321,6 +386,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None):
         result["status"] = "PARTIAL"
     result["completed_at"] = _now()
     result["freshness"] = assess_freshness(result)
+    await _emit(100, "all stages complete")
     return result
 
 
@@ -364,6 +430,23 @@ async def _http_lookup(host, target, url):
             "errors": [f"request failed: {str(e)[:160]}"],
             "observed_at": _now(),
         }
+
+
+def _ptr_from_dns(dns_result, ip):
+    """The PTR name for one address from the DNS stage result."""
+    if not isinstance(dns_result, dict):
+        return None, "DNS lookup failed"
+    ptr = dns_result.get("PTR") or {}
+    if not ptr and dns_result.get("error"):
+        return None, "DNS lookup failed"
+    for row in ptr.get("values") or []:
+        if not isinstance(row, dict) or str(row.get("ip")) != str(ip):
+            continue
+        names = [str(v) for v in (row.get("values") or []) if str(v).strip()]
+        if names:
+            return names[0], None
+        return None, row.get("error") or "NO_PTR_RECORD"
+    return None, ptr.get("error") or "NO_PTR_RECORD"
 
 
 def _dns_accepts_cancel():
@@ -583,6 +666,9 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
     try:
         t = await asyncio.to_thread(_measure_connection, host, port, scheme_for_timing)
         result["timings"] = t
+        for key in ("tls_version", "certificate_status", "cert_issuer", "cert_not_after"):
+            if t.get(key):
+                result[key] = t[key]
     except Exception as e:
         result["timings"] = {"error": str(e)}
 
@@ -653,7 +739,11 @@ def format_host_report(scan):
     lines.append(f"Country: {ipi.get('country')}  Region: {ipi.get('region')}  City: {ipi.get('city')}")
     lines.append(f"ISP: {ipi.get('isp')}  Org: {ipi.get('org')}")
     lines.append(f"ASN: {ipi.get('asn')}")
-    lines.append(f"Hosting: {ipi.get('hosting')}  Reverse DNS: {ipi.get('reverse_dns')}")
+    reverse = scan.get("reverse_dns") or ipi.get("reverse_dns")
+    if not reverse:
+        _error = str(scan.get("reverse_dns_error") or "").upper()
+        reverse = "Reverse lookup unavailable" if "FAILED" in _error else "No PTR record found"
+    lines.append(f"Hosting: {ipi.get('hosting')}  Reverse DNS: {reverse}")
     rdap = ipi.get("rdap") or {}
     lines.append(f"RDAP name: {rdap.get('name')}  handle: {rdap.get('handle')}  type: {rdap.get('type')}")
     lines.append(f"RDAP org: {rdap.get('org_name')}  abuse: {rdap.get('abuse_contact')}")
@@ -688,7 +778,7 @@ def format_host_report(scan):
     # Part 6 Server/Tech
     lines.append("🧠 PART 6: SERVER & TECHNOLOGY FINGERPRINTING")
     lines.append(f"Technologies: {st.get('technologies')}")
-    lines.append(f"Classification: {st.get('classification')}  Confidence: {st.get('confidence')}")
+    lines.append(f"Confidence: {st.get('confidence')}")
     lines.append(f"Evidence: {st.get('evidence')}")
     lines.append(f"OS indicator: {scan.get('os_indicator')}")
     lines.append("")
@@ -698,7 +788,7 @@ def format_host_report(scan):
     lines.append("")
     # Part 8 CDN
     lines.append("☁️ PART 8: CDN, PROXY & INFRASTRUCTURE")
-    lines.append(f"Provider: {cdn.get('provider')}  Classification: {cdn.get('classification')}")
+    lines.append(f"Provider: {cdn.get('provider') or 'Not detected'}")
     lines.append(f"Evidence: {cdn.get('evidence')}")
     lines.append(f"Origin uncertainty: {cdn.get('origin_uncertainty')}")
     lines.append("")

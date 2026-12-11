@@ -54,13 +54,25 @@ def test_report_shows_sections_and_links():
     data = host_scan_pdf(SCAN)
     for label in (
         b"NETWORK INTELLIGENCE", b"TECHNOLOGY INTELLIGENCE",
-        b"SECURITY INTELLIGENCE", b"DNS INTELLIGENCE", b"IP INTELLIGENCE",
+        b"DNS INTELLIGENCE", b"IP INTELLIGENCE",
         b"HTTP PERFORMANCE", b"SSL/TLS SECURITY", b"SERVER INFORMATION",
         b"HOSTING & INFRASTRUCTURE", b"INTELLIGENCE COVERAGE",
     ):
         assert label in data
+    # The standalone security section is gone; its findings live elsewhere.
+    assert b"SECURITY INTELLIGENCE" not in data
+    assert b"Classification" not in data
     assert b"/URI" in data
     assert b"https://example.com/" in data
+
+
+def test_coverage_shows_real_values():
+    data = host_scan_pdf(SCAN)
+    assert b"93.184.216.34" in data
+    assert b"HTTPS 200" in data
+    assert b"40 ms" in data
+    assert b"Cloudflare" in data
+    assert b"Reputation" not in data
 
 
 def test_report_has_no_overview_or_reachability():

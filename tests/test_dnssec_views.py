@@ -65,7 +65,7 @@ def _host_scan(**extra):
 
 def test_summary_shows_dnssec_status():
     text = exec_summary(_host_scan())
-    assert "DNSSEC: DNSSEC VALIDATED" in text
+    assert "DNSSEC: VALIDATED" in text
     assert "POWERED BY DEIZZEN 001" in text
     assert len(text) <= 3500
 
