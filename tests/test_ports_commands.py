@@ -123,3 +123,53 @@ async def test_ports_command_uses_fresh_timestamp(monkeypatch):
     # Report files are sent only when the user asks for them.
     assert not any(isinstance(r, tuple) and r[0] == "doc" for r in upd.message.replies)
     assert any("SSH" in e for e in upd.message.edits)
+
+
+async def test_ports_command_rejects_invalid_port_number_input(monkeypatch):
+    async def check_user_access(uid):
+        return (True, None)
+
+    monkeypatch.setattr("bot.handlers.ports_ops.check_user_access", check_user_access)
+
+    from bot.handlers.commands import ports_command
+
+    class FakeUser:
+        def __init__(self, uid):
+            self.id = uid
+            self.username = "u"
+            self.full_name = "U"
+
+    class FakeMsg:
+        def __init__(self):
+            self.replies = []
+            self.edits = []
+
+        async def reply_text(self, text, reply_markup=None, **kwargs):
+            self.replies.append(text)
+            return self
+
+        async def edit_text(self, text, reply_markup=None, **kwargs):
+            self.edits.append(text)
+            return self
+
+        async def reply_document(self, document, filename):
+            self.replies.append(("doc", filename))
+            return self
+
+    class FakeUpd:
+        def __init__(self, uid):
+            self.effective_user = FakeUser(uid)
+            self.message = FakeMsg()
+
+    class FakeCtx:
+        def __init__(self):
+            self.args = []
+            self.user_data = {}
+
+    ctx = FakeCtx()
+    ctx.args = ["example.com"]
+    upd = FakeUpd(1001)
+    await ports_command(upd, ctx)
+    assert any("Usage" in r for r in upd.message.replies) or any(
+        "allowlisted" in (r or "").lower() for r in upd.message.edits
+    )
