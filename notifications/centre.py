@@ -13,28 +13,28 @@ SYSTEM = "SYSTEM"
 
 # Glyph, title and order of each category.
 CATEGORIES = {
-    REGISTERED_HOSTS: ("\U0001f5c2\ufe0f", "Registered Hosts"),
-    USER_REQUESTS: ("\U0001f4dd", "User Requests"),
-    DISCOVERY_UPDATES: ("\U0001f310", "Discovery Updates"),
-    SYSTEM: ("\u2699\ufe0f", "System Notifications"),
+    REGISTERED_HOSTS: ("🗂️", "Registered Hosts"),
+    USER_REQUESTS: ("📝", "User Requests"),
+    DISCOVERY_UPDATES: ("🌐", "Discovery Updates"),
+    SYSTEM: ("⚙️", "System Notifications"),
 }
 
 CATEGORY_ORDER = (REGISTERED_HOSTS, USER_REQUESTS, DISCOVERY_UPDATES, SYSTEM)
 
 # Event glyphs, so one event reads the same everywhere.
 EVENT_GLYPHS = {
-    "host_registered": "\U0001f5c2\ufe0f",
-    "host_updated": "\U0001f504",
-    "request_received": "\U0001f4dd",
-    "request_answered": "\u2705",
-    "discovery_started": "\U0001f9ed",
-    "discovery_completed": "\U0001f310",
-    "scan_failed": "\u26a0\ufe0f",
-    "scan_cancelled": "\U0001f6d1",
-    "system": "\u2699\ufe0f",
+    "host_registered": "🗂️",
+    "host_updated": "🔄",
+    "request_received": "📝",
+    "request_answered": "✅",
+    "discovery_started": "🧭",
+    "discovery_completed": "🌐",
+    "scan_failed": "⚠️",
+    "scan_cancelled": "🛑",
+    "system": "⚙️",
 }
 
-DEFAULT_EVENT_GLYPH = "\u2022"
+DEFAULT_EVENT_GLYPH = "•"
 
 
 def category_title(category):
