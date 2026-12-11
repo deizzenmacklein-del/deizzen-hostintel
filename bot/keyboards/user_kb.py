@@ -29,6 +29,7 @@ def full_user_menu():
             InlineKeyboardButton("👤 My Account", callback_data="user:account"),
         ],
         [InlineKeyboardButton("❓ Help & Commands", callback_data="user:help")],
+        [InlineKeyboardButton("📝 Send Request", callback_data="request:send")],
         [InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")],
     ])
 
