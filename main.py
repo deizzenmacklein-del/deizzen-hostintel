@@ -76,6 +76,7 @@ def main():
     from bot.handlers.start import start_command
     from bot.handlers.callbacks import callback_router
     from bot.handlers.registry_views import registry_router
+    from bot.handlers.requests import request_conversation
     from bot.handlers.text_router import text_router
     from bot.handlers.commands import (
         scan_command, sni_command, ws_command, discover_command,
@@ -110,6 +111,8 @@ def main():
     app.add_handler(CommandHandler("lockdown", lockdown_command))
     app.add_handler(CommandHandler("unlock", unlock_command))
     app.add_handler(CommandHandler("recover", recover_command))
+    # One short conversation carries a user's request to the administrator.
+    app.add_handler(request_conversation)
     # Registry pages have their own small handler, registered first so the
     # host detail view and its change history are reachable.
     app.add_handler(CallbackQueryHandler(registry_router, pattern=r"^admin:registry"))
