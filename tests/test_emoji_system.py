@@ -43,3 +43,22 @@ def test_admin_panel_labels_the_admin():
     assert "Admin:" in text
     assert "@deizzen" in text
     assert "Administrator's username" not in text
+
+
+def test_no_page_shows_the_old_placeholder():
+    for title in (
+        "Reports and Analytics", "Invalid Cancel Request", "Report Not Available",
+        "Insufficient Permissions", "Select scan categories", "Command Format",
+    ):
+        for mark in (None, "", "◆"):
+            line = design.category(mark, title)
+            assert "◆" not in line, title
+            assert line.split(" ")[0], title
+
+
+def test_known_titles_carry_their_own_mark():
+    assert design.category(None, "Reports and Analytics").startswith("📈")
+    assert design.category("◆", "Report Not Available").startswith("📄")
+    assert design.category(None, "Insufficient Permissions").startswith("⛔")
+    assert design.category(None, "Invalid Cancel Request").startswith("⚠️")
+    assert design.category(None, "Select scan categories").startswith("🎛️")
