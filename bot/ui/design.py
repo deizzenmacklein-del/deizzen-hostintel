@@ -123,10 +123,36 @@ def admin_signature(title):
     ]
 
 
+# The old placeholder mark, and the mark a title with no emoji of its own
+# gets.  A page never shows the raw placeholder.
+PLACEHOLDER_MARKS = {"", "◆", "◇"}
+DEFAULT_CATEGORY_GLYPH = "📌"
+
+# One emoji per known page title, so the same page always carries the same
+# mark no matter which caller builds it.
+TITLE_GLYPH = {
+    "REPORTS AND ANALYTICS": "📈",
+    "INVALID CANCEL REQUEST": "⚠️",
+    "REPORT NOT AVAILABLE": "📄",
+    "INSUFFICIENT PERMISSIONS": "⛔",
+    "SELECT SCAN CATEGORIES": "🎛️",
+}
+
+
 def category(emoji, title):
-    """Level 2 information category heading."""
-    mark = f"{emoji} " if emoji else "◆ "
-    return f"{mark}{display(str(title).upper())}"
+    """Level 2 information category heading.
+
+    A known title always carries its own mark, so one page looks the same
+    everywhere.  A missing or placeholder mark is resolved here, never shown.
+    """
+    key = str(title or "").strip().upper()
+    mark = str(emoji).strip() if emoji else ""
+    known = TITLE_GLYPH.get(key)
+    if known and (mark in PLACEHOLDER_MARKS or mark == GLYPH["ask"]):
+        mark = known
+    elif mark in PLACEHOLDER_MARKS:
+        mark = DEFAULT_CATEGORY_GLYPH
+    return f"{mark} {display(key)}"
 
 
 category_line = category
