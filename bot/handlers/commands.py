@@ -28,12 +28,13 @@ from bot.ui.replies import reply, denied, usage, done, failed
 from scanner.port_scanner.port_scanner import scan_ports
 from intelligence.url_intelligence.url_extractor import extract_urls
 from intelligence.realtime import DATA_HISTORICAL, assess_freshness
+from bot.handlers.scan_ref import new_scan_ref
 
 logger = logging.getLogger(__name__)
 
 
 def _job_id():
-    return "SCAN-" + uuid.uuid4().hex[:10]
+    return new_scan_ref()
 
 
 async def scan_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
