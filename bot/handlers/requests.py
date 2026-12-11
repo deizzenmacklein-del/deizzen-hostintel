@@ -21,6 +21,7 @@ from bot.ui import design
 from bot.ui.formatting import render
 from config.settings import Config
 from database.db import get_db
+from notifications.centre import notify_user_request
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +70,7 @@ async def start_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
     lines = [
-        design.category("📝", "Send a Request"),
+        design.category("\U0001f4dd", "Send a Request"),
         "",
         design.note("Type your message. It goes to the administrator as you write it."),
         design.note("Send /cancel to stop without sending."),
@@ -84,17 +85,17 @@ async def receive_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     text = (update.message.text or "").strip()[:MAX_REQUEST]
     if not text:
-        await update.message.reply_text("📝 Please type your request as one message.")
+        await update.message.reply_text("\U0001f4dd Please type your request as one message.")
         return ASKING
     contact = await resolve_admin_contact()
     sent = False
     if contact["telegram_id"]:
         reply_to = ("@" + contact["username"]) if contact["username"] else f"ID {contact['telegram_id']}"
         body = (
-            "📝 New user request\n"
-            f"🆔 Telegram ID: {user.id}\n"
-            f"👤 Username: @{user.username or '-'}\n"
-            f"📩 Reply to: {reply_to}\n\n"
+            "\U0001f4dd New user request\n"
+            f"\U0001f194 Telegram ID: {user.id}\n"
+            f"\U0001f464 Username: @{user.username or '-'}\n"
+            f"\U0001f4e9 Reply to: {reply_to}\n\n"
             f"{text}"
         )
         try:
@@ -103,9 +104,13 @@ async def receive_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as e:
             logger.error("request delivery failed: %s", e)
     if sent:
-        title, mark, note = "Request Sent", "✅", "The administrator has your message."
+        title, mark, note = "Request Sent", "\u2705", "The administrator has your message."
+        try:
+            await notify_user_request(user.id, "Request sent", text[:80])
+        except Exception:
+            logger.error("request notification failed")
     else:
-        title, mark, note = "Request Not Sent", "⚠️", "The message did not reach the administrator. Try again later."
+        title, mark, note = "Request Not Sent", "\u26a0\ufe0f", "The message did not reach the administrator. Try again later."
     await update.message.reply_text(
         render("\n".join([design.category(mark, title), "", design.note(note)])),
         parse_mode="HTML", reply_markup=back_to_user_menu(),
@@ -115,7 +120,7 @@ async def receive_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cancel_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "🛑 Request cancelled. Nothing was sent.", reply_markup=back_to_user_menu(),
+        "\U0001f6d1 Request cancelled. Nothing was sent.", reply_markup=back_to_user_menu(),
     )
     return ConversationHandler.END
 
