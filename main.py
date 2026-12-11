@@ -75,6 +75,7 @@ def main():
     # imports handlers
     from bot.handlers.start import start_command
     from bot.handlers.callbacks import callback_router
+    from bot.handlers import cb_compat  # noqa: F401
     from bot.handlers.notifications import notifications_command, notifications_callback
     from bot.handlers.registry_views import registry_router
     from bot.handlers.requests import request_conversation
