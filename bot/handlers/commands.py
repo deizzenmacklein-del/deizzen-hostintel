@@ -77,166 +77,6 @@ async def scan_targets(update, context, targets):
         await run_single_scan(update, context, targets[0], mode, cats)
 
 
-async def run_single_scan(update, context, target, mode, cats):
-    tg_id = update.effective_user.id
-    job_id = _job_id()
-    db = await get_db()
-    await db.insert("scan_jobs", {
-        "job_id": job_id,
-        "user_telegram_id": tg_id,
-        "scan_type": "HOST_SCAN",
-        "target": target,
-        "status": "RUNNING",
-        "mode": mode,
-        "options": ",".join(cats),
-        "created_at": now_iso(),
-        "started_at": now_iso(),
-        "cancel_flag": 0,
-        "cancelled_at": None,
-        "cancelled_by": None,
-        "cancel_reason": None,
-    })
-    state = {"percent": 0, "stage": "starting direct checks", "last": 0.0}
-
-    def _progress_text():
-        return "\n".join([
-            design.category(design.GLYPH["scan"], "Latest Scanner Analysis"), "",
-            design.field("Target", target),
-            f"{design.progress_bar(state['percent'])}  {state['percent']}%",
-            design.note(f"🔎 Current activity: {state['stage']}"),
-        ])
-
-    async def report(percent, stage):
-        """Edit one message with real stage progress; never invent a stage."""
-        state["percent"] = max(state["percent"], int(percent))
-        state["stage"] = stage
-        now = time.monotonic()
-        if state["last"] and now - state["last"] < 1.2:
-            return
-        state["last"] = now
-        try:
-            await msg.edit_text(
-                render(_progress_text()),
-                parse_mode="HTML",
-                reply_markup=scan_running_kb(job_id, "host"),
-            )
-        except Exception as e:
-            logger.debug("progress update skipped: %s", e)
-
-    msg = await update.message.reply_text(
-        render(_progress_text()),
-        parse_mode="HTML",
-        reply_markup=scan_running_kb(job_id, "host"),
-    )
-    try:
-        scan = await scan_host(target, job_id=job_id, progress=report)
-        if scan.get("status") == "CANCELLED":
-            await db.update(
-                "scan_jobs",
-                {"status": "CANCELLED", "finished_at": now_iso()},
-                "job_id=?",
-                (job_id,),
-            )
-            await msg.edit_text(
-                render("\n".join([
-                    design.category(design.GLYPH["cancel"], "Scan Cancelled"), "",
-                    design.field("Scan ID", job_id),
-                    design.note("The scan stopped and its reference is closed."),
-                ])),
-                parse_mode="HTML",
-                reply_markup=back_to_user_menu(),
-            )
-            return
-        report = format_host_report(scan)
-        http = scan.get("http") or {}
-        ipi = scan.get("ip_intel") or {}
-        dns = scan.get("dns") or {}
-        await db.insert("host_scan_results", {
-            "job_id": job_id,
-            "target": target,
-            "dns_a": str(dns.get("A", {}).get("values")),
-            "dns_aaaa": str(dns.get("AAAA", {}).get("values")),
-            "dns_mx": str(dns.get("MX", {}).get("values")),
-            "dns_ns": str(dns.get("NS", {}).get("values")),
-            "dns_txt": str(dns.get("TXT", {}).get("values")),
-            "dns_cname": str(dns.get("CNAME", {}).get("values")),
-            "http_status": http.get("http_status"),
-            "https_status": http.get("https_status"),
-            "final_url": http.get("final_url"),
-            "redirect_chain": str(http.get("redirect_chain")),
-            "content_type": http.get("content_type"),
-            "response_time_ms": http.get("response_time_ms"),
-            "server_header": http.get("server_header"),
-            "ip_address": scan.get("ip"),
-            "country": ipi.get("country"),
-            "isp": ipi.get("isp"),
-            "asn": ipi.get("asn"),
-            "org": ipi.get("org"),
-            "hosting_provider": ipi.get("hosting"),
-            "reverse_dns": ipi.get("reverse_dns"),
-            "server_tech": str((scan.get("server_tech") or {}).get("technologies")),
-            "os_indicator": scan.get("os_indicator"),
-            "cdn_proxy": str((scan.get("cdn") or {}).get("provider")),
-            "errors": str(scan.get("errors", []) + (http.get("errors") or [])),
-            "scanned_at": now_iso(),
-        })
-        await db.update("scan_jobs", {"status": "COMPLETED", "finished_at": now_iso(), "result_summary": report[:500]}, "job_id=?", (job_id,))
-        # Real-time registry update: any qualifying live observation, not only
-        # HTTP 200.  A 403 or a DNS answer is still a real host.
-        registry_note = ""
-        try:
-            number, is_new, reason = await update_from_scan(scan, source="host_scan")
-            if number is not None:
-                registry_note = (
-                    f"\nRegistry: {'NEW' if is_new else 'UPDATED'} host #{number} ({reason})"
-                )
-            else:
-                registry_note = f"\nRegistry: not registered ({reason})"
-        except Exception as e:
-            logger.error("registry update failed: %s", e)
-        store_scan(job_id, "HOST_SCAN", scan, report, summary=exec_summary(scan), user_id=tg_id)
-        try:
-            import json as _json
-            await db.update("scan_jobs", {"result_json": _json.dumps(scan)}, "job_id=?", (job_id,))
-        except Exception as e:
-            logger.error("result_json store failed: %s", e)
-        # Progress message is closed, the report is sent as new messages.
-        try:
-            done = [
-                design.category(design.GLYPH["done"], "Scan Complete"), "",
-                design.field("Status", host_state_line(scan)),
-            ]
-            await msg.edit_text(render("\n".join(done)), parse_mode="HTML")
-        except Exception as e:
-            logger.error("progress message update failed: %s", e)
-        try:
-            await update.message.reply_text(scan_completion_summary(scan))
-        except Exception as e:
-            logger.error("completion summary send failed: %s", e)
-        summary = exec_summary(scan)
-        if registry_note:
-            summary += f"\n{design.note(registry_note.strip())}"
-        pages = render_pages(summary)
-        for i, page in enumerate(pages):
-            last = i == len(pages) - 1
-            await update.message.reply_text(
-                page,
-                parse_mode="HTML",
-                reply_markup=scan_result_menu(job_id) if last else None,
-            )
-    except Exception as e:
-        logger.exception("scan failed")
-        await db.update("scan_jobs", {"status": "FAILED", "finished_at": now_iso(), "error": str(e)}, "job_id=?", (job_id,))
-        await msg.edit_text(
-            render("\n".join([
-                design.category(design.GLYPH["bad"], "Scan Failed"), "",
-                design.field("Scan ID", job_id),
-                design.warning(str(e)[:300]),
-            ])),
-            parse_mode="HTML",
-        )
-
-
 async def run_bulk_scan(update, context, targets, mode, cats):
     tg_id = update.effective_user.id
     await update.message.reply_text(
@@ -249,3 +89,31 @@ async def run_bulk_scan(update, context, targets, mode, cats):
     )
     for t in targets:
         await run_single_scan(update, context, t, mode, cats)
+
+
+# The command modules; imported so every existing import path keeps working.
+from bot.handlers.scan_run import run_single_scan  # noqa: F401
+from bot.handlers.scan_ops import sni_command  # noqa: F401
+from bot.handlers.ws_ops import ws_command  # noqa: F401
+from bot.handlers.discover_ops import discover_command  # noqa: F401
+from bot.handlers.ports_ops import ports_command  # noqa: F401
+from bot.handlers.basic_ops import history_command, account_command, help_command  # noqa: F401
+from bot.handlers.user_ops import fetch_command, compare_command  # noqa: F401
+from bot.handlers.admin_ops import (  # noqa: F401
+    admin_command, approve_command, reject_command, block_command,
+    suspend_command, restore_command,
+)
+from bot.handlers.system_ops import (  # noqa: F401
+    backup_command, appoint_admin_command, remove_admin_command,
+    lockdown_command, unlock_command, recover_command,
+)
+
+__all__ = [
+    "scan_command", "scan_targets", "run_single_scan", "run_bulk_scan",
+    "sni_command", "ws_command", "discover_command", "ports_command",
+    "fetch_command", "history_command", "account_command", "help_command",
+    "compare_command", "admin_command", "approve_command", "reject_command",
+    "block_command", "suspend_command", "restore_command", "backup_command",
+    "appoint_admin_command", "remove_admin_command", "lockdown_command",
+    "unlock_command", "recover_command",
+]
