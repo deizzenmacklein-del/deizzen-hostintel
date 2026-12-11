@@ -31,43 +31,40 @@ async def test_job_id_is_unique_and_token_free():
         assert ":" not in jid
 
 
-async def test_scan_job_has_cancellation_fields():
+async def test_owner_can_cancel_running_host_scan():
     db = await get_db()
-    job_id = "JOB-CANCEL-FIELDS-1"
-    await db.insert("scan_jobs", {
-        "job_id": job_id,
-        "user_telegram_id": 202,
-        "scan_type": "HOST_SCAN",
-        "target": "example.com",
-        "status": "RUNNING",
-        "created_at": now_iso(),
-        "started_at": now_iso(),
-        "cancel_flag": 1,
-        "cancelled_at": now_iso(),
-        "cancelled_by": 202,
-        "cancel_reason": "user_cancel",
-    })
-    row = await db.fetchone("SELECT * FROM scan_jobs WHERE job_id=?", (job_id,))
+    await _insert_scan_job(db, job_id="JOB-OWNER-HOST", user_telegram_id=301, status="RUNNING")
+    from bot.services.cancel_service import request_scan_cancel, ACTION_CANCEL_HOST
+
+    outcome = await request_scan_cancel("JOB-OWNER-HOST", 301, ACTION_CANCEL_HOST)
+    assert outcome["ok"] is True
+    row = await db.fetchone("SELECT * FROM scan_jobs WHERE job_id=?", ("JOB-OWNER-HOST",))
     assert row["cancel_flag"] == 1
-    assert row["cancelled_at"] is not None
-    assert row["cancelled_by"] == 202
-    assert row["cancel_reason"] == "user_cancel"
+    assert row["cancelled_by"] == 301
+    assert row["cancel_reason"] == ACTION_CANCEL_HOST
 
 
-async def test_cancel_status_defaults_are_zero_and_none():
+async def test_owner_can_cancel_running_port_scan():
     db = await get_db()
-    job_id = "JOB-CANCEL-FIELDS-2"
-    await db.insert("scan_jobs", {
-        "job_id": job_id,
-        "user_telegram_id": 203,
-        "scan_type": "HOST_SCAN",
-        "target": "example.com",
-        "status": "RUNNING",
-        "created_at": now_iso(),
-        "started_at": now_iso(),
-    })
-    row = await db.fetchone("SELECT * FROM scan_jobs WHERE job_id=?", (job_id,))
-    assert row["cancel_flag"] == 0
-    assert row["cancelled_at"] is None
-    assert row["cancelled_by"] is None
-    assert row["cancel_reason"] is None
+    await _insert_scan_job(db, job_id="JOB-OWNER-PORT", scan_type="PORT_SCAN", user_telegram_id=302, status="RUNNING")
+    from bot.services.cancel_service import request_scan_cancel, ACTION_CANCEL_PORT
+
+    outcome = await request_scan_cancel("JOB-OWNER-PORT", 302, ACTION_CANCEL_PORT)
+    assert outcome["ok"] is True
+    row = await db.fetchone("SELECT * FROM scan_jobs WHERE job_id=?", ("JOB-OWNER-PORT",))
+    assert row["cancel_flag"] == 1
+    assert row["cancelled_by"] == 302
+    assert row["cancel_reason"] == ACTION_CANCEL_PORT
+
+
+async def test_admin_can_cancel_others_running_scan():
+    db = await get_db()
+    await _insert_scan_job(db, job_id="JOB-OTHER-HOST", user_telegram_id=401, status="RUNNING")
+    from bot.services.cancel_service import request_scan_cancel, ACTION_CANCEL_HOST
+    from security.auth import ensure_primary_owner_record
+
+    await ensure_primary_owner_record()
+    outcome = await request_scan_cancel("JOB-OTHER-HOST", 1001, ACTION_CANCEL_HOST)
+    assert outcome["ok"] is True
+    row = await db.fetchone("SELECT * FROM scan_jobs WHERE job_id=?", ("JOB-OTHER-HOST",))
+    assert row["cancelled_by"] == 1001
