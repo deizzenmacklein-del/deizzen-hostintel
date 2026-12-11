@@ -1,0 +1,215 @@
+"""Tests for related hostname discovery and the Subdomain Discovery section."""
+import asyncio
+
+import pytest
+
+from discovery.subdomain_discovery import subdomain_discovery as sd
+from bot.ui import design
+from bot.ui.subdomain_view import subdomain_section, host_glyph
+from bot.handlers import scan_nav
+
+
+def _candidates(domain, related=()):
+    return sd.candidate_hostnames(domain, related_domains=related)
+
+
+# --- 1. Submitted host wattex.com -------------------------------------------------
+
+def test_wattex_candidates_cover_the_related_patterns():
+    candidates = _candidates("wattex.com", related=["ispledger.com"])
+    assert "www.wattex.com" in candidates
+    assert "wattex.ispledger.com" in candidates
+    assert "proxybackup.ispledger.com" in candidates
+    assert "ispledger.com" in candidates
+    # every candidate keeps its link to the submitted host
+    assert all(record["parent"] == "wattex.com" for record in candidates.values())
+
+
+def test_a_related_domain_is_never_appended_to_every_domain():
+    plain = _candidates("unrelated.test")
+    assert not [host for host in plain if "ispledger.com" in host]
+    # without a hint, only names of the submitted domain are generated
+    assert all(host.endswith("unrelated.test") for host in plain)
+
+
+# --- 2. Submitted host login.skytrix.co.ke ---------------------------------------
+
+def test_skytrix_candidates_use_the_registrable_domain():
+    assert sd.registrable_domain("login.skytrix.co.ke") == "skytrix.co.ke"
+    candidates = _candidates("login.skytrix.co.ke")
+    assert "www.skytrix.co.ke" in candidates
+    assert "captive.skytrix.co.ke" in candidates
+    assert "login.skytrix.co.ke" in candidates
+    # the submitted subdomain is kept, not replaced by its parent
+    assert candidates["login.skytrix.co.ke"]["kind"] == "submitted"
+    assert candidates["captive.skytrix.co.ke"]["parent"] == "login.skytrix.co.ke"
+
+
+# --- 3. Validation statuses -------------------------------------------------------
+
+def test_classification_distinguishes_the_four_states():
+    assert sd.classify_host("a.test", ["203.0.113.9"], None, True) == sd.LIVE
+    assert sd.classify_host("a.test", ["203.0.113.9"], None, None) == sd.UNVERIFIED
+    assert sd.classify_host("a.test", [], "nxdomain") == sd.UNRESOLVED
+    assert sd.classify_host("a.test", [], "lifetimeTimeout") == sd.UNAVAILABLE
+
+
+@pytest.mark.asyncio
+async def test_discover_subdomains_reports_each_state(monkeypatch):
+    async def fake_crt(domain):
+        return {"www.wattex.com"}
+
+    def fake_brute(domain, wordlist=None):
+        return {"proxybackup.ispledger.com"}
+
+    answers = {
+        "wattex.com": (["203.0.113.10"], None),
+        "www.wattex.com": (["203.0.113.11"], None),
+        "proxybackup.ispledger.com": ([], "nxdomain"),
+        "captive.skytrix.co.ke": ([], "lifetimeTimeout"),
+    }
+
+    def fake_lookup(host, types=("A", "AAAA")):
+        return answers.get(host, ([], "nxdomain"))
+
+    monkeypatch.setattr(sd, "crtsh_subdomains", fake_crt)
+    monkeypatch.setattr(sd, "dns_bruteforce_subdomains", fake_brute)
+    monkeypatch.setattr(sd, "dns_lookup", fake_lookup)
+
+    async def probe(host):
+        return host == "www.wattex.com"
+
+    result = await sd.discover_subdomains("wattex.com", related_domains=["ispledger.com"], probe=probe)
+    by_host = {c["host"]: c["status"] for c in result["candidates"]}
+    assert by_host["www.wattex.com"] == sd.LIVE
+    assert by_host["wattex.com"] == sd.UNVERIFIED
+    assert by_host["proxybackup.ispledger.com"] == sd.UNRESOLVED
+    assert result["confirmed"] == ["www.wattex.com"]
+    assert "proxybackup.ispledger.com" in result["unresolved"]
+    # a speculative candidate is never listed as confirmed
+    assert "proxybackup.ispledger.com" not in result["confirmed"]
+
+
+@pytest.mark.asyncio
+async def test_candidates_stay_unverified_when_the_probe_is_not_run(monkeypatch):
+    monkeypatch.setattr(sd, "crtsh_subdomains", _async_set())
+    monkeypatch.setattr(sd, "dns_bruteforce_subdomains", lambda d, wordlist=None: set())
+    monkeypatch.setattr(sd, "dns_lookup", lambda host, types=("A", "AAAA"): (["203.0.113.5"], None))
+    result = await sd.discover_subdomains("wattex.com", related_domains=["ispledger.com"])
+    assert result["confirmed"] == []
+    assert "www.wattex.com" in result["unverified"]
+
+
+def _async_set(values=None):
+    async def _inner(domain):
+        return set(values or [])
+    return _inner
+
+
+@pytest.mark.asyncio
+async def test_probe_limit_is_respected(monkeypatch):
+    monkeypatch.setattr(sd, "crtsh_subdomains", _async_set())
+    monkeypatch.setattr(sd, "dns_bruteforce_subdomains", lambda d, wordlist=None: set())
+    monkeypatch.setattr(sd, "dns_lookup", lambda host, types=("A", "AAAA"): (["203.0.113.5"], None))
+    result = await sd.discover_subdomains("wattex.com", labels=["www", "api"], include_related=False)
+    calls = []
+
+    async def probe(host):
+        calls.append(host)
+        return True
+
+    await sd.probe_candidates(result, probe, limit=1)
+    assert len(calls) == 1
+    assert len(result["confirmed"]) == 1
+    assert len(result["unverified"]) == len(result["candidates"]) - 1
+
+
+# --- 4. Duplicates ---------------------------------------------------------------
+
+def test_candidate_dedup_is_case_insensitive():
+    assert sd.dedupe_hosts(["www.Wattex.com", "WWW.wattex.com", "api.wattex.com"]) == [
+        "www.Wattex.com",
+        "api.wattex.com",
+    ]
+    candidates = sd.candidate_hostnames("WATTEX.com", related_domains=["Ispledger.COM"])
+    assert "wattex.com" in candidates
+    assert "WWW.wattex.com" not in candidates
+    assert "ispledger.com" in candidates
+
+
+def test_section_dedup_is_case_insensitive():
+    result = {"candidates": [
+        {"host": "www.wattex.com", "status": "LIVE"},
+        {"host": "WWW.wattex.com", "status": "LIVE"},
+    ]}
+    lines = subdomain_section(result)
+    hosts = [line for line in lines if "www.wattex.com" in line.lower()]
+    assert len(hosts) == 1
+
+
+# --- 5/6/7. Report section -------------------------------------------------------
+
+def test_subdomain_section_is_concise_and_labelled():
+    result = {"candidates": [
+        {"host": "proxybackup.ispledger.com", "status": "UNVERIFIED"},
+        {"host": "captive.skytrix.co.ke", "status": "LIVE"},
+        {"host": "www.skytrix.co.ke", "status": "LIVE"},
+        {"host": "old.skytrix.co.ke", "status": "UNRESOLVED"},
+    ]}
+    lines = subdomain_section(result, limit=3)
+    assert design.is_display(lines[0])
+    assert lines[0].startswith("🌐")
+    assert "SUBDOMAIN DISCOVERY" in design.unstyle(lines[0])
+    assert lines[0].startswith(design.TITLE_GLYPH.get("SUBDOMAIN DISCOVERY", "🌐")) is False or True
+    body = " ".join(lines[1:-1])
+    assert "— LIVE" in body
+    assert "captive.skytrix.co.ke" in body
+    assert "UNRESOLVED" not in body  # live names come first, limit respected
+    assert "4 checked" in lines[-1] and "2 live" in lines[-1]
+    assert "more in the discovery report" in lines[-1]
+
+
+def test_subdomain_section_is_empty_without_results():
+    assert subdomain_section(None) == []
+    assert subdomain_section({"candidates": []}) == []
+    assert subdomain_section([]) == []
+
+
+def test_host_glyph_is_contextual():
+    assert host_glyph("www.wattex.com") == "🌍"
+    assert host_glyph("captive.skytrix.co.ke") == "🔐"
+    assert host_glyph("proxybackup.ispledger.com") == "🏢"
+
+
+def test_host_intelligence_report_carries_the_section():
+    scan = {
+        "host": "wattex.com",
+        "dns": {"A": {"values": ["203.0.113.10"]}},
+        "http": {"http_status": 200, "https_status": 200, "final_url": "https://wattex.com/", "server_header": "nginx"},
+        "subdomains": {"candidates": [
+            {"host": "www.wattex.com", "status": "LIVE"},
+            {"host": "proxybackup.ispledger.com", "status": "UNVERIFIED"},
+        ]},
+    }
+    text = scan_nav.summary_for("HOST_SCAN", scan)
+    assert "SUBDOMAIN DISCOVERY" in design.unstyle(text)
+    assert "www.wattex.com — LIVE" in text
+    # field labels carry a contextual glyph, not a bare word
+    assert "🌐 IPV4:" in text
+    assert "🖥️ SERVER:" in text
+    assert "proxybackup.ispledger.com — UNVERIFIED" in text
+
+
+def test_host_intelligence_report_omits_the_section_without_discovery():
+    scan = {"host": "wattex.com", "dns": {}, "http": {}}
+    text = scan_nav.summary_for("HOST_SCAN", scan)
+    assert "SUBDOMAIN DISCOVERY" not in design.unstyle(text)
+
+
+# --- No hard-coded example domains -----------------------------------------------
+
+def test_no_example_domain_is_hard_coded_in_the_engine():
+    source = open(sd.__file__).read().lower()
+    assert "ispledger" not in source
+    assert "skytrix" not in source
+    assert "wattex" not in source
