@@ -1,33 +1,17 @@
-"""Scan tool commands: SNI, WebSocket, discovery, ports and fetch."""
+"""SNI analysis command."""
 import logging
-import time
-import uuid
 from telegram import Update
 from telegram.ext import ContextTypes
-from bot.middleware.auth_middleware import check_user_access, rate_limit_check
-from security.auth import is_admin, has_permission
+from bot.middleware.auth_middleware import check_user_access
+from security.auth import is_admin
 from security.lockdown import is_lockdown_active
-from database.db import get_db, now_iso, gen_id
-from scanner.host_scanner.host_scanner import scan_host, format_host_report
+from database.db import get_db, now_iso
 from scanner.sni_analyzer.sni_analyzer import analyze_sni, format_sni_report
-from scanner.websocket_tester.websocket_tester import test_websocket, format_ws_report
-from discovery.recursive_discovery.recursive_discovery import recursive_discover
-from discovery.subdomain_discovery.subdomain_discovery import discover_subdomains, probe_candidates
-from discovery.classification.classification import classify_host
-from registry.registry import add_or_update_host, update_from_scan
-from config.settings import Config
 from bot.scan_cache import store_scan
-from bot.handlers.scan_nav import exec_summary, scan_completion_summary, host_state_line
-from notifications.centre import notify_host_registered, notify_discovery_completed
 from bot.keyboards.scan_nav_kb import scan_result_menu
-from bot.keyboards.user_kb import back_to_user_menu, scan_running_kb
 from bot.ui import design
-from bot.ui.formatting import esc, render, render_pages
-from bot.ui.subdomain_view import subdomain_section
-from bot.ui.replies import reply, denied, usage, done, failed
-from scanner.port_scanner.port_scanner import scan_ports
-from intelligence.url_intelligence.url_extractor import extract_urls
-from intelligence.realtime import DATA_HISTORICAL, assess_freshness
+from bot.ui.formatting import render, render_pages
+from bot.ui.replies import denied, usage
 from bot.handlers.scan_ref import new_scan_ref
 
 logger = logging.getLogger(__name__)
