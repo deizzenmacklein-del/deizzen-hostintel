@@ -333,4 +333,20 @@ CREATE TABLE IF NOT EXISTS notification_outbox (
 CREATE INDEX IF NOT EXISTS idx_notif_status ON notification_outbox(status);
 CREATE INDEX IF NOT EXISTS idx_notif_next ON notification_outbox(next_attempt_at);
 
+-- Notifications Centre: one row per event a user can read in the centre.
+-- ``dedupe_key`` keeps the same event from being stored twice.
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_telegram_id INTEGER NOT NULL,
+    category TEXT NOT NULL,
+    event TEXT NOT NULL,
+    subject TEXT,
+    detail TEXT,
+    created_at TEXT NOT NULL,
+    read_at TEXT,
+    dedupe_key TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_owner ON notifications(owner_telegram_id, category, id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications(owner_telegram_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
+
 """

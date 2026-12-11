@@ -14,6 +14,7 @@ def user_main_menu():
             InlineKeyboardButton("🧭 Host Discovery", callback_data="user:discovery"),
         ],
         [InlineKeyboardButton("📂 Full User Menu", callback_data="user:usermenu")],
+        [InlineKeyboardButton("🔔 Notifications", callback_data="notif:MENU")],
     ])
 
 
@@ -29,6 +30,8 @@ def full_user_menu():
             InlineKeyboardButton("👤 My Account", callback_data="user:account"),
         ],
         [InlineKeyboardButton("❓ Help & Commands", callback_data="user:help")],
+        [InlineKeyboardButton("🔔 Notifications Centre", callback_data="notif:MENU")],
+        [InlineKeyboardButton("📝 Send Request", callback_data="request:send")],
         [InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")],
     ])
 

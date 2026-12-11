@@ -329,7 +329,7 @@ def test_ports_command_rejects_empty_host():
     async def check_user_access(uid):
         return (True, None)
 
-    import bot.handlers.commands as cmds
+    import bot.handlers.ports_ops as cmds
     original = cmds.check_user_access
     cmds.check_user_access = check_user_access
     try:

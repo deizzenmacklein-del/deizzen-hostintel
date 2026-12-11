@@ -14,6 +14,7 @@ def admin_main_menu():
             InlineKeyboardButton("🧭 Host Discovery", callback_data="user:discovery"),
         ],
         [InlineKeyboardButton("📂 Full User Menu", callback_data="admin:full")],
+        [InlineKeyboardButton("🔔 Notifications", callback_data="notif:MENU")],
     ])
 
 

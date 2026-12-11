@@ -7,6 +7,7 @@ and only then supporting details.  Every line is plain text in the grammar of
 """
 from bot.ui import design
 from bot.ui.design import field, note, bullet, category, GLYPH
+from bot.ui.subdomain_view import subdomain_section
 
 PAGE_SIZE = 3500
 
@@ -202,31 +203,31 @@ def _host_summary(scan):
     a = (dns.get("A") or {}).get("values")
     aaaa = (dns.get("AAAA") or {}).get("values")
     if _present(a):
-        network_fields.append(field("IPv4", a))
+        network_fields.append(field("🌐 IPv4", a))
     if _present(aaaa):
-        network_fields.append(field("IPv6", aaaa))
+        network_fields.append(field("🌐 IPv6", aaaa))
     hosting = ipi.get("hosting") or ipi.get("isp")
     if _present(hosting):
-        network_fields.append(field("Hosting provider", hosting))
+        network_fields.append(field("🏢 Hosting provider", hosting))
     if _present(ipi.get("org")):
-        network_fields.append(field("Organization", ipi.get("org")))
+        network_fields.append(field("🏢 Organization", ipi.get("org")))
     if _present(ipi.get("asn")):
-        network_fields.append(field("ASN", ipi.get("asn")))
+        network_fields.append(field("🆔 ASN", ipi.get("asn")))
     if _present(ipi.get("country")):
-        network_fields.append(field("Country", ipi.get("country")))
+        network_fields.append(field("📍 Country", ipi.get("country")))
     if _present(_reverse_dns(scan)):
-        network_fields.append(field("Reverse DNS", _reverse_dns(scan)))
-    network_fields.append(field("CDN / proxy", cdn.get("provider") or "Not detected"))
+        network_fields.append(field("📡 Reverse DNS", _reverse_dns(scan)))
+    network_fields.append(field("☁️ CDN / proxy", cdn.get("provider") or "Not detected"))
     if http.get("http_status") is not None:
-        network_fields.append(field("HTTP status", http.get("http_status")))
+        network_fields.append(field("🚀 HTTP status", http.get("http_status")))
     if http.get("https_status") is not None:
-        network_fields.append(field("HTTPS status", http.get("https_status")))
+        network_fields.append(field("🔒 HTTPS status", http.get("https_status")))
     network_fields.append(field(
-        "HTTP to HTTPS", "YES" if http.get("http_to_https_redirect") else "NO",
+        "🔄 HTTP to HTTPS", "YES" if http.get("http_to_https_redirect") else "NO",
     ))
     if scan.get("tls_version") or scan.get("certificate_status"):
         network_fields.append(field(
-            "TLS",
+            "🔒 TLS",
             " · ".join(str(x) for x in (scan.get("tls_version"), scan.get("certificate_status")) if x),
         ))
     sh = http.get("security_headers") or {}
@@ -239,20 +240,26 @@ def _host_summary(scan):
 
     tech_fields = []
     if http.get("server_header"):
-        tech_fields.append(field("Server", http.get("server_header")))
+        tech_fields.append(field("🖥️ Server", http.get("server_header")))
     if _present(http.get("final_url")):
-        tech_fields.append(field("Final URL", http.get("final_url")))
+        tech_fields.append(field("🔗 Final URL", http.get("final_url")))
     techs = st.get("technologies")
     if _present(techs):
-        tech_fields.append(field("Technologies", techs))
+        tech_fields.append(field("🧠 Technologies", techs))
     if _present(st.get("confidence")):
-        tech_fields.append(field("Confidence", st.get("confidence")))
+        tech_fields.append(field("📊 Confidence", st.get("confidence")))
     if scan.get("os_indicator"):
-        tech_fields.append(field("OS indicator", scan.get("os_indicator")))
+        tech_fields.append(field("🖥️ OS indicator", scan.get("os_indicator")))
     lines.extend(_block(GLYPH["tech"], "Technology Intelligence", tech_fields))
 
     lines.append(_dnssec_line(scan))
     lines.extend(_coverage_lines(scan))
+
+    # Concise discovery section: real names with their checked status only.
+    subdomain_lines = subdomain_section(scan.get("subdomains"), limit=6)
+    if subdomain_lines:
+        lines.append("")
+        lines.extend(subdomain_lines)
 
     errors = [e for e in (scan.get("errors") or []) if str(e).strip()]
     if errors:

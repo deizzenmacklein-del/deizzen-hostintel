@@ -8,7 +8,7 @@ from bot.ui.formatting import render
 
 
 async def reply(update, title, lines=None, emoji=None, note_text=None, markup=None):
-    body = [design.category(emoji or "◆", title)]
+    body = [design.category(emoji, title)]
     if lines:
         body += ["", *lines]
     if note_text:

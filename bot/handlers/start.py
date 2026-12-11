@@ -109,7 +109,7 @@ def _admin_username_display(admin_username=None):
     return "—"
 
 
-def panel_text(admin, admin_username=None):
+def panel_text(admin, admin_username=None, contact_link=None):
     if admin:
         lines = [
             "⚡ DEIZZEN CONTROL CENTER",
@@ -122,6 +122,8 @@ def panel_text(admin, admin_username=None):
             "",
             "👤 Admin: " + _admin_username_display(admin_username),
         ]
+        if contact_link:
+            lines.append("📩 Contact → " + contact_link)
         return render("\n".join(lines))
     lines = [
         "👥 DEIZZEN HOSTINTEL · USER ACCESS",
@@ -131,15 +133,23 @@ def panel_text(admin, admin_username=None):
         design.SIGNATURE,
         "",
         design.note("Choose a tool. Your completed reports stay available."),
+        "",
     ]
+    if contact_link:
+        lines.append("📩 Contact Admin → " + contact_link)
+    else:
+        lines.append(design.note("📝 Use Send Request to reach the administrator."))
     return render("\n".join(lines))
 
 
 async def send_dashboard(update_or_message, admin, admin_username=None, approved=False):
+    from bot.handlers.requests import contact_link as contact_url, resolve_admin_contact
     from bot.keyboards.user_kb import main_panel_kb
+    contact = await resolve_admin_contact()
     markup = main_panel_kb(admin, approved=approved)
     return await update_or_message.reply_text(
-        panel_text(admin, admin_username=admin_username), reply_markup=markup, parse_mode="HTML"
+        panel_text(admin, admin_username=admin_username, contact_link=contact_url(contact["username"])),
+        reply_markup=markup, parse_mode="HTML",
     )
 
 
@@ -173,8 +183,8 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if state in ("REJECTED", "SUSPENDED", "BLOCKED", "REVOKED"):
         await update.message.reply_text(
-            "Your access has been restricted.\n"
-            f"Contact: {Config.CONTACT_USERNAME}"
+            "🚫 Your access has been restricted.\n"
+            f"📩 Contact: {Config.CONTACT_USERNAME}"
         )
         return
 
@@ -205,7 +215,13 @@ async def notify_admins_new_registration(context, tg_id, username, full_name):
         try:
             await context.bot.send_message(
                 chat_id=aid,
-                text=f"New registration request:\nTelegram ID: {tg_id}\nUsername: @{username}\nName: {full_name}\nUse admin panel to approve/reject.",
+                text=(
+                    "📝 New registration request\n"
+                    f"🆔 Telegram ID: {tg_id}\n"
+                    f"👤 Username: @{username}\n"
+                    f"🏷️ Name: {full_name}\n"
+                    "✅ Use the admin panel to approve or reject."
+                ),
             )
         except Exception:
             pass
