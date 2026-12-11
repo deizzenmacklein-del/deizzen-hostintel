@@ -75,6 +75,7 @@ def main():
     # imports handlers
     from bot.handlers.start import start_command
     from bot.handlers.callbacks import callback_router
+    from bot.handlers.registry_views import registry_router
     from bot.handlers.text_router import text_router
     from bot.handlers.commands import (
         scan_command, sni_command, ws_command, discover_command,
@@ -109,6 +110,9 @@ def main():
     app.add_handler(CommandHandler("lockdown", lockdown_command))
     app.add_handler(CommandHandler("unlock", unlock_command))
     app.add_handler(CommandHandler("recover", recover_command))
+    # Registry pages have their own small handler, registered first so the
+    # host detail view and its change history are reachable.
+    app.add_handler(CallbackQueryHandler(registry_router, pattern=r"^admin:registry"))
     app.add_handler(CallbackQueryHandler(callback_router))
     # Plain text: a typed host becomes a scan target after a scan mode is chosen.
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_router))
