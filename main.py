@@ -75,6 +75,7 @@ def main():
     # imports handlers
     from bot.handlers.start import start_command
     from bot.handlers.callbacks import callback_router
+    from bot.handlers.notifications import notifications_command, notifications_callback
     from bot.handlers.registry_views import registry_router
     from bot.handlers.requests import request_conversation
     from bot.handlers.text_router import text_router
@@ -96,6 +97,7 @@ def main():
     app.add_handler(CommandHandler("ws", ws_command))
     app.add_handler(CommandHandler("discover", discover_command))
     app.add_handler(CommandHandler("history", history_command))
+    app.add_handler(CommandHandler("notifications", notifications_command))
     app.add_handler(CommandHandler("compare", compare_command))
     app.add_handler(CommandHandler("account", account_command))
     app.add_handler(CommandHandler("help", help_command))
@@ -115,6 +117,7 @@ def main():
     app.add_handler(request_conversation)
     # Registry pages have their own small handler, registered first so the
     # host detail view and its change history are reachable.
+    app.add_handler(CallbackQueryHandler(notifications_callback, pattern=r"^notif:"))
     app.add_handler(CallbackQueryHandler(registry_router, pattern=r"^admin:registry"))
     app.add_handler(CallbackQueryHandler(callback_router))
     # Plain text: a typed host becomes a scan target after a scan mode is chosen.
