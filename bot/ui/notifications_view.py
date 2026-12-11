@@ -22,7 +22,7 @@ def centre_lines(counts, total=None):
         glyph = centre.category_glyph(category)
         unread = counts.get(category, 0)
         mark = design.GLYPH["ok"] if unread else design.GLYPH["unknown"]
-        lines.append("- %s %s \u00b7 %s %d" % (glyph, centre.category_title(category), mark, unread))
+        lines.append("- %s %s · %s %d" % (glyph, centre.category_title(category), mark, unread))
     lines.append("")
     lines.append(design.note("Host acknowledgements, requests, discovery updates and system events live here."))
     lines.extend(design.footer())
@@ -49,7 +49,7 @@ def category_lines(category, rows, unread=None):
             meta.append(detail)
         if not row["read_at"]:
             meta.append("NEW")
-        lines.append(design.note(" \u00b7 ".join(part for part in meta if part)))
+        lines.append(design.note(" · ".join(part for part in meta if part)))
     if unread is not None:
         lines.append("")
         lines.append(design.field("Unread", unread))
@@ -67,5 +67,5 @@ def category_buttons(prefix="notif"):
             "%s %s" % (glyph, centre.category_title(category)),
             callback_data="%s:%s" % (prefix, category),
         )])
-    rows.append([InlineKeyboardButton("\U0001f514 All Notifications", callback_data="%s:MENU" % prefix)])
+    rows.append([InlineKeyboardButton("🔔 All Notifications", callback_data="%s:MENU" % prefix)])
     return InlineKeyboardMarkup(rows)

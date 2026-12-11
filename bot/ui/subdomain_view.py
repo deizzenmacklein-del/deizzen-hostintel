@@ -6,24 +6,24 @@ so a candidate is never read as a confirmed host.
 from bot.ui import design
 
 HOST_GLYPHS = (
-    ("www.", "\U0001f30d"),
-    ("login.", "\U0001f510"),
-    ("captive.", "\U0001f510"),
-    ("admin.", "\U0001f510"),
-    ("portal.", "\U0001f510"),
-    ("proxybackup.", "\U0001f3e2"),
-    ("proxy.", "\U0001f3e2"),
-    ("backup.", "\U0001f3e2"),
-    ("origin.", "\U0001f3e2"),
+    ("www.", "🌍"),
+    ("login.", "🔐"),
+    ("captive.", "🔐"),
+    ("admin.", "🔐"),
+    ("portal.", "🔐"),
+    ("proxybackup.", "🏢"),
+    ("proxy.", "🏢"),
+    ("backup.", "🏢"),
+    ("origin.", "🏢"),
 )
 
-DEFAULT_HOST_GLYPH = "\U0001f5a5\ufe0f"
+DEFAULT_HOST_GLYPH = "🖥️"
 
 STATUS_GLYPHS = {
-    "LIVE": "\U0001f7e2",
-    "UNVERIFIED": "\U0001f7e1",
-    "UNRESOLVED": "\u26aa",
-    "UNAVAILABLE": "\U0001f534",
+    "LIVE": "🟢",
+    "UNVERIFIED": "🟡",
+    "UNRESOLVED": "⚪",
+    "UNAVAILABLE": "🔴",
 }
 
 
@@ -71,13 +71,13 @@ def subdomain_section(result, limit=6, title="Subdomain Discovery"):
     order = {"LIVE": 0, "UNVERIFIED": 1, "UNRESOLVED": 2, "UNAVAILABLE": 3}
     ordered.sort(key=lambda row: (order.get(row[1], 4), row[0]))
 
-    lines = [design.category("\U0001f310", title)]
+    lines = [design.category("🌐", title)]
     for host, status in ordered[:limit]:
-        lines.append("- %s %s \u2014 %s" % (host_glyph(host), host, status if status in STATUS_GLYPHS else "UNVERIFIED"))
+        lines.append("- %s %s — %s" % (host_glyph(host), host, status if status in STATUS_GLYPHS else "UNVERIFIED"))
     live = sum(1 for _h, s in ordered if s == "LIVE")
     hidden = len(ordered) - min(len(ordered), limit)
-    note = "%d checked \u00b7 %d live" % (len(ordered), live)
+    note = "%d checked · %d live" % (len(ordered), live)
     if hidden > 0:
-        note += " \u00b7 %d more in the discovery report" % hidden
+        note += " · %d more in the discovery report" % hidden
     lines.append(design.note(note))
     return lines
