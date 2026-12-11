@@ -50,18 +50,17 @@ def test_no_job_wording_survives_in_user_facing_code():
 
 
 def test_scan_screens_use_the_new_labels():
-    text = (ROOT / "bot" / "handlers" / "callbacks.py").read_text(encoding="utf-8")
-    assert 'design.field("Scan ID"' in text
-    assert "My Scan History" in text
-    assert "tap a scan to reopen it" in text
-    # The scan, tool and admin commands are split across several modules.
-    handlers = " ".join(
+    # The scan history screen now lives in its own module.
+    screens = " ".join(
         f.read_text(encoding="utf-8")
         for f in sorted((ROOT / "bot" / "handlers").glob("*.py"))
     )
-    assert handlers.count('design.field("Scan ID", job_id)') >= 10
-    assert '"Scan Cancelled"' in handlers
-    assert '"Scan Completed"' in handlers or "SCAN COMPLETE" in handlers.upper()
+    assert 'design.field("Scan ID"' in screens
+    assert "My Scan History" in screens
+    assert "Tap a scan to reopen" in screens
+    assert screens.count('design.field("Scan ID", job_id)') >= 10
+    assert '"Scan Cancelled"' in screens
+    assert '"Scan Completed"' in screens or "SCAN COMPLETE" in screens.upper()
 
 
 def test_internal_identifiers_are_unchanged():
