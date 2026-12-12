@@ -348,6 +348,9 @@ def _coverage_rows(scan):
 
 
 def _story(scan, styles):
+    from intelligence.ip_intelligence.ip_intel import (
+        format_country, format_hosting, split_asn,
+    )
     http = scan.get("http") or {}
     dns = scan.get("dns") or {}
     ipi = scan.get("ip_intel") or {}
@@ -360,24 +363,24 @@ def _story(scan, styles):
     if not reverse_dns and scan.get("ip"):
         error = str(scan.get("reverse_dns_error") or ipi.get("reverse_dns_error") or "").upper()
         reverse_dns = "Reverse lookup unavailable" if "FAILED" in error else "No PTR record found"
-    headers = http.get("security_headers") or {}
+    asn, asn_org = split_asn(ipi.get("asn"))
     network = [
         ("IPv4", (dns.get("A") or {}).get("values")),
         ("IPv6", (dns.get("AAAA") or {}).get("values")),
         ("Reverse DNS", reverse_dns),
-        ("Hosting provider", ipi.get("hosting") or ipi.get("isp")),
-        ("Organization", ipi.get("org")),
-        ("ASN", ipi.get("asn")),
-        ("Country", ipi.get("country")),
-        ("CDN / proxy", cdn.get("provider") or "Not detected"),
+        ("Hosting provider", format_hosting(ipi)),
+        ("Organization", ipi.get("org") or asn_org),
+        ("ASN", asn),
+        ("Country", format_country(ipi.get("country"))),
+        ("CDN / proxy", _title_or_none(cdn.get("provider"))),
         ("HTTP status", http.get("http_status")),
         ("HTTPS status", http.get("https_status")),
         ("HTTP to HTTPS", "YES" if http.get("http_to_https_redirect") else "NO"),
-        ("Security headers", headers.get("present")),
-        ("Missing headers", headers.get("missing")),
         ("TLS version", scan.get("tls_version")),
         ("Certificate", scan.get("certificate_status")),
-        ("SNI hostname", scan.get("hostname") or (scan.get("host") if scan.get("tls_version") else None)),
+        ("Certificate expires", scan.get("cert_not_after")),
+        ("Certificate days left", scan.get("cert_remaining_days")),
+        ("SNI hostname", scan.get("sni")),
     ]
     story.extend(_section("🌐 NETWORK INTELLIGENCE", network, BLUE, styles))
 
@@ -403,14 +406,40 @@ def _story(scan, styles):
         dns_rows.append((rtype, text))
     story.extend(_section("📡 DNS INTELLIGENCE", dns_rows, BLUE, styles))
 
+    subdomains = scan.get("subdomains")
+    if isinstance(subdomains, dict):
+        working = subdomains.get("confirmed") or []
+        checked = len(subdomains.get("candidates") or [])
+        sub_rows = [("Working", ", ".join(working) if working else f"None verified ({checked} checked)")]
+        if subdomains.get("error"):
+            sub_rows.append(("Discovery", str(subdomains.get("error"))[:180]))
+        story.extend(_section("🌐 VERIFIED SUBDOMAINS", sub_rows, BLUE, styles))
+
+    ports = scan.get("ports")
+    if isinstance(ports, list) and ports:
+        from scanner.port_scanner.port_scanner import summarize_port_results
+        summary = summarize_port_results(ports)
+        port_rows = [
+            ("Tested", summary["tested"]),
+            ("Open", ", ".join(str(p) for p in summary["open_ports"]) or "None"),
+            ("Identified", summary["identified"]),
+        ]
+        for row in sorted(ports, key=lambda item: item.get("port", 0)):
+            service = row.get("service") or "not identified"
+            if row.get("product"):
+                service += f" · {row.get('product')} {row.get('version') or ''}".rstrip()
+            port_rows.append((f"Port {row.get('port')}", f"{row.get('status')} · {service}"))
+        story.extend(_section("🔌 PORT & SERVICE INTELLIGENCE", port_rows, AMBER, styles))
+
     ip_rows = [
         ("IP address", scan.get("ip")),
-        ("Country", ipi.get("country")),
+        ("Country", format_country(ipi.get("country"))),
         ("Region", ipi.get("region")),
         ("City", ipi.get("city")),
         ("ISP", ipi.get("isp")),
-        ("Organization", ipi.get("org")),
-        ("Hosting", ipi.get("hosting")),
+        ("Organization", ipi.get("org") or asn_org),
+        ("ASN", asn),
+        ("Hosting", format_hosting(ipi)),
         ("Reverse DNS", reverse_dns),
         ("RDAP name", (ipi.get("rdap") or {}).get("name")),
         ("RDAP range", _rdap_range(ipi.get("rdap") or {})),
@@ -453,11 +482,14 @@ def _story(scan, styles):
     ):
         tls_rows = [
             ("Hostname", scan.get("hostname") or scan.get("host")),
-            ("Trust", scan.get("trust_status")),
+            ("SNI", scan.get("sni") or scan.get("hostname")),
+            ("Trust", scan.get("trust_status") or scan.get("certificate_status")),
             ("TLS version", scan.get("tls_version")),
             ("Certificate", scan.get("certificate_status")),
             ("Issuer", scan.get("cert_issuer")),
+            ("Valid from", scan.get("cert_not_before")),
             ("Expires", scan.get("cert_not_after")),
+            ("Days remaining", scan.get("cert_remaining_days")),
         ]
     else:
         tls_rows = [("TLS certificate", "Available with the SNI Analyzer")]
@@ -480,6 +512,11 @@ def _story(scan, styles):
     story.append(Paragraph(_rich("🛠️ Developed by: Team Deizzen"), styles["note"]))
     story.append(Paragraph(_rich("⚡ POWERED BY DEIZZEN 001"), styles["note"]))
     return story
+
+
+def _title_or_none(value):
+    text = str(value or "").strip()
+    return text.title() if text else None
 
 
 def _response_time(value):

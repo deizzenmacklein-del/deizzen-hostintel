@@ -14,7 +14,6 @@ def user_main_menu():
             InlineKeyboardButton("🧭 Host Discovery", callback_data="user:discovery"),
         ],
         [InlineKeyboardButton("📂 Full User Menu", callback_data="user:usermenu")],
-        [InlineKeyboardButton("🔔 Notifications", callback_data="notif:MENU")],
     ])
 
 
@@ -29,8 +28,8 @@ def full_user_menu():
             InlineKeyboardButton("📄 My Reports", callback_data="user:reports"),
             InlineKeyboardButton("👤 My Account", callback_data="user:account"),
         ],
-        [InlineKeyboardButton("❓ Help & Commands", callback_data="user:help")],
         [InlineKeyboardButton("🔔 Notifications Centre", callback_data="notif:MENU")],
+        [InlineKeyboardButton("❓ Help & Commands", callback_data="user:help")],
         [InlineKeyboardButton("📝 Send Request", callback_data="request:send")],
         [InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")],
     ])
@@ -72,6 +71,8 @@ def custom_scan_categories_kb(selected=None):
         ("🔗 HTTP Analysis", "http"),
         ("📍 IP & Hosting", "ip"),
         ("🖥️ Server Identification", "server"),
+        ("🌐 Subdomain Discovery", "subdomains"),
+        ("🔌 Ports & Services", "ports"),
     ]
     rows = []
     for i in range(0, len(cats), 2):

@@ -1,10 +1,16 @@
 """The shared emoji system and the agreed welcome and panel wording."""
+from pathlib import Path
+
 from bot.handlers import start
 from bot.ui import design
 
 
-def test_shrug_glyph_is_the_person_shrugging():
-    assert design.GLYPH["ask"] == "🤷"
+def test_scanner_prompts_do_not_use_a_questioning_glyph():
+    root = Path(__file__).resolve().parents[1]
+    for relative in ("bot/handlers/callbacks.py", "bot/handlers/text_router.py"):
+        text = (root / relative).read_text(encoding="utf-8")
+        assert "🤷" not in text, relative
+        assert "What would you like to scan" not in text, relative
 
 
 def test_every_glyph_holds_one_mark():

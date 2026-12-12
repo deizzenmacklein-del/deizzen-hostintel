@@ -567,3 +567,58 @@ async def test_scan_pending_user_still_denied():
         assert any("pending" in e for e in edits)
     finally:
         await db.execute("DELETE FROM users WHERE telegram_id=?", (pending_id,))
+
+
+async def test_host_scan_flow_sends_the_new_report(monkeypatch):
+    from bot.handlers import scan_run
+    from bot.ui import design
+    from bot.ui.formatting import plain
+
+    async def fake_scan(target, mode="auto", options=None, job_id=None, progress=None):
+        return {
+            "target": target,
+            "host": target,
+            "timestamp": "2026-12-12T00:00:00Z",
+            "status": "SUCCESS",
+            "ip": "93.184.216.34",
+            "dns": {
+                "A": {"values": ["93.184.216.34"], "ttl": 300, "error": None},
+                "AAAA": {"values": [], "ttl": None, "error": "NO_ANSWER"},
+                "dnssec": {"status": "DNSSEC NOT ENABLED", "reason": "no DNSKEY and no DS"},
+            },
+            "ip_intel": {"country": "US", "isp": "Test ISP", "org": "Test Org",
+                         "asn": "AS1 Test Org", "hosting": True},
+            "http": {"http_status": 200, "https_status": 200,
+                     "final_url": "https://example.com/", "server_header": "nginx",
+                     "security_headers": {"present": [], "missing": []}, "errors": []},
+            "tls_version": "TLSv1.3",
+            "certificate_status": "CERTIFICATE VALID",
+            "cert_not_after": "Feb 22 23:53:08 2027 GMT",
+            "cert_remaining_days": 72,
+            "sni": "example.com",
+            "cdn": {"provider": "cloudflare", "classification": "CONFIRMED"},
+            "server_tech": {"technologies": ["Nginx"], "confidence": "HIGH"},
+            "ports": [
+                {"port": 443, "transport": "TCP", "status": "OPEN", "service": "HTTPS",
+                 "product": None, "version": None},
+            ],
+            "subdomains": {
+                "candidates": [{"host": "www.example.com", "status": "LIVE"}],
+                "confirmed": ["www.example.com"],
+            },
+            "coverage": {"dns": "COMPLETED", "http": "COMPLETED"},
+            "errors": [],
+        }
+
+    monkeypatch.setattr(scan_run, "scan_host", fake_scan)
+    upd = FakeUpdate(1001)
+    ctx = FakeContext()
+    await scan_run.run_single_scan(upd, ctx, "example.com", "auto", [])
+    text = "\n".join(upd.message.replies)
+    visible = design.unstyle(plain(text))
+    assert "HOST INTELLIGENCE REPORT" in visible
+    assert "SNI: example.com" in visible
+    assert "PORT 443/TCP: OPEN" in visible
+    assert "www.example.com — LIVE" in visible
+    assert "SECURITY HEADERS" not in visible.upper()
+    assert "POWERED BY DEIZZEN 001" in visible

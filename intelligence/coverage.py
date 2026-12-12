@@ -71,11 +71,14 @@ def _ip_value(scan):
         return "No IP resolved", "bad"
     if ipi.get("error"):
         return f"{ip} · intelligence unavailable: {str(ipi.get('error'))[:120]}", "warn"
+    from intelligence.ip_intelligence.ip_intel import format_asn, format_country
     parts = [str(ip)]
-    if ipi.get("country"):
-        parts.append(str(ipi.get("country")))
-    if ipi.get("asn"):
-        parts.append(str(ipi.get("asn")))
+    country = format_country(ipi.get("country"))
+    if country:
+        parts.append(str(country))
+    asn = format_asn(ipi.get("asn"))
+    if asn:
+        parts.append(str(asn))
     elif ipi.get("org"):
         parts.append(str(ipi.get("org")))
     if ipi.get("hosting") is True:

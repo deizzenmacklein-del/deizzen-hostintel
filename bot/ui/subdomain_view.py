@@ -27,6 +27,19 @@ STATUS_GLYPHS = {
 }
 
 
+def _checked(result):
+    """The number of candidates that were actually checked, when known."""
+    if isinstance(result, dict):
+        candidates = result.get("candidates")
+        if isinstance(candidates, list):
+            return len(candidates)
+        for key in ("confirmed", "unverified", "unresolved", "unavailable"):
+            if key in result:
+                return sum(len(result.get(key) or []) for key in
+                           ("confirmed", "unverified", "unresolved", "unavailable"))
+    return 0
+
+
 def host_glyph(host):
     """A contextual mark for one hostname, chosen by its first label."""
     name = str(host or "").lower()
@@ -50,13 +63,25 @@ def _rows(result):
     return [(str(h), "UNVERIFIED") for h in hosts]
 
 
-def subdomain_section(result, limit=6, title="Subdomain Discovery"):
+def subdomain_section(result, limit=6, title="Subdomain Discovery", live_only=False):
     """Return the report lines for the Subdomain Discovery section.
 
-    Names are shown in status order (live first).  The count line appears only
-    when real results exist.
+    Names are shown in status order (live first).  With ``live_only`` only
+    names that answered on HTTP or HTTPS are listed, so the host report never
+    presents an unverified candidate as a working subdomain.  The count line
+    appears only when real results exist.
     """
     rows = [(h, s) for h, s in _rows(result) if h]
+    if live_only:
+        rows = [(h, s) for h, s in rows if str(s).upper() == "LIVE"]
+        if not rows:
+            checked = _checked(result)
+            if not checked:
+                return []
+            return [
+                design.category("🌐", title),
+                design.note("%d checked · 0 verified working" % checked),
+            ]
     if not rows:
         return []
     rows = [(h, s) for h, s in rows if h]
@@ -76,7 +101,10 @@ def subdomain_section(result, limit=6, title="Subdomain Discovery"):
         lines.append("- %s %s — %s" % (host_glyph(host), host, status if status in STATUS_GLYPHS else "UNVERIFIED"))
     live = sum(1 for _h, s in ordered if s == "LIVE")
     hidden = len(ordered) - min(len(ordered), limit)
-    note = "%d checked · %d live" % (len(ordered), live)
+    if live_only:
+        note = "%d checked · %d verified working" % (_checked(result), live)
+    else:
+        note = "%d checked · %d live" % (len(ordered), live)
     if hidden > 0:
         note += " · %d more in the discovery report" % hidden
     lines.append(design.note(note))

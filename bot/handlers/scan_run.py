@@ -21,6 +21,25 @@ def _job_id():
     return new_scan_ref()
 
 
+def scan_options(mode, cats):
+    """Map the chosen mode to the optional live checks.
+
+    DNS, HTTP, IP and server intelligence are the core host scan and always
+    run.  Port and subdomain checks are the expensive parts; automatic mode
+    includes them, custom mode includes them when selected.
+    """
+    selected = set(cats or [])
+    automatic = mode == "auto" or not selected
+    return {
+        "dns": True,
+        "http": True,
+        "ip": True,
+        "server": True,
+        "ports": automatic or "ports" in selected,
+        "subdomains": automatic or "subdomains" in selected,
+    }
+
+
 async def run_single_scan(update, context, target, mode, cats):
     tg_id = update.effective_user.id
     job_id = _job_id()
@@ -44,7 +63,7 @@ async def run_single_scan(update, context, target, mode, cats):
 
     def _progress_text():
         return "\n".join([
-            design.category(design.GLYPH["scan"], "Latest Scanner Analysis"), "",
+            design.category(design.GLYPH["scan"], "Host Scanner"), "",
             design.field("Target", target),
             f"{design.progress_bar(state['percent'])}  {state['percent']}%",
             design.note(f"🔎 Current activity: {state['stage']}"),
@@ -73,7 +92,10 @@ async def run_single_scan(update, context, target, mode, cats):
         reply_markup=scan_running_kb(job_id, "host"),
     )
     try:
-        scan = await scan_host(target, job_id=job_id, progress=report)
+        scan = await scan_host(
+            target, mode=mode, options=scan_options(mode, cats),
+            job_id=job_id, progress=report,
+        )
         if scan.get("status") == "CANCELLED":
             await db.update(
                 "scan_jobs",
