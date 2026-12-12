@@ -154,6 +154,41 @@ request, and the latest deployment workflow run. The authoritative deployment
 record remains the GitHub Actions run summary and the VPS journal
 (`journalctl -u deizzen-hostintel`).
 
+## Inspecting workflow evidence
+
+`scripts/actions_evidence.py` is the read-only helper for diagnosing Actions
+runs, failed steps and deployment state:
+
+```bash
+python scripts/actions_evidence.py list --limit 10
+python scripts/actions_evidence.py show 49028297930 --steps
+python scripts/actions_evidence.py show 49028297930 --logs --artifacts
+python scripts/actions_evidence.py deployments
+python scripts/actions_evidence.py verify 49028297930
+```
+
+`show` prints the run, jobs, steps, failed steps and artifacts. `--logs`
+downloads the run logs and prints the tail of each failed step (or the job log
+when GitHub omits per-step files); `--artifacts` downloads any uploaded
+artifacts. Both use a temporary directory unless a directory is supplied. Do
+not commit downloaded logs or artifacts. Expired artifacts are skipped and a
+failed artifact download is reported without blocking the remaining downloads. `verify` compares the run commit, the
+production branch head and the latest production deployment, and exits non-zero
+when those delivery records disagree. It also reports the local checkout HEAD
+and whether that checkout is dirty, without treating a feature branch that has
+not been merged as a delivery failure. `deployments` shows the production
+deployment history and current branch head.
+
+The helper reads `GH_TOKEN` or `GITHUB_TOKEN` from the environment and never
+prints or stores the credential. It fails before making a request when no token
+is present. The token is injected through the coding platform's encrypted
+environment settings; it must never be committed, written to `.env`, or passed
+on the command line. Required permissions are Actions: read (runs, logs,
+artifacts), Contents: read (commits), Deployments: read (history) and Metadata:
+read (mandatory). Re-running a workflow (`gh run rerun RUN_ID`) additionally
+requires Actions: write; only do that after diagnosing the failure, because
+re-running `deploy.yml` performs a production deployment.
+
 Manual redeploy of the current production branch:
 
 ```bash

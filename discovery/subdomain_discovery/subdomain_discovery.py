@@ -318,6 +318,49 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
     }
 
 
+async def discover_working_subdomains(domain, labels=None, probe=None):
+    """Validate a small, conventional label set for one submitted host.
+
+    The host scanner uses this instead of the wider discovery command: it
+    checks a bounded set of conventional names and returns every candidate
+    with its real status.  Only names that answered on HTTP or HTTPS are
+    ``LIVE``; a DNS answer alone stays ``UNVERIFIED``.
+    """
+    domain = normalise_host(domain)
+    result = {
+        "domain": domain,
+        "candidates": [],
+        "confirmed": [],
+        "unverified": [],
+        "unresolved": [],
+        "unavailable": [],
+    }
+    if not domain or "." not in domain:
+        return result
+    candidates = candidate_hostnames(
+        domain,
+        labels=labels if labels is not None else DEFAULT_LABELS,
+        infra_labels=[],
+    )
+    # The submitted host itself is the scan target, not a discovery finding.
+    candidates.pop(domain, None)
+    if not candidates:
+        return result
+    results = await asyncio.gather(*(
+        validate_candidate(candidate["host"], probe)
+        for candidate in candidates.values()
+    ))
+    for candidate in candidates.values():
+        candidate.setdefault("status", UNVERIFIED)
+    for item in results:
+        candidates[item["host"]].update(item)
+    result["candidates"] = sorted(
+        candidates.values(),
+        key=lambda c: (STATUSES.index(c.get("status", UNRESOLVED)), c["host"]),
+    )
+    return _summarise(result)
+
+
 def _summarise(result):
     """Recompute the status lists of a discovery result after an update."""
     ordered = sorted(

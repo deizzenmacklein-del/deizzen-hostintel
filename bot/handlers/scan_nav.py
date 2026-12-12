@@ -5,6 +5,8 @@ overview generated from real findings, grouped technical categories, coverage,
 and only then supporting details.  Every line is plain text in the grammar of
 ``bot.ui.design``; ``bot.ui.formatting`` adds the Telegram hierarchy.
 """
+import ipaddress
+
 from bot.ui import design
 from bot.ui.design import field, note, bullet, category, GLYPH
 from bot.ui.subdomain_view import subdomain_section
@@ -54,27 +56,26 @@ def _reverse_dns(scan):
 
 
 def _dnssec_line(scan):
-    """One DNSSEC line: the real status, or a clear reason why it is absent."""
-    from intelligence.dns.dnssec import format_dnssec_lines
+    """One DNSSEC line with the real status and the reason it was reached."""
     ds = (scan.get("dns") or {}).get("dnssec") or scan.get("dnssec")
     if not ds:
         return "DNSSEC: not assessed in this scan"
     status = str(ds.get("status") or "").strip()
     if not status:
         return "DNSSEC: no status returned"
-    if "VALIDATED" in status.upper() and "NOT" not in status.upper():
+    upper = status.upper()
+    if "VALIDATED" in upper and "NOT" not in upper:
         word = "DNSSEC: VALIDATED"
-    elif "NOT ENABLED" in status.upper():
+    elif "NOT ENABLED" in upper:
         word = "DNSSEC: NOT ENABLED"
-    elif "FAILED" in status.upper() or "SIGNED BUT NOT VALIDATED" in status.upper():
+    elif "FAILED" in upper or "SIGNED BUT NOT VALIDATED" in upper:
         word = f"DNSSEC: INVALID ({status})"
     else:
-        word = f"DNSSEC: {status}"
-    details = [r for r in format_dnssec_lines(ds, indent="") if r.strip()]
-    extra = ""
-    if len(details) > 1:
-        extra = "" + details[1].split("  ", 1)[-1]
-    return word + (f" · {extra}" if extra else "")
+        word = status if upper.startswith("DNSSEC") else f"DNSSEC: {status}"
+    reason = str(ds.get("reason") or "").strip()
+    if reason:
+        word += f" · {reason}"
+    return word
 
 
 def _coverage_lines(scan):
@@ -187,18 +188,48 @@ def exec_summary(scan):
     return _host_summary(scan)
 
 
+def _report_signature(title, meta=None):
+    """One real bold heading, followed by a quiet observation line."""
+    lines = [design.BRAND, design.RULE, str(title or "").strip().upper()]
+    if meta:
+        lines.append(design.note(meta))
+    return lines
+
+
+def _is_ip_target(scan):
+    try:
+        ipaddress.ip_address(str(scan.get("host") or scan.get("target") or "").strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
+def _dns_record_text(record):
+    values = (record or {}).get("values") or []
+    if not values:
+        return None
+    text = ", ".join(str(value) for value in values)
+    if record.get("ttl") is not None:
+        text += f" · TTL {record['ttl']}"
+    return text
+
+
 def _host_summary(scan):
+    from intelligence.ip_intelligence.ip_intel import (
+        format_country, format_hosting, split_asn,
+    )
     http = scan.get("http") or {}
     ipi = scan.get("ip_intel") or {}
     cdn = scan.get("cdn") or {}
     st = scan.get("server_tech") or {}
     dns = scan.get("dns") or {}
-    lines = design.signature(
-        "DEIZZEN HOST INTELLIGENCE REPORT",
-        meta=f"{scan.get('host') or scan.get('target') or 'target'} · {scan.get('timestamp') or 'time not recorded'}",
+    lines = _report_signature(
+        "HOST INTELLIGENCE REPORT",
+        meta=f"TARGET {scan.get('host') or scan.get('target') or 'unknown'} · {scan.get('timestamp') or 'time not recorded'}",
     )
     lines.append("")
 
+    # Network and hosting intelligence, only from values this scan observed.
     network_fields = []
     a = (dns.get("A") or {}).get("values")
     aaaa = (dns.get("AAAA") or {}).get("values")
@@ -206,37 +237,73 @@ def _host_summary(scan):
         network_fields.append(field("🌐 IPv4", a))
     if _present(aaaa):
         network_fields.append(field("🌐 IPv6", aaaa))
-    hosting = ipi.get("hosting") or ipi.get("isp")
+    if not _present(a) and not _present(aaaa) and _present(scan.get("ip")):
+        network_fields.append(field("📍 Resolved IP", scan.get("ip")))
+    hosting = format_hosting(ipi)
     if _present(hosting):
         network_fields.append(field("🏢 Hosting provider", hosting))
+    asn, asn_org = split_asn(ipi.get("asn"))
+    if _present(asn):
+        network_fields.append(field("🆔 ASN", asn))
     if _present(ipi.get("org")):
         network_fields.append(field("🏢 Organization", ipi.get("org")))
-    if _present(ipi.get("asn")):
-        network_fields.append(field("🆔 ASN", ipi.get("asn")))
-    if _present(ipi.get("country")):
-        network_fields.append(field("📍 Country", ipi.get("country")))
+    elif _present(asn_org):
+        network_fields.append(field("🏢 Organization", asn_org))
+    country = format_country(ipi.get("country"))
+    if _present(country):
+        network_fields.append(field("📍 Country", country))
+    if _present(ipi.get("city")) or _present(ipi.get("region")):
+        place = " · ".join(str(x) for x in (ipi.get("city"), ipi.get("region")) if _present(x))
+        network_fields.append(field("🗺️ Location", place))
     if _present(_reverse_dns(scan)):
         network_fields.append(field("📡 Reverse DNS", _reverse_dns(scan)))
-    network_fields.append(field("☁️ CDN / proxy", cdn.get("provider") or "Not detected"))
+    provider = cdn.get("provider")
+    if _present(provider):
+        network_fields.append(field(
+            "☁️ CDN / proxy",
+            f"{str(provider).title()} · {cdn.get('classification') or design.DETECTED}",
+        ))
+    elif http.get("http_status") is not None or http.get("https_status") is not None:
+        network_fields.append(field("☁️ CDN / proxy", "Not detected"))
     if http.get("http_status") is not None:
         network_fields.append(field("🚀 HTTP status", http.get("http_status")))
     if http.get("https_status") is not None:
         network_fields.append(field("🔒 HTTPS status", http.get("https_status")))
-    network_fields.append(field(
-        "🔄 HTTP to HTTPS", "YES" if http.get("http_to_https_redirect") else "NO",
-    ))
-    if scan.get("tls_version") or scan.get("certificate_status"):
+    if http.get("http_status") is not None or http.get("https_status") is not None:
         network_fields.append(field(
-            "🔒 TLS",
-            " · ".join(str(x) for x in (scan.get("tls_version"), scan.get("certificate_status")) if x),
+            "🔄 HTTP to HTTPS", "YES" if http.get("http_to_https_redirect") else "NO",
         ))
-    sh = http.get("security_headers") or {}
-    if _present(sh.get("present")):
-        network_fields.append(field("Security headers present", sh.get("present")))
-    if _present(sh.get("missing")):
-        network_fields.append(field("Security headers missing", sh.get("missing")))
+    if _present(scan.get("tls_version")):
+        network_fields.append(field("🔒 TLS version", scan.get("tls_version")))
+    certificate = scan.get("certificate_status")
+    expires = scan.get("cert_not_after")
+    if _present(certificate) or _present(expires):
+        cert_text = certificate or "CERTIFICATE OBSERVED"
+        if _present(expires):
+            cert_text += f" · expires {expires}"
+        days = scan.get("cert_remaining_days")
+        if days is not None:
+            cert_text += f" ({days} days remaining)"
+        network_fields.append(field("📅 Certificate", cert_text))
+    if _present(scan.get("sni")):
+        network_fields.append(field("🔐 SNI", scan.get("sni")))
     network_fields.append(field("Status", host_state_line(scan)))
     lines.extend(_block(GLYPH["network"], "Network Intelligence", network_fields))
+
+    # DNS records other than the addresses already shown above.  An IP
+    # target has no domain records, so it is not reported as NXDOMAIN noise.
+    dns_fields = []
+    if _is_ip_target(scan):
+        dns_fields.append(field("📡 DNS records", "Not applicable to an IP target"))
+    else:
+        for rtype in ("CNAME", "MX", "NS", "TXT", "SOA", "CAA"):
+            record = dns.get(rtype) or {}
+            text = _dns_record_text(record)
+            if _present(text):
+                dns_fields.append(field(f"📡 {rtype}", text))
+            elif record.get("error") and str(record.get("error")) not in ("NO_ANSWER",):
+                dns_fields.append(field(f"📡 {rtype}", f"Not available ({record.get('error')})"))
+    lines.extend(_block(GLYPH["dns"], "DNS Intelligence", dns_fields))
 
     tech_fields = []
     if http.get("server_header"):
@@ -252,11 +319,39 @@ def _host_summary(scan):
         tech_fields.append(field("🖥️ OS indicator", scan.get("os_indicator")))
     lines.extend(_block(GLYPH["tech"], "Technology Intelligence", tech_fields))
 
+    # Only tested ports are shown.  No port is described as open without a
+    # successful TCP observation in this scan.
+    ports = scan.get("ports")
+    if isinstance(ports, list) and ports:
+        port_fields = []
+        open_ports = [
+            str(row.get("port")) for row in ports
+            if isinstance(row, dict) and row.get("status") == "OPEN"
+        ]
+        port_fields.append(field("🔌 Tested", len(ports)))
+        port_fields.append(field("🟢 Open", ", ".join(open_ports) if open_ports else "None"))
+        for row in sorted(ports, key=lambda item: item.get("port", 0)):
+            service = row.get("service") or "not identified"
+            product = " ".join(
+                str(x) for x in (row.get("product"), row.get("version")) if x
+            ).strip()
+            if product:
+                service += f" · {product}"
+            port_fields.append(field(
+                f"Port {row.get('port')}/{row.get('transport') or 'TCP'}",
+                f"{row.get('status') or design.UNKNOWN} · {service}",
+            ))
+        lines.extend(_block(GLYPH["ports"], "Port & Service Intelligence", port_fields))
+    elif isinstance(ports, dict) and ports.get("error"):
+        lines.extend(_block(GLYPH["ports"], "Port & Service Intelligence", [
+            field("Port check", f"FAILED · {ports.get('error')}"),
+        ]))
+
     lines.append(_dnssec_line(scan))
     lines.extend(_coverage_lines(scan))
 
-    # Concise discovery section: real names with their checked status only.
-    subdomain_lines = subdomain_section(scan.get("subdomains"), limit=6)
+    # Only names proven to answer in this scan are presented as working.
+    subdomain_lines = subdomain_section(scan.get("subdomains"), limit=6, live_only=True)
     if subdomain_lines:
         lines.append("")
         lines.extend(subdomain_lines)
@@ -365,6 +460,13 @@ def section_text(scan, section):
 
     if section == "dns":
         lines = [category(GLYPH["dns"], "DNS & Domain Details")]
+        if _is_ip_target(scan):
+            lines.append(field("Target type", "IP address"))
+            lines.append(field("DNS records", "Not applicable to an IP target"))
+            lines.append(field("Reverse DNS", _reverse_dns(scan)))
+            lines.append("")
+            lines.append(note("Choose a domain name to inspect DNS records and DNSSEC."))
+            return "\n".join(lines)
         for rtype in ("A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA"):
             record = dns.get(rtype, {})
             value = record.get("values")
@@ -465,24 +567,33 @@ def section_text(scan, section):
         return "\n".join(lines)
 
     if section == "ip":
+        from intelligence.ip_intelligence.ip_intel import (
+            format_country, format_hosting, split_asn,
+        )
         lines = [category(GLYPH["ip"], "IP & Network Intelligence")]
         lines.append(field("IP", scan.get("ip")))
         if ipi.get("observed_at"):
             lines.append(field("Observed at", ipi.get("observed_at")))
         cls = ipi.get("classification") or {}
-        if cls:
-            if isinstance(cls, dict):
-                for key, value in list(cls.items())[:6]:
-                    lines.append(field(key.replace("_", " "), value))
-            else:
-                lines.append(field("Classification", cls))
-        lines.append(field("Country", ipi.get("country")))
+        if isinstance(cls, dict) and cls:
+            if cls.get("public") is True:
+                lines.append(field("Scope", "Public address"))
+            elif cls.get("public") is False:
+                lines.append(field("Scope", "Private or reserved address"))
+            if cls.get("version"):
+                lines.append(field("IP version", f"IPv{cls.get('version')}"))
+        elif cls:
+            lines.append(field("Classification", cls))
+        lines.append(field("Country", format_country(ipi.get("country"))))
         lines.append(field("Region", ipi.get("region")))
         lines.append(field("City", ipi.get("city")))
         lines.append(field("ISP", ipi.get("isp")))
         lines.append(field("Organisation", ipi.get("org")))
-        lines.append(field("ASN", ipi.get("asn")))
-        lines.append(field("Hosting", ipi.get("hosting")))
+        asn, asn_org = split_asn(ipi.get("asn"))
+        lines.append(field("ASN", asn))
+        if not ipi.get("org") and asn_org:
+            lines.append(field("ASN organisation", asn_org))
+        lines.append(field("Hosting", format_hosting(ipi)))
         lines.append(field("Reverse DNS", _reverse_dns(scan)))
         rdap = ipi.get("rdap") or {}
         if rdap:
@@ -526,11 +637,6 @@ def section_text(scan, section):
         lines.append(field("HTTP to HTTPS", design.flag(http.get("http_to_https_redirect"))))
         lines.append(field("Compression", http.get("compression")))
         lines.append(field("Cache", http.get("cache_headers")))
-        sh = http.get("security_headers", {}) or {}
-        lines.append("")
-        lines.append(category(GLYPH["security"], "Security Headers"))
-        lines.append(field("Present", sh.get("present")))
-        lines.append(field("Missing", sh.get("missing")))
         lines.append("")
         lines.append(category(GLYPH["evidence"], "Supporting Details"))
         lines.append(field("Cookies", http.get("cookies")))
@@ -564,10 +670,28 @@ def section_text(scan, section):
                 lines.append("")
                 lines.append(design.warning(f"Certificate error: {scan.get('certificate_error')}"))
             return "\n".join(lines)
+        if scan.get("tls_version") or scan.get("certificate_status"):
+            lines = [category(GLYPH["tls"], "TLS & Certificates")]
+            lines.append(field("SNI", scan.get("sni") or design.NOT_TESTED))
+            lines.append(field("TLS version", scan.get("tls_version")))
+            lines.append(field("Cipher", scan.get("cipher")))
+            lines.append(field("Certificate", scan.get("certificate_status")))
+            lines.append(field("Issuer", scan.get("cert_issuer")))
+            lines.append(field("Subject", scan.get("cert_subject")))
+            lines.append(field("Valid from", scan.get("cert_not_before")))
+            lines.append(field("Expires", scan.get("cert_not_after")))
+            lines.append(field("Remaining days", scan.get("cert_remaining_days")))
+            sans = scan.get("cert_san")
+            if _present(sans):
+                lines.append(field("SANs", sans))
+            lines.append("")
+            lines.append(note("Certificate validity comes from the verified TLS handshake."))
+            return "\n".join(lines)
         lines = [category(GLYPH["tls"], "TLS & Certificates")]
         lines.append(design.evidence(
-            design.NOT_TESTED, "TLS details are available with the SNI Analyzer.",
+            design.NOT_TESTED, "No TLS handshake was established for this host.",
         ))
+        lines.append(note("Use the SNI Analyzer for a dedicated TLS inspection."))
         return "\n".join(lines)
 
     if section == "security":
@@ -577,11 +701,8 @@ def section_text(scan, section):
         prov = scan.get("providers")
         if prov:
             lines.append(field("Provider results", prov))
-        sh = http.get("security_headers", {}) or {}
-        lines.append(field("Headers present", sh.get("present")))
-        lines.append(field("Headers missing", sh.get("missing")))
         lines.append("")
-        lines.append(note("A missing header is an observation, not a confirmed vulnerability."))
+        lines.append(note("Security analysis is limited to the checks shown here."))
         return "\n".join(lines)
 
     if section == "cdn":
@@ -601,11 +722,17 @@ def section_text(scan, section):
         return "\n".join(lines)
 
     if section == "related":
-        lines = [category(GLYPH["network"], "Related Hosts")]
+        subdomains = scan.get("subdomains")
+        if isinstance(subdomains, dict) and subdomains.get("candidates"):
+            lines = subdomain_section(subdomains, limit=20, live_only=True)
+            lines.append("")
+            lines.append(note("Only names that answered on HTTP or HTTPS are listed."))
+            return "\n".join(lines)
+        lines = [category(GLYPH["network"], "Subdomain Discovery")]
         lines.append(design.evidence(
-            design.NOT_TESTED, "Related hosts are not part of this scan.",
+            design.NOT_TESTED, "No working subdomains were verified in this scan.",
         ))
-        lines.append(note("Use Host Discovery for subdomain and related host intelligence."))
+        lines.append(note("Use Host Discovery for the wider subdomain report."))
         return "\n".join(lines)
 
     if section == "ports":

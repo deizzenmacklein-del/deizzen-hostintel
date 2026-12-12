@@ -57,7 +57,6 @@ GLYPH = {
     "unknown": "⚪",
     "cancel": "🛑",
     "scan": "🔄",
-    "ask": "🤷",
     "done": "✅",
     "denied": "⛔",
 }
@@ -148,7 +147,7 @@ def category(emoji, title):
     key = str(title or "").strip().upper()
     mark = str(emoji).strip() if emoji else ""
     known = TITLE_GLYPH.get(key)
-    if known and (mark in PLACEHOLDER_MARKS or mark == GLYPH["ask"]):
+    if known and mark in PLACEHOLDER_MARKS:
         mark = known
     elif mark in PLACEHOLDER_MARKS:
         mark = DEFAULT_CATEGORY_GLYPH

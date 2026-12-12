@@ -1,0 +1,266 @@
+"""Host report, menu hierarchy and live-check wiring."""
+from unittest.mock import AsyncMock
+
+from bot.handlers.scan_nav import exec_summary
+from bot.handlers.scan_run import scan_options
+from bot.keyboards.admin_kb import admin_full_menu, admin_main_menu
+from bot.keyboards.user_kb import full_user_menu, user_main_menu
+from bot.ui import design
+from bot.ui.formatting import render
+from scanner.host_scanner.host_scanner import format_host_report, scan_host
+
+
+def _callbacks(markup):
+    return [
+        button.callback_data
+        for row in markup.inline_keyboard
+        for button in row
+    ]
+
+
+def test_notifications_live_in_the_full_menu_only():
+    for main, full in (
+        (user_main_menu(), full_user_menu()),
+        (admin_main_menu(), admin_full_menu()),
+    ):
+        assert "notif:MENU" not in _callbacks(main)
+        assert "notif:MENU" in _callbacks(full)
+
+
+def test_automatic_scan_includes_ports_and_subdomains():
+    auto = scan_options("auto", [])
+    assert auto["ports"] is True
+    assert auto["subdomains"] is True
+    custom = scan_options("custom", ["dns"])
+    assert custom["ports"] is False
+    assert custom["subdomains"] is False
+    selected = scan_options("custom", ["ports", "subdomains"])
+    assert selected["ports"] is True
+    assert selected["subdomains"] is True
+
+
+def _scan(**extra):
+    scan = {
+        "target": "example.com",
+        "host": "example.com",
+        "timestamp": "2026-12-12T00:00:00Z",
+        "status": "SUCCESS",
+        "ip": "93.184.216.34",
+        "dns": {
+            "A": {"values": ["93.184.216.34"], "ttl": 300, "error": None},
+            "AAAA": {"values": [], "ttl": None, "error": "NO_ANSWER"},
+            "MX": {"values": ["10 mail.example.com"], "ttl": 300, "error": None},
+            "NS": {"values": ["ns1.example.com"], "ttl": 300, "error": None},
+            "TXT": {"values": ["v=spf1 -all"], "ttl": 300, "error": None},
+            "dnssec": {"status": "DNSSEC NOT ENABLED", "reason": "no DNSKEY and no DS"},
+        },
+        "ip_intel": {
+            "asn": "AS13335 Cloudflare, Inc.",
+            "org": "Cloudflare, Inc.",
+            "isp": "Cloudflare, Inc.",
+            "country": "United States",
+            "hosting": True,
+        },
+        "http": {
+            "http_status": 200,
+            "https_status": 200,
+            "final_url": "https://example.com/",
+            "server_header": "cloudflare",
+            "headers": {},
+            "security_headers": {"present": ["x-frame-options"], "missing": ["csp"]},
+            "errors": [],
+        },
+        "tls_version": "TLSv1.3",
+        "cipher": "TLS_AES_128_GCM_SHA256",
+        "certificate_status": "CERTIFICATE VALID",
+        "cert_not_after": "Feb 22 23:53:08 2027 GMT",
+        "cert_remaining_days": 72,
+        "cert_issuer": "Test CA",
+        "sni": "example.com",
+        "cdn": {"provider": "cloudflare", "classification": "CONFIRMED", "evidence": []},
+        "server_tech": {"technologies": ["Cloudflare"], "confidence": "HIGH"},
+        "ports": [
+            {"port": 80, "transport": "TCP", "status": "OPEN", "service": "HTTP",
+             "port_hint": "HTTP", "product": None, "version": None},
+            {"port": 443, "transport": "TCP", "status": "OPEN", "service": "HTTPS",
+             "port_hint": "HTTPS", "product": None, "version": None},
+            {"port": 22, "transport": "TCP", "status": "TIMEOUT", "service": None,
+             "port_hint": "SSH", "product": None, "version": None},
+        ],
+        "subdomains": {
+            "candidates": [
+                {"host": "www.example.com", "status": "LIVE"},
+                {"host": "api.example.com", "status": "UNVERIFIED"},
+            ],
+            "confirmed": ["www.example.com"],
+        },
+        "coverage": {"dns": "COMPLETED", "http": "COMPLETED"},
+        "errors": [],
+    }
+    scan.update(extra)
+    return scan
+
+
+def test_host_report_has_one_bold_heading_and_no_security_header_fields():
+    markup = render(exec_summary(_scan()))
+    assert "<b>HOST INTELLIGENCE REPORT</b>" in markup
+    assert "SECURITY HEADERS" not in design.unstyle(markup).upper()
+    assert "HEADERS PRESENT" not in design.unstyle(markup).upper()
+    assert "HEADERS MISSING" not in design.unstyle(markup).upper()
+
+
+def test_host_report_formats_asn_hosting_country_and_tls():
+    text = exec_summary(_scan())
+    assert "ASN: AS13335" in text
+    assert "AS13335 Cloudflare, Inc." not in text
+    assert "HOSTING PROVIDER: Cloudflare, Inc. · hosting / datacenter" in text
+    assert "COUNTRY: United States" in text
+    assert "TLS VERSION: TLSv1.3" in text
+    assert "CERTIFICATE: CERTIFICATE VALID" in text
+    assert "SNI: example.com" in text
+    assert "expires Feb 22 23:53:08 2027 GMT" in text
+
+
+def test_host_report_lists_ports_and_only_verified_subdomains():
+    text = exec_summary(_scan())
+    assert "PORT 80/TCP: OPEN" in design.unstyle(text)
+    assert "PORT 443/TCP: OPEN" in design.unstyle(text)
+    assert "PORT 22/TCP: TIMEOUT" in design.unstyle(text)
+    assert "www.example.com — LIVE" in text
+    assert "api.example.com" not in text
+    assert "DNSSEC: NOT ENABLED · no DNSKEY and no DS" in text
+
+
+def test_detailed_report_uses_the_same_honest_fields():
+    report = format_host_report(_scan())
+    assert "HOST INTELLIGENCE REPORT" in report
+    assert "SNI: example.com" in report
+    assert "Valid until: Feb 22 23:53:08 2027 GMT" in report
+    assert "https://example.com/" in report
+    assert "www.example.com (LIVE)" in report
+    assert "api.example.com" not in report
+    assert "PART 10: PORT & SERVICE RESULTS" in report
+    assert "Security headers" not in report
+
+
+async def test_scan_host_collects_ports_and_verified_subdomains(monkeypatch):
+    import scanner.host_scanner.host_scanner as hs
+    import discovery.subdomain_discovery.subdomain_discovery as sd
+    import scanner.port_scanner.port_scanner as ps
+
+    def fake_dns(host, cancel_check=None):
+        return {
+            "A": {"values": ["93.184.216.34"], "ttl": 300, "error": None},
+            "AAAA": {"values": [], "ttl": None, "error": "NO_ANSWER"},
+            "MX": {"values": [], "ttl": None, "error": "NO_ANSWER"},
+            "NS": {"values": [], "ttl": None, "error": "NO_ANSWER"},
+            "TXT": {"values": [], "ttl": None, "error": "NO_ANSWER"},
+            "CNAME": {"values": [], "ttl": None, "error": "NO_ANSWER"},
+            "SOA": {"values": [], "ttl": None, "error": "NO_ANSWER"},
+            "CAA": {"values": [], "ttl": None, "error": "NO_ANSWER"},
+            "PTR": {"values": [], "error": "NO_IPS"},
+            "dnssec": {"status": "DNSSEC NOT ENABLED", "reason": "no DNSKEY and no DS"},
+        }
+
+    async def fake_http(host, target, url):
+        return {
+            "http_status": 200, "https_status": 200,
+            "final_url": "https://example.com/", "headers": {"server": "nginx"},
+            "server_header": "nginx", "tls_version": "TLSv1.3",
+            "certificate_status": "CERTIFICATE VALID",
+            "cert_not_after": "Feb 22 23:53:08 2027 GMT",
+            "cert_remaining_days": 72, "errors": [],
+        }
+
+    async def fake_ip(ip):
+        return {"country": "US", "isp": "Test ISP", "org": "Test Org",
+                "asn": "AS1 Test Org", "hosting": True}
+
+    async def fake_ports(host, ports=None, **kwargs):
+        return [
+            {"port": port, "transport": "TCP", "status": "OPEN",
+             "service": "HTTPS" if port == 443 else "HTTP",
+             "port_hint": None, "product": None, "version": None}
+            for port in ports
+        ]
+
+    async def fake_subdomains(host, labels=None, probe=None):
+        return {
+            "domain": host,
+            "candidates": [{"host": "www.example.com", "status": "LIVE"}],
+            "confirmed": ["www.example.com"],
+            "unverified": [], "unresolved": [], "unavailable": [],
+        }
+
+    monkeypatch.setattr(hs, "dns_full", fake_dns)
+    monkeypatch.setattr(hs, "http_analyze", fake_http)
+    monkeypatch.setattr(hs, "domain_registration", AsyncMock(return_value={}))
+    monkeypatch.setattr("intelligence.ip_intelligence.ip_intel.ip_lookup_basic", fake_ip)
+    monkeypatch.setattr("intelligence.ip_intelligence.ip_intel.rdap_lookup", AsyncMock(return_value={}))
+    monkeypatch.setattr(ps, "scan_ports", fake_ports)
+    monkeypatch.setattr(sd, "discover_working_subdomains", fake_subdomains)
+
+    scan = await scan_host(
+        "example.com", options={"ports": True, "subdomains": True},
+    )
+    assert [p["port"] for p in scan["ports"]] == [80, 443, 22]
+    assert scan["subdomains"]["confirmed"] == ["www.example.com"]
+    assert scan["sni"] == "example.com"
+    assert scan["tls_version"] == "TLSv1.3"
+
+
+def test_ip_formatting_helpers_are_honest():
+    from intelligence.ip_intelligence.ip_intel import (
+        format_asn, format_country, format_hosting, split_asn,
+    )
+    assert split_asn("AS13335 Cloudflare, Inc.") == ("AS13335", "Cloudflare, Inc.")
+    assert format_asn("13335") == "AS13335"
+    assert format_asn("not-an-asn") == "not-an-asn"
+    assert format_country("us") == "US"
+    assert format_hosting({"isp": "Test ISP", "hosting": True}) == "Test ISP · hosting / datacenter"
+    assert format_hosting({"hosting": True}) == "hosting / datacenter"
+    assert format_hosting({}) is None
+
+
+async def test_working_subdomain_discovery_marks_only_answered_names_live(monkeypatch):
+    import discovery.subdomain_discovery.subdomain_discovery as sd
+
+    def fake_dns(host, types=("A", "AAAA")):
+        if host == "www.example.com":
+            return ["203.0.113.10"], None
+        if host == "api.example.com":
+            return ["203.0.113.11"], None
+        return [], "nxdomain"
+
+    async def fake_probe(host):
+        return host == "www.example.com"
+
+    monkeypatch.setattr(sd, "dns_lookup", fake_dns)
+    result = await sd.discover_working_subdomains(
+        "example.com", labels=["www", "api", "mail"], probe=fake_probe,
+    )
+    assert result["confirmed"] == ["www.example.com"]
+    assert "api.example.com" in result["unverified"]
+    statuses = {row["host"]: row["status"] for row in result["candidates"]}
+    assert statuses["www.example.com"] == "LIVE"
+    assert statuses["api.example.com"] == "UNVERIFIED"
+    assert statuses["mail.example.com"] == "UNRESOLVED"
+
+
+def test_tls_section_shows_the_host_scan_handshake():
+    from bot.handlers.scan_nav import section_text
+    text = section_text(_scan(), "tls")
+    assert "SNI: example.com" in text
+    assert "TLS VERSION: TLSv1.3" in text
+    assert "CERTIFICATE: CERTIFICATE VALID" in text
+    assert "EXPIRES: Feb 22 23:53:08 2027 GMT" in text
+    assert "REMAINING DAYS: 72" in text
+
+
+def test_http_section_no_longer_shows_security_header_lists():
+    from bot.handlers.scan_nav import section_text
+    text = section_text(_scan(), "http")
+    assert "SECURITY HEADERS" not in design.unstyle(text).upper()
+    assert "HEADERS PRESENT" not in design.unstyle(text).upper()
+    assert "HEADERS MISSING" not in design.unstyle(text).upper()
+    assert "https://example.com/" in text

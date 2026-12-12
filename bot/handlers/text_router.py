@@ -24,9 +24,9 @@ async def text_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if not context.user_data.get("scan_mode"):
         lines = [
-            design.category(design.GLYPH["ask"], "No Target Yet"), "",
-            design.note(f"{design.GLYPH['ask']} What would you like to scan?"),
-            design.note("🔎 Enter a domain, hostname or IP address."),
+            design.category(design.GLYPH["scan"], "Host Scanner"), "",
+            design.note("Open Host Scanner and choose a scan mode first."),
+            design.note("🔎 Then send a domain, hostname, URL or IP address."),
             design.field("Example", "example.com"),
         ]
         await update.message.reply_text(

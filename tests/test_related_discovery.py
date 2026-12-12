@@ -197,7 +197,9 @@ def test_host_intelligence_report_carries_the_section():
     # field labels carry a contextual glyph, not a bare word
     assert "🌐 IPV4:" in text
     assert "🖥️ SERVER:" in text
-    assert "proxybackup.ispledger.com — UNVERIFIED" in text
+    # The host report lists only names that actually answered.
+    assert "proxybackup.ispledger.com" not in text
+    assert "2 checked · 1 verified working" in text
 
 
 def test_host_intelligence_report_omits_the_section_without_discovery():

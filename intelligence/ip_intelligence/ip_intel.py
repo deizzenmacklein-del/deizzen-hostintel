@@ -3,9 +3,62 @@
 Provides IP geolocation, network ownership, ASN, RDAP prefix/abuse
 contact, reverse DNS and public/private classification.
 """
+import re
 import httpx
 import ipaddress
 from config.settings import Config
+
+
+_ASN_RE = re.compile(r"^AS\s*([0-9]+)\s*(.*)$", re.IGNORECASE)
+
+
+def split_asn(value):
+    """Split an ip-api style ASN into ``(AS number, organization)``.
+
+    ``AS13335 Cloudflare, Inc.`` becomes ``("AS13335", "Cloudflare, Inc.")``.
+    A bare number gains the ``AS`` prefix; an unexpected value is returned
+    unchanged so no information is invented.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return None, None
+    match = _ASN_RE.match(text)
+    if match:
+        return f"AS{int(match.group(1))}", match.group(2).strip() or None
+    if text.isdigit():
+        return f"AS{int(text)}", None
+    return text, None
+
+
+def format_asn(value):
+    """The ASN number only, or the original value when it is not an ASN."""
+    return split_asn(value)[0]
+
+
+def format_hosting(ip_info):
+    """A human hosting line, never a bare boolean from the provider."""
+    info = ip_info or {}
+    isp = str(info.get("isp") or "").strip()
+    org = str(info.get("org") or "").strip()
+    parts = []
+    if isp:
+        parts.append(isp)
+    if org and org != isp:
+        parts.append(org)
+    hosting = info.get("hosting")
+    if hosting is True:
+        parts.append("hosting / datacenter")
+    elif hosting is False and not parts:
+        parts.append("not marked as hosting")
+    return " · ".join(parts) or None
+
+
+def format_country(value):
+    """Country name as returned, with a two-letter code kept uppercase."""
+    text = str(value or "").strip()
+    if len(text) == 2 and text.isalpha():
+        return text.upper()
+    return text or None
 
 
 def classify_ip(ip):

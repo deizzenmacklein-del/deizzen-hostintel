@@ -14,7 +14,8 @@ Status legend: DONE / PARTIAL / NOT IMPLEMENTED.
 - Audit logging: DONE (basic)
 - Rate limiting: DONE (basic)
 - SSRF protection: DONE
-- Host Scanner: DONE (real checks; expanded HTTP/TLS-ready intelligence, timings, security headers, cookies, metadata)
+- Host Scanner: DONE (real DNS, HTTP/HTTPS, TLS/SNI, CDN, ports 80/443/22 and verified subdomains; timings, cookies, metadata)
+- Host Intelligence Report: DONE (bold heading, DNSSEC reason, TLS certificate validity/expiry, ASN/country formatting, honest unavailable states)
 - SNI Analyzer: DONE (real TLS; expanded cert parsing, ALPN, endpoints, controlled comparisons)
 - WebSocket Tester: DONE (real handshake)
 - Host Discovery: PARTIAL (page extraction, crt.sh, DNS, recursive; full investigation limited)

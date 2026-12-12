@@ -26,7 +26,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False):
     if kind == "SNI_SCAN":
         rows = [
             [
-                InlineKeyboardButton("🔐 Certificate", callback_data=f"scanview:{job_id}:tls"),
+                InlineKeyboardButton("🔒 Certificate", callback_data=f"scanview:{job_id}:tls"),
                 InlineKeyboardButton("📊 Complete Report", callback_data=f"scanview:{job_id}:full"),
             ],
             [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
@@ -48,14 +48,14 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False):
     rows = [
         [
             InlineKeyboardButton("📡 DNS & Domain", callback_data=f"scanview:{job_id}:dns"),
-            InlineKeyboardButton("🌍 IP & Network", callback_data=f"scanview:{job_id}:ip"),
+            InlineKeyboardButton("📍 IP & Network", callback_data=f"scanview:{job_id}:ip"),
         ],
         [
             InlineKeyboardButton("🖥️ Server & Tech", callback_data=f"scanview:{job_id}:tech"),
-            InlineKeyboardButton("🌐 HTTP/HTTPS", callback_data=f"scanview:{job_id}:http"),
+            InlineKeyboardButton("🚀 HTTP/HTTPS", callback_data=f"scanview:{job_id}:http"),
         ],
         [
-            InlineKeyboardButton("🔐 TLS & Certs", callback_data=f"scanview:{job_id}:tls"),
+            InlineKeyboardButton("🔒 TLS & Certificate", callback_data=f"scanview:{job_id}:tls"),
             InlineKeyboardButton("🔏 DNSSEC", callback_data=f"scanview:{job_id}:dnssec"),
         ],
         [
@@ -67,7 +67,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False):
             InlineKeyboardButton("⚡ Performance", callback_data=f"scanview:{job_id}:perf"),
         ],
         [
-            InlineKeyboardButton("🔎 Related Hosts", callback_data=f"scanview:{job_id}:related"),
+            InlineKeyboardButton("🌐 Subdomains", callback_data=f"scanview:{job_id}:related"),
             InlineKeyboardButton("🔄 Rescan", callback_data=f"scanview:{job_id}:rescan"),
         ],
         [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
