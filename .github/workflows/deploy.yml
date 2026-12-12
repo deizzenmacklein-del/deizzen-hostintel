@@ -4,9 +4,12 @@ on:
   push:
     branches:
       - freebuff/aca499fa7a22c75412d6f4cf
+  # Manual redeploy, recovery or verification run from the production branch.
+  workflow_dispatch:
 
 permissions:
   contents: read
+  pull-requests: read
 
 # One production deployment at a time; later pushes queue — they never
 # cancel a deployment that is already running.
@@ -51,8 +54,8 @@ jobs:
     runs-on: ubuntu-latest
     # GitHub Environment: put this environment behind required reviewers in
     # repo Settings → Environments → production if you want a manual
-    # approval gate. With no reviewers configured it runs automatically,
-    # so the production path keeps working.
+    # approval gate. With no reviewers configured it runs automatically
+    # after the `deploy` label authorizes the merge.
     environment:
       name: production
       url: https://github.com/deizzenmacklein-del/deizzen-hostintel/actions/runs/${{ github.run_id }}
@@ -79,21 +82,83 @@ jobs:
             trap - EXIT
             bash "$APP_DIR/deploy.sh" ${{ github.sha }}
 
+      - name: Verify the live deployment
+        id: verify
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ secrets.DEPLOY_PORT }}
+          script_stop: true
+          script: |
+            set -e
+            APP_DIR=/opt/deizzen-hostintel
+            TMP_SCRIPT="$(mktemp /tmp/hostintel-verify.XXXXXX)"
+            trap 'rm -f "$TMP_SCRIPT"' EXIT
+            curl -fsSL "https://raw.githubusercontent.com/deizzenmacklein-del/deizzen-hostintel/${{ github.sha }}/scripts/verify_deploy.sh" -o "$TMP_SCRIPT"
+            test -s "$TMP_SCRIPT"
+            bash -n "$TMP_SCRIPT"
+            bash "$TMP_SCRIPT" "${{ github.sha }}"
+
+      - name: Roll back after failed verification
+        if: failure() && steps.verify.outcome == 'failure'
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ secrets.DEPLOY_PORT }}
+          script_stop: true
+          script: |
+            set -e
+            APP_DIR=/opt/deizzen-hostintel
+            TMP_SCRIPT="$(mktemp /tmp/hostintel-rollback.XXXXXX)"
+            trap 'rm -f "$TMP_SCRIPT"' EXIT
+            curl -fsSL "https://raw.githubusercontent.com/deizzenmacklein-del/deizzen-hostintel/${{ github.sha }}/scripts/rollback.sh" -o "$TMP_SCRIPT"
+            test -s "$TMP_SCRIPT"
+            bash -n "$TMP_SCRIPT"
+            bash "$TMP_SCRIPT"
+
       - name: Report deployment failure clearly
         if: failure()
         run: |
-          echo "::error::Production deployment FAILED for commit ${{ github.sha }}. The bot was not updated by this run; check the 'Deploy over SSH' step log above. Previous release remains in place unless scripts/deploy.sh already swapped it — see the VPS deploy log."
+          echo "::error::Production deployment FAILED for commit ${{ github.sha }}. If the deploy step failed, scripts/deploy.sh keeps the previous release when its own health check fails. If post-deploy verification failed, scripts/rollback.sh was attempted. Check the step logs; if the rollback also failed, production needs manual attention."
+          {
+            echo "### DEIZZEN HOSTINTEL deployment failed"
+            echo ""
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Destination branch: \`${{ github.ref_name }}\`"
+            echo "- Failed at (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "- Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "- Check the step logs. If scripts/rollback.sh also failed, production needs manual attention."
+          } >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
-      - name: Post-deploy production health check
+      - name: Write delivery report
         if: success()
         env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ github.sha }}
+          DESTINATION_BRANCH: ${{ github.ref_name }}
+          TRIGGER: ${{ github.event_name }}
         run: |
-          # We cannot print or reuse the SSH key here, so this check only
-          # confirms the workflow reached the end green. The real service
-          # health gate lives inside scripts/deploy.sh (backup + restart +
-          # process check). Kept as an explicit, visible final step.
-          echo "Deployment step succeeded for ${{ github.sha }}. Service health gate is inside scripts/deploy.sh."
+          set -euo pipefail
+          merge_status="$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA/pulls" \
+            --jq 'if length == 0 then "direct push (no pull request)" else .[0] | "pull request #\(.number) merged at \(.merged_at)" end' \
+            2>/dev/null || echo "not available")"
+          {
+            echo "### DEIZZEN HOSTINTEL deployment report"
+            echo ""
+            echo "| Item | Result |"
+            echo "| --- | --- |"
+            echo "| Commit | \`$COMMIT_SHA\` |"
+            echo "| Destination branch | \`$DESTINATION_BRANCH\` |"
+            echo "| Push status | \`$TRIGGER\` event received on the production branch |"
+            echo "| Merge status | $merge_status |"
+            echo "| Tests | passed before deployment |"
+            echo "| VPS deployment | succeeded |"
+            echo "| Live health check | passed (release matches commit, systemd active; deploy log gate passed) |"
+            echo "| Verified at (UTC) | $(date -u +%Y-%m-%dT%H:%M:%SZ) |"
+            echo "| Workflow run | $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID |"
+          } >> "$GITHUB_STEP_SUMMARY"
