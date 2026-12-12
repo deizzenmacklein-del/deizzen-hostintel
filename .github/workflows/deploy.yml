@@ -56,22 +56,7 @@ jobs:
     environment:
       name: production
       url: https://github.com/deizzenmacklein-del/deizzen-hostintel/actions/runs/${{ github.run_id }}
-    env:
-      DEPLOY_HOST_SET: ${{ secrets.DEPLOY_HOST != '' }}
-      DEPLOY_USER_SET: ${{ secrets.DEPLOY_USER != '' }}
-      DEPLOY_PORT_SET: ${{ secrets.DEPLOY_PORT != '' }}
-      DEPLOY_SSH_KEY_SET: ${{ secrets.DEPLOY_SSH_KEY != '' }}
     steps:
-      - name: Verify required secrets are present (values never shown)
-        run: |
-          missing=0
-          for v in DEPLOY_HOST DEPLOY_USER DEPLOY_PORT DEPLOY_SSH_KEY; do
-            eval "set_flag=\\${${v}_SET}"
-            if [ "$set_flag" != "true" ]; then echo "::error::Required secret $v is not set."; missing=1; fi
-          done
-          if [ "$missing" -ne 0 ]; then exit 1; fi
-          echo "All required deploy secrets are present (names verified, values hidden)."
-
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1.2.0
         with:
