@@ -1,5 +1,17 @@
 # Deployment Guide
 
+## Automated deployment
+
+Production deploys from the `freebuff/aca499fa7a22c75412d6f4cf` branch. Apply
+the `deploy` label to an authorized pull request; GitHub Actions tests the
+exact commit, merges it, deploys over SSH and verifies the live release. A
+failed health check rolls back to the previous release. See
+[`docs/DELIVERY_AUTOMATION.md`](docs/DELIVERY_AUTOMATION.md) for the full flow,
+required GitHub settings and manual recovery commands.
+
+The deployment workflow requires these repository secrets: `DEPLOY_HOST`,
+`DEPLOY_PORT`, `DEPLOY_USER` and `DEPLOY_SSH_KEY`.
+
 ## VPS requirements
 
 - Ubuntu 22.04+ recommended
@@ -44,3 +56,10 @@ journalctl -u deizzen-hostintel -f
 ## Backup
 
 Automatic backup command via /backup. Database file copied to backups/.
+
+## Release layout and recovery
+
+Github Actions deploys each commit into `/opt/deizzen-hostintel/releases` and
+atomically points `/opt/deizzen-hostintel/current` at it. The deploy script
+records the previous release in `/opt/deizzen-hostintel/previous-release` so a
+failed post-deploy verification can be rolled back automatically.

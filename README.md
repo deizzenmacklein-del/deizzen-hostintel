@@ -46,7 +46,9 @@ Run scanners manually:
 
 ## Deployment
 
-See DEPLOYMENT_GUIDE.md. Create systemd service `deizzen-hostintel.service`.
+See DEPLOYMENT_GUIDE.md. Production deploys automatically from authorized pull
+requests; see `docs/DELIVERY_AUTOMATION.md`. Create systemd service
+`deizzen-hostintel.service`.
 
 ## Security
 
@@ -54,4 +56,4 @@ See SECURITY.md.
 
 ## Documentation
 
-ARCHITECTURE.md, IMPLEMENTATION_CHECKLIST.md, REVIEW_REPORT.md, TEST_REPORT.md, CONFIGURATION_GUIDE.md, DEPLOYMENT_GUIDE.md, PROVIDERS.md, SECURITY.md.
+ARCHITECTURE.md, IMPLEMENTATION_CHECKLIST.md, REVIEW_REPORT.md, TEST_REPORT.md, CONFIGURATION_GUIDE.md, DEPLOYMENT_GUIDE.md, docs/DELIVERY_AUTOMATION.md, PROVIDERS.md, SECURITY.md.

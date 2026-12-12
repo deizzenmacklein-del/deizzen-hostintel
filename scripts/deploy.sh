@@ -78,29 +78,35 @@ echo "Installing or updating dependencies"
 "$APP_DIR/.venv/bin/python" -m pip install --quiet -r "$RELEASE_DIR/requirements.txt"
 
 
-ln -sfn "$RELEASE_DIR" "$CURRENT_LINK.new"
-mv -Tf "$CURRENT_LINK.new" "$CURRENT_LINK"
-
-# Moment the unit last became active, in epoch seconds.
-service_start_epoch() {
-    local stamp epoch
-    stamp="$(sudo systemctl show -p ActiveEnterTimestamp --value "$SERVICE_NAME" 2>/dev/null || true)"
-    if [ -n "$stamp" ]; then
-        epoch="$(date -d "$stamp" +%s 2>/dev/null || true)"
-        if [ -n "$epoch" ]; then
-            echo "$epoch"
-            return 0
-        fi
-    fi
-    return 1
+# Fixed journal window matches the read-only rule installed on the VPS. The
+# before/after baseline ignores errors that already existed before a restart,
+# so no extra privileges or dynamic journal arguments are needed.
+journal_errors() {
+    sudo journalctl -u "$SERVICE_NAME" --since "1 minute ago" -p err --no-pager -q
 }
 
-echo "Restarting $SERVICE_NAME"
-RESTART_EPOCH="$(date +%s)"
-sudo systemctl restart "$SERVICE_NAME"
+capture_journal_baseline() {
+    local target="$1"
+    if ! journal_errors > "$target" 2>/dev/null; then
+        echo "ERROR: could not read $SERVICE_NAME journal (sudo denied or journalctl failed)" >&2
+        return 1
+    fi
+}
 
-health_check() {
-    local since_epoch err_lines
+new_journal_errors() {
+    local baseline="$1"
+    local current="$2"
+    if [ -z "$current" ]; then
+        return 0
+    fi
+    if [ -s "$baseline" ]; then
+        printf '%s\n' "$current" | grep -Fxv -f "$baseline" || true
+    else
+        printf '%s\n' "$current"
+    fi
+}
+
+service_check() {
     if ! sudo systemctl is-active --quiet "$SERVICE_NAME"; then
         return 1
     fi
@@ -108,26 +114,54 @@ health_check() {
     if ! sudo systemctl is-active --quiet "$SERVICE_NAME"; then
         return 1
     fi
-    # Only errors logged after this start can prove the release is broken.
-    since_epoch="$(service_start_epoch || true)"
-    if [ -z "$since_epoch" ]; then
-        since_epoch="$RESTART_EPOCH"
+}
+
+health_check() {
+    local baseline="$1"
+    local current_errors new_errors
+
+    if ! service_check; then
+        return 1
     fi
-    if [ -z "$since_epoch" ]; then
-        echo "WARNING: service start time unknown; checking the last 2 minutes" >&2
-        since_epoch="$(( $(date +%s) - 120 ))"
+    if ! current_errors="$(journal_errors 2>/dev/null)"; then
+        echo "ERROR: could not read $SERVICE_NAME journal after restart" >&2
+        return 1
     fi
-    err_lines="$(sudo journalctl -u "$SERVICE_NAME" --since "@$since_epoch" -p err --no-pager -q || true)"
-    if [ -n "$err_lines" ]; then
-        echo "ERROR: service logged errors after start:" >&2
-        printf '%s\n' "$err_lines" | head -n 20 >&2
+    new_errors="$(new_journal_errors "$baseline" "$current_errors")"
+    if [ -n "$new_errors" ]; then
+        echo "ERROR: service logged new errors after restart:" >&2
+        printf '%s\n' "$new_errors" | head -n 20 >&2
         return 1
     fi
     return 0
 }
 
-if health_check; then
+BASELINE_FILE="$(mktemp "${TMPDIR:-/tmp}/hostintel-journal.XXXXXX")"
+trap 'rm -f "$BASELINE_FILE"' EXIT
+
+if ! capture_journal_baseline "$BASELINE_FILE"; then
+    echo "ERROR: refusing to deploy without a readable journal baseline" >&2
+    exit 1
+fi
+
+ln -sfn "$RELEASE_DIR" "$CURRENT_LINK.new"
+mv -Tf "$CURRENT_LINK.new" "$CURRENT_LINK"
+
+echo "Restarting $SERVICE_NAME"
+RESTART_OK=1
+if ! sudo systemctl restart "$SERVICE_NAME"; then
+    RESTART_OK=0
+    echo "ERROR: could not restart $SERVICE_NAME" >&2
+fi
+
+if [ "$RESTART_OK" = "1" ] && health_check "$BASELINE_FILE"; then
     echo "Deployment succeeded: $COMMIT_SHA"
+    # Record the release that a later failed post-deploy verification should
+    # roll back to. Re-deploying the same release must not overwrite it.
+    if [ -n "$PREVIOUS_RELEASE" ] && [ "$PREVIOUS_RELEASE" != "$RELEASE_DIR" ]; then
+        printf '%s\n' "$PREVIOUS_RELEASE" > "$APP_DIR/.previous-release.tmp"
+        mv -f "$APP_DIR/.previous-release.tmp" "$APP_DIR/previous-release"
+    fi
     # Keep deploy script in sync with the release.
     if [ -f "$RELEASE_DIR/scripts/deploy.sh" ]; then
         cp "$RELEASE_DIR/scripts/deploy.sh" "$APP_DIR/deploy.sh"
@@ -142,13 +176,29 @@ echo "ERROR: health check failed for $COMMIT_SHA" >&2
 
 if [ -n "$PREVIOUS_RELEASE" ] && [ -d "$PREVIOUS_RELEASE" ]; then
     echo "Rolling back to $PREVIOUS_RELEASE"
+    ROLLBACK_JOURNAL_CHECK=1
+    if ! capture_journal_baseline "$BASELINE_FILE"; then
+        echo "WARNING: journal baseline unavailable; rollback will check service state only" >&2
+        ROLLBACK_JOURNAL_CHECK=0
+    fi
     ln -sfn "$PREVIOUS_RELEASE" "$CURRENT_LINK.new"
     mv -Tf "$CURRENT_LINK.new" "$CURRENT_LINK"
-    RESTART_EPOCH="$(date +%s)"
-    sudo systemctl restart "$SERVICE_NAME"
-    if health_check; then
-        echo "Rollback succeeded"
-        exit 1
+    echo "Restarting $SERVICE_NAME"
+    RESTART_OK=1
+    if ! sudo systemctl restart "$SERVICE_NAME"; then
+        RESTART_OK=0
+        echo "ERROR: could not restart $SERVICE_NAME during rollback" >&2
+    fi
+    if [ "$RESTART_OK" = "1" ]; then
+        if [ "$ROLLBACK_JOURNAL_CHECK" = "1" ]; then
+            if health_check "$BASELINE_FILE"; then
+                echo "Rollback succeeded"
+                exit 1
+            fi
+        elif service_check; then
+            echo "Rollback restored the previous release, but the journal could not be checked" >&2
+            exit 1
+        fi
     fi
     echo "ERROR: rollback health check also failed" >&2
 fi

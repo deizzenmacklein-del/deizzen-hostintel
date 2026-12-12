@@ -1,0 +1,156 @@
+name: Authorize and merge delivery
+
+# Applying the `deploy` label to a pull request is the owner's explicit
+# authorization to merge that exact commit and deploy it. A delivery only
+# starts when the label is applied by the repository owner to an open,
+# non-draft pull request from this repository into the production branch.
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions: {}
+
+concurrency:
+  group: hostintel-delivery-authorization
+  cancel-in-progress: false
+
+env:
+  PRODUCTION_BRANCH: freebuff/aca499fa7a22c75412d6f4cf
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  verify:
+    name: Verify authorized pull request
+    if: >-
+      github.event.label.name == 'deploy' &&
+      github.event.pull_request.base.ref == 'freebuff/aca499fa7a22c75412d6f4cf' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.draft == false &&
+      github.event.sender.login == github.repository_owner
+    permissions:
+      contents: read
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the exact authorized commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compile Python sources
+        run: python -m compileall -q bot config main.py reports tests
+
+      - name: Install runtime and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-test.txt
+
+      - name: Run test suite
+        run: python -m pytest -q tests
+
+      - name: Explain why delivery stopped
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh pr comment "$PR_NUMBER" --body "Automatic delivery did not continue: verification failed for commit \`$HEAD_SHA\`. The pull request was not merged and production was not changed. Fix the failure, then remove and re-apply the \`deploy\` label to authorize the new commit."
+
+  merge:
+    name: Merge and start deployment
+    needs: verify
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Re-check the authorized commit before merging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PRODUCTION_BRANCH: ${{ env.PRODUCTION_BRANCH }}
+        run: |
+          set -euo pipefail
+          state="$(gh pr view "$PR_NUMBER" --json state --jq .state)"
+          draft="$(gh pr view "$PR_NUMBER" --json isDraft --jq .isDraft)"
+          base="$(gh pr view "$PR_NUMBER" --json baseRefName --jq .baseRefName)"
+          head="$(gh pr view "$PR_NUMBER" --json headRefOid --jq .headRefOid)"
+          label_present="$(gh pr view "$PR_NUMBER" --json labels --jq '[.labels[].name] | index("deploy") != null')"
+          if [ "$state" != "OPEN" ] || [ "$draft" != "false" ] || [ "$base" != "$PRODUCTION_BRANCH" ] || [ "$head" != "$HEAD_SHA" ] || [ "$label_present" != "true" ]; then
+            echo "::error::The pull request is no longer authorized (state=$state, draft=$draft, base=$base, head=$head, deploy_label=$label_present). Refusing to merge."
+            exit 1
+          fi
+
+      - name: Merge the authorized pull request
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PRODUCTION_BRANCH: ${{ env.PRODUCTION_BRANCH }}
+        run: |
+          set -euo pipefail
+          # Never bypass branch protection: if a required check or review is
+          # missing, this command fails and the PR stays open.
+          gh pr merge "$PR_NUMBER" --squash --match-head-commit "$HEAD_SHA"
+          echo "merged=true" >> "$GITHUB_OUTPUT"
+          merge_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$PRODUCTION_BRANCH" --jq .sha 2>/dev/null || true)"
+          if [ -z "$merge_sha" ]; then
+            merge_sha="$(gh pr view "$PR_NUMBER" --json mergeCommit --jq '.mergeCommit.oid // empty' 2>/dev/null || true)"
+          fi
+          if [ -z "$merge_sha" ]; then
+            merge_sha="unknown (query GitHub for the merged commit)"
+          fi
+          {
+            echo "### Delivery authorized"
+            echo ""
+            echo "- Pull request: #$PR_NUMBER"
+            echo "- Tested commit: \`$HEAD_SHA\`"
+            echo "- Merged commit: \`$merge_sha\`"
+            echo "- Production branch: \`$PRODUCTION_BRANCH\`"
+            echo "- Next: the deployment workflow starts for the merged commit."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "merge_sha=$merge_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Start production deployment
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCTION_BRANCH: ${{ env.PRODUCTION_BRANCH }}
+        run: |
+          set -euo pipefail
+          # A merge made with GITHUB_TOKEN does not create another workflow
+          # run, so the deployment is dispatched explicitly after the merge.
+          gh workflow run deploy.yml --ref "$PRODUCTION_BRANCH"
+          echo "Deployment workflow dispatched for $PRODUCTION_BRANCH."
+
+      - name: Report stopped delivery before merge
+        if: failure() && steps.merge.outputs.merged != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr comment "$PR_NUMBER" --body "Automatic delivery stopped before merge. The pull request is still open and production was not changed. See the failed workflow run for the exact reason (branch protection, merge conflict or a changed commit)."
+
+      - name: Report deployment dispatch failure
+        if: failure() && steps.merge.outputs.merged == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MERGE_SHA: ${{ steps.merge.outputs.merge_sha }}
+          PRODUCTION_BRANCH: ${{ env.PRODUCTION_BRANCH }}
+        run: |
+          gh pr comment "$PR_NUMBER" --body "The pull request was merged as commit \`$MERGE_SHA\`, but the deployment workflow could not be started automatically. Production has not been updated by a deployment run. Start it manually from Actions → Deploy DEIZZEN HOSTINTEL → Run workflow on \`$PRODUCTION_BRANCH\`."
+          exit 1
