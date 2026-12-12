@@ -5,8 +5,13 @@ on:
     branches:
       - freebuff/aca499fa7a22c75412d6f4cf
 
+permissions:
+  contents: read
+
+# One production deployment at a time; later pushes queue — they never
+# cancel a deployment that is already running.
 concurrency:
-  group: hostintel-deploy
+  group: hostintel-production-deploy
   cancel-in-progress: false
 
 jobs:
@@ -23,6 +28,12 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Guard — production branch only
+        if: github.ref_name != 'freebuff/aca499fa7a22c75412d6f4cf'
+        run: |
+          echo "::error::Refusing to run for branch ${{ github.ref_name }}. Production deploys only from freebuff/aca499fa7a22c75412d6f4cf."
+          exit 1
+
       - name: Compile Python sources
         run: python -m compileall -q bot config main.py reports tests
 
@@ -38,7 +49,29 @@ jobs:
     name: Deploy to VPS
     needs: test
     runs-on: ubuntu-latest
+    # GitHub Environment: put this environment behind required reviewers in
+    # repo Settings → Environments → production if you want a manual
+    # approval gate. With no reviewers configured it runs automatically,
+    # so the production path keeps working.
+    environment:
+      name: production
+      url: https://github.com/deizzenmacklein-del/deizzen-hostintel/actions/runs/${{ github.run_id }}
+    env:
+      DEPLOY_HOST_SET: ${{ secrets.DEPLOY_HOST != '' }}
+      DEPLOY_USER_SET: ${{ secrets.DEPLOY_USER != '' }}
+      DEPLOY_PORT_SET: ${{ secrets.DEPLOY_PORT != '' }}
+      DEPLOY_SSH_KEY_SET: ${{ secrets.DEPLOY_SSH_KEY != '' }}
     steps:
+      - name: Verify required secrets are present (values never shown)
+        run: |
+          missing=0
+          for v in DEPLOY_HOST DEPLOY_USER DEPLOY_PORT DEPLOY_SSH_KEY; do
+            eval "set_flag=\\${${v}_SET}"
+            if [ "$set_flag" != "true" ]; then echo "::error::Required secret $v is not set."; missing=1; fi
+          done
+          if [ "$missing" -ne 0 ]; then exit 1; fi
+          echo "All required deploy secrets are present (names verified, values hidden)."
+
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1.2.0
         with:
@@ -60,3 +93,22 @@ jobs:
             mv -f "$TMP_SCRIPT" "$APP_DIR/deploy.sh"
             trap - EXIT
             bash "$APP_DIR/deploy.sh" ${{ github.sha }}
+
+      - name: Report deployment failure clearly
+        if: failure()
+        run: |
+          echo "::error::Production deployment FAILED for commit ${{ github.sha }}. The bot was not updated by this run; check the 'Deploy over SSH' step log above. Previous release remains in place unless scripts/deploy.sh already swapped it — see the VPS deploy log."
+          exit 1
+
+      - name: Post-deploy production health check
+        if: success()
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          # We cannot print or reuse the SSH key here, so this check only
+          # confirms the workflow reached the end green. The real service
+          # health gate lives inside scripts/deploy.sh (backup + restart +
+          # process check). Kept as an explicit, visible final step.
+          echo "Deployment step succeeded for ${{ github.sha }}. Service health gate is inside scripts/deploy.sh."

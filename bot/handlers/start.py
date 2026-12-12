@@ -212,16 +212,27 @@ async def notify_admins_new_registration(context, tg_id, username, full_name):
     ids = set([a["telegram_id"] for a in admins])
     ids.add(Config.PRIMARY_OWNER_ID)
     for aid in ids:
+        # Store first (history + dedupe: one pending alert per applicant),
+        # then deliver. A delivery failure never blocks or reverses the
+        # registration, and the stored row keeps the request visible.
         try:
-            await context.bot.send_message(
-                chat_id=aid,
-                text=(
+            from notifications.centre import add
+            from notifications.notification_queue import enqueue_notification
+            await add(aid, "USER_REQUESTS", "request_received", subject="New registration request", detail=f"{tg_id} @{username or '-'} {full_name or ''}".strip(), dedupe_key=f"registration:{tg_id}:PENDING")
+        except Exception as e:
+            logger.error("notify admins: store failed for %s: %s", aid, e)
+        try:
+            await enqueue_notification(
+                aid,
+                "NEW_REGISTRATION",
+                {"text": (
                     "📝 New registration request\n"
                     f"🆔 Telegram ID: {tg_id}\n"
                     f"👤 Username: @{username}\n"
                     f"🏷️ Name: {full_name}\n"
                     "✅ Use the admin panel to approve or reject."
-                ),
+                ), "target": str(aid)},
+                notification_id=f"registration:{aid}:PENDING",
             )
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("notify admins: delivery failed for %s: %s", aid, e)

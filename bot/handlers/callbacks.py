@@ -22,7 +22,8 @@ from bot.services.cancel_service import (
 from bot.scan_cache import get_scan, load_scan
 from bot.handlers.scan_nav import exec_summary, section_text
 from bot.keyboards.admin_kb import admin_main_menu, admin_full_menu, back_to_admin_menu
-from notifications.centre import CATEGORIES
+from notifications.centre import CATEGORIES, add
+from notifications.notification_queue import enqueue_notification
 
 logger = logging.getLogger(__name__)
 
@@ -547,50 +548,76 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data == "admin:users":
         await admin_users_list(q, tg_id)
     elif data.startswith("admin:approve:"):
-        # Parse the telegram_id from callback data
         parts = data.split(":")
-        target_id = parts[2] if len(parts) > 2 else None
-        if not target_id:
+        try:
+            target = int(parts[2]) if len(parts) > 2 else None
+        except ValueError:
+            target = None
+        if target is None:
             await page_message(q, "Invalid Request", [design.warning("Missing user ID.")], emoji=design.GLYPH["denied"])
             return
-        # Check admin permissions
-        if not await is_admin(tg_id):
-            await page_message(q, "Unauthorized", [design.warning("Administrator access required.")], emoji=design.GLYPH["denied"])
+        # Permission already checked above (is_admin + user_management).
+        from security.auth import set_user_state, get_user_state
+        # 1. Only act on a still-PENDING request. Re-tapping a stale button
+        #    after a decision (or a double-tap / race) must not re-apply.
+        before = await get_user_state(target)
+        if before is None:
+            await page_message(q, "User Not Found", [design.warning("No account with that Telegram ID.")], emoji=design.GLYPH["denied"])
             return
-        from security.auth import set_user_state
-        await set_user_state(int(target_id), "APPROVED", actor_id=tg_id, reason="approved by admin from dashboard")
-        # Notify the user
+        if before != "PENDING":
+            await page_message(q, "Already Decided", [design.note("This request is no longer pending."), design.field("Telegram ID", target), design.field("Current state", before)], emoji=design.GLYPH["partial"])
+            await admin_users_list(q, tg_id)
+            return
+        # 2. Persist the decision first (this also writes the audit row).
+        await set_user_state(target, "APPROVED", actor_id=tg_id, reason="approved by admin from dashboard")
+        # 3. Verify the saved state before telling anyone the outcome.
+        saved = await get_user_state(target)
+        if saved != "APPROVED":
+            logger.error("approve: saved state %s != APPROVED for %s", saved, target)
+        # 4. Store the decision in the Notifications Centre (history preserved).
         try:
-            from telegram import Bot
-            await Bot(token=Config.TELEGRAM_BOT_TOKEN).send_message(chat_id=int(target_id), text="Your registration has been approved. Use /start to access the dashboard.")
-        except Exception:
-            pass
-        await page_message(q, "User Approved", [design.field("Telegram ID", target_id)])
-        # Refresh the users list
+            await add(target, "USER_REQUESTS", "request_answered", subject="Registration approved", detail="Your access is now approved. Use /start to open the dashboard.", dedupe_key=f"approval:{target}:APPROVED")
+        except Exception as e:
+            logger.error("approve: store notification failed: %s", e)
+        try:
+            await enqueue_notification(target, "APPROVAL", {"text": "Your registration has been approved. Use /start to access the dashboard.", "target": str(target)}, notification_id=f"approval:{target}:APPROVED")
+        except Exception as e:
+            logger.warning("approve: enqueue failed for %s: %s", target, e)
+        await page_message(q, "User Approved", [design.field("Telegram ID", target)])
         await admin_users_list(q, tg_id)
         return
     elif data.startswith("admin:reject:"):
-        # Parse the telegram_id and reason from callback data
         parts = data.split(":")
-        target_id = parts[2] if len(parts) > 2 else None
-        reason = parts[3] if len(parts) > 3 else "rejected from dashboard"
-        if not target_id:
+        try:
+            target = int(parts[2]) if len(parts) > 2 else None
+        except ValueError:
+            target = None
+        reason = ":".join(parts[3:]) if len(parts) > 3 else "rejected from dashboard"
+        if target is None:
             await page_message(q, "Invalid Request", [design.warning("Missing user ID.")], emoji=design.GLYPH["denied"])
             return
-        # Check admin permissions
-        if not await is_admin(tg_id):
-            await page_message(q, "Unauthorized", [design.warning("Administrator access required.")], emoji=design.GLYPH["denied"])
+        from security.auth import set_user_state, get_user_state
+        before = await get_user_state(target)
+        if before is None:
+            await page_message(q, "User Not Found", [design.warning("No account with that Telegram ID.")], emoji=design.GLYPH["denied"])
             return
-        from security.auth import set_user_state
-        await set_user_state(int(target_id), "REJECTED", actor_id=tg_id, reason=reason)
-        # Notify the user
+        if before != "PENDING":
+            await page_message(q, "Already Decided", [design.note("This request is no longer pending."), design.field("Telegram ID", target), design.field("Current state", before)], emoji=design.GLYPH["partial"])
+            await admin_users_list(q, tg_id)
+            return
+        await set_user_state(target, "REJECTED", actor_id=tg_id, reason=reason)
+        saved = await get_user_state(target)
+        if saved != "REJECTED":
+            logger.error("reject: saved state %s != REJECTED for %s", saved, target)
         try:
-            from telegram import Bot
-            await Bot(token=Config.TELEGRAM_BOT_TOKEN).send_message(chat_id=int(target_id), text=f"Your registration was rejected. {reason}.")
-        except Exception:
-            pass
-        await page_message(q, "User Rejected", [design.field("Telegram ID", target_id), design.field("Reason", reason)])
-        # Refresh the users list
+            await add(target, "USER_REQUESTS", "request_answered", subject="Registration rejected", detail=reason, dedupe_key=f"approval:{target}:REJECTED")
+        except Exception as e:
+            logger.error("reject: store notification failed: %s", e)
+        try:
+            await enqueue_notification(target, "REJECTION", {"text": f"Your registration was rejected. {reason}.", "target": str(target)}, notification_id=f"approval:{target}:REJECTED")
+        except Exception as e:
+            logger.warning("reject: enqueue failed for %s: %s", target, e)
+        await page_message(q, "User Rejected", [design.field("Telegram ID", target), design.field("Reason", reason)])
         await admin_users_list(q, tg_id)
         return
     elif data == "admin:registry":
