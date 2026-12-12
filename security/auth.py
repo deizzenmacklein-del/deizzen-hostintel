@@ -37,6 +37,11 @@ async def get_admin(telegram_id):
 async def is_admin(telegram_id):
     if is_primary_owner(telegram_id):
         return True
+    # Restricted accounts cannot exercise administrator power, even if
+    # an administrator record is active.
+    state = await get_user_state(telegram_id)
+    if state and state in DENIED_STATES:
+        return False
     a = await get_admin(telegram_id)
     return a is not None
 

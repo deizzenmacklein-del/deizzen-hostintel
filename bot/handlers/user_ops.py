@@ -83,7 +83,7 @@ async def compare_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     args = context.args or []
     if len(args) < 2:
-        await update.message.reply_text("Usage: /compare <scan_id_1> <scan_id_2>")
+        await update.message.reply_text("Usage: /compare <scan_ref_1> <scan_ref_2>")
         return
     j1, j2 = args[0], args[1]
     db = await get_db()

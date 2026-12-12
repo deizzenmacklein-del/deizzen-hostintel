@@ -22,6 +22,7 @@ from bot.services.cancel_service import (
 from bot.scan_cache import get_scan, load_scan
 from bot.handlers.scan_nav import exec_summary, section_text
 from bot.keyboards.admin_kb import admin_main_menu, admin_full_menu, back_to_admin_menu
+from notifications.centre import CATEGORIES
 
 logger = logging.getLogger(__name__)
 
@@ -336,6 +337,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         perm_map = {
             "admin:users": "user_management",
+            "admin:approve": "user_management",
+            "admin:reject": "user_management",
             "admin:admins": "system_operations",
             "admin:security": "security_monitoring",
             "admin:backup": "system_operations",
@@ -395,16 +398,16 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data == "user:compare":
         lines = [
             design.category("⚖️", "Compare Scans"), "",
-            design.field("Usage", "/compare JOB-xxxx JOB-yyyy"),
+            design.field("Usage", "/compare SCAN-xxxx SCAN-yyyy"),
             "",
-            design.note("Find job IDs in My Scan History."),
+            design.note("Find scan IDs in My Scan History."),
         ]
         await say(q, render("\n".join(lines)), markup=back_to_user_menu())
     elif data == "user:reports":
         lines = [
             design.category("📄", "My Reports"), "",
             design.note("Reports are saved after each scan."),
-            design.note("Open My Scan History and tap a job to reopen it."),
+            design.note("Open My Scan History and tap a scan to reopen it."),
         ]
         await say(q, render("\n".join(lines)), markup=back_to_user_menu())
     elif data == "user:account":
@@ -543,6 +546,53 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await admin_overview(q)
     elif data == "admin:users":
         await admin_users_list(q, tg_id)
+    elif data.startswith("admin:approve:"):
+        # Parse the telegram_id from callback data
+        parts = data.split(":")
+        target_id = parts[2] if len(parts) > 2 else None
+        if not target_id:
+            await page_message(q, "Invalid Request", [design.warning("Missing user ID.")], emoji=design.GLYPH["denied"])
+            return
+        # Check admin permissions
+        if not await is_admin(tg_id):
+            await page_message(q, "Unauthorized", [design.warning("Administrator access required.")], emoji=design.GLYPH["denied"])
+            return
+        from security.auth import set_user_state
+        await set_user_state(int(target_id), "APPROVED", actor_id=tg_id, reason="approved by admin from dashboard")
+        # Notify the user
+        try:
+            from telegram import Bot
+            await Bot(token=Config.TELEGRAM_BOT_TOKEN).send_message(chat_id=int(target_id), text="Your registration has been approved. Use /start to access the dashboard.")
+        except Exception:
+            pass
+        await page_message(q, "User Approved", [design.field("Telegram ID", target_id)])
+        # Refresh the users list
+        await admin_users_list(q, tg_id)
+        return
+    elif data.startswith("admin:reject:"):
+        # Parse the telegram_id and reason from callback data
+        parts = data.split(":")
+        target_id = parts[2] if len(parts) > 2 else None
+        reason = parts[3] if len(parts) > 3 else "rejected from dashboard"
+        if not target_id:
+            await page_message(q, "Invalid Request", [design.warning("Missing user ID.")], emoji=design.GLYPH["denied"])
+            return
+        # Check admin permissions
+        if not await is_admin(tg_id):
+            await page_message(q, "Unauthorized", [design.warning("Administrator access required.")], emoji=design.GLYPH["denied"])
+            return
+        from security.auth import set_user_state
+        await set_user_state(int(target_id), "REJECTED", actor_id=tg_id, reason=reason)
+        # Notify the user
+        try:
+            from telegram import Bot
+            await Bot(token=Config.TELEGRAM_BOT_TOKEN).send_message(chat_id=int(target_id), text=f"Your registration was rejected. {reason}.")
+        except Exception:
+            pass
+        await page_message(q, "User Rejected", [design.field("Telegram ID", target_id), design.field("Reason", reason)])
+        # Refresh the users list
+        await admin_users_list(q, tg_id)
+        return
     elif data == "admin:registry":
         await admin_registry_page(q, page=1)
     elif data.startswith("admin:registry:page:"):
@@ -567,6 +617,39 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await admin_settings(q)
     elif data == "admin:providers":
         await admin_providers(q)
+    elif data == "notif:MENU":
+        from notifications.centre import list_for, unread_counts, total_unread
+        unread = await unread_counts(tg_id)
+        all_notifs = await list_for(tg_id)
+        grouped = {cat: [] for cat in ("REGISTERED_HOSTS", "USER_REQUESTS", "DISCOVERY_UPDATES", "SYSTEM")}
+        for n in all_notifs:
+            cat = n["category"]
+            if cat in grouped:
+                grouped[cat].append(n)
+        lines = []
+        cat_order = ("REGISTERED_HOSTS", "USER_REQUESTS", "DISCOVERY_UPDATES", "SYSTEM")
+        for cat in cat_order:
+            title_glyph, title_name = CATEGORIES[cat]
+            cat_notifs = grouped.get(cat, [])
+            if not cat_notifs:
+                lines.append(design.note(f"{title_glyph} {title_name} — no events"))
+                continue
+            lines.append(design.category(title_glyph, title_name))
+            for n in cat_notifs[:8]:
+                event = n.get("event", "")
+                subject = n.get("subject", "")
+                detail = n.get("detail", "")
+                created = str(n.get("created_at", ""))[:12]
+                lines.append(design.bullet(f"🗂️ {subject} — {created}"))
+                if detail:
+                    lines[-1] += f": {detail}"
+            if len(cat_notifs) > 8:
+                lines.append(design.note(f"…and {len(cat_notifs) - 8} more"))
+            lines.append("")
+        total_unread = await total_unread(tg_id)
+        lines.append(design.category("⚙️", f"Total unread: {total_unread}"))
+        lines.append(design.note("Select a category for details."))
+        await say(q, render("\n".join(lines)), markup=back_to_user_menu())
     else:
         await page_message(
             q, "Unknown Action",
@@ -584,7 +667,7 @@ async def handle_scan_cancel(q, tg_id, data):
     if not _valid_job_id(job_id) or not action:
         await page_message(
             q, "Invalid Cancel Request",
-            [design.warning("The job reference is missing or invalid.")],
+            [design.warning("The scan reference is missing or invalid.")],
             emoji=design.GLYPH["warning"],
         )
         return
@@ -611,7 +694,7 @@ async def handle_scan_cancel(q, tg_id, data):
     if not outcome["ok"]:
         await page_message(
             q, "Cannot Cancel",
-            [design.warning(str(outcome["reason"])), design.note(f"Job {job_id}.")],
+            [design.warning(str(outcome["reason"])), design.note(f"Scan ID {job_id}.")],
             emoji=design.GLYPH["warning"],
         )
         return
@@ -619,12 +702,12 @@ async def handle_scan_cancel(q, tg_id, data):
     job = outcome["job"]
     lines = [
         design.category(design.GLYPH["cancel"], "Scan Cancelled"), "",
-        design.field("Job", job["job_id"]),
+        design.field("Scan ID", job["job_id"]),
         design.field("Target", job.get("target")),
         design.field("Type", job.get("scan_type")),
         design.field("Cancelled at", outcome.get("now")),
         "",
-        design.note("The scan stopped and its job is closed."),
+        design.note("The scan stopped and its scan is closed."),
     ]
     status_line = render("\n".join(lines))
     try:
@@ -641,7 +724,7 @@ async def show_user_history(q, tg_id):
         await say(q, "<b>🗂️ MY SCAN HISTORY</b>\n\n<i>No scans yet.</i>", markup=back_to_user_menu())
         return
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-    lines = [category_line("🗂️", "My Scan History"), "", design.note("Tap a job to reopen its report.")]
+    lines = [category_line("🗂️", "My Scan History"), "", design.note("Tap a scan to reopen its report.")]
     buttons = []
     for r in rows[:8]:
         glyph, _ = design.status_word(r["status"])
@@ -733,6 +816,8 @@ async def admin_overview(q):
 
 async def admin_users_list(q, tg_id):
     from database.db import get_db
+    from security.auth import has_permission
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
     db = await get_db()
     rows = await db.fetchall("SELECT telegram_id, username, state, created_at FROM users ORDER BY id DESC LIMIT 30")
     if not rows:
@@ -741,13 +826,37 @@ async def admin_users_list(q, tg_id):
             markup=back_to_admin_menu(), emoji=design.GLYPH["user"],
         )
         return
-    lines = [design.note("Latest 30 accounts.")]
-    for r in rows:
+    pending = [r for r in rows if r['state'] == 'PENDING']
+    others = [r for r in rows if r['state'] != 'PENDING']
+    lines = []
+    kb_rows = []
+    if pending:
+        lines.append(design.category("📝", "Pending Approvals"))
+        lines.append(design.note(f"{len(pending)} pending requests awaiting action."))
+        if await has_permission(tg_id, "user_management"):
+            for r in pending[:4]:
+                kb_rows.append([
+                    InlineKeyboardButton(f"✅ Approve {r['telegram_id']}", callback_data=f"admin:approve:{r['telegram_id']}"),
+                    InlineKeyboardButton(f"❌ Reject {r['telegram_id']}", callback_data=f"admin:reject:{r['telegram_id']}"),
+                ])
+            lines.append(design.note("Use the buttons below to approve or reject pending requests."))
+        for r in pending:
+            lines.append(f"{design.GLYPH['partial']} {r['telegram_id']} · @{r['username'] or '-'}")
+            lines.append(f"{r['state']} · {str(r['created_at'])[:10]}")
+            lines.append("")
+    lines.append(design.note("Latest 30 accounts."))
+    for r in others[:15]:
         glyph, _ = design.status_word(r["state"])
         lines.append("")
         lines.append(f"{glyph} {r['telegram_id']} · @{r['username'] or '-'}")
         lines.append(f"{r['state']} · {str(r['created_at'])[:10]}")
-    await say(q, admin_page("User Management", lines), markup=back_to_admin_menu())
+    lines.append("")
+    lines.append(design.note("Commands: /approve <id>, /reject <id> [reason], /block <id>, /suspend <id>, /restore <id>."))
+    if kb_rows:
+        kb = InlineKeyboardMarkup(kb_rows)
+        await say(q, admin_page("User Management", lines), markup=kb)
+    else:
+        await say(q, admin_page("User Management", lines), markup=back_to_admin_menu())
 
 
 async def admin_registry_page(q, page=1):
@@ -787,11 +896,11 @@ async def admin_scans(q):
     rows = await db.fetchall("SELECT job_id, user_telegram_id, scan_type, target, status, created_at FROM scan_jobs ORDER BY id DESC LIMIT 20")
     if not rows:
         await page_message(
-            q, "No Scans", [design.note("No scan jobs have been recorded yet.")],
+            q, "No Scans", [design.note("No scans have been recorded yet.")],
             markup=back_to_admin_menu(), emoji=design.GLYPH["scan"],
         )
         return
-    lines = [design.note("Latest 20 jobs.")]
+    lines = [design.note("Latest 20 scans.")]
     for r in rows:
         glyph, _ = design.status_word(r["status"])
         lines.append("")
