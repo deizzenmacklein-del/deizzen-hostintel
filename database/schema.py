@@ -166,6 +166,34 @@ CREATE TABLE IF NOT EXISTS discovered_hosts (
     FOREIGN KEY(session_id) REFERENCES discovery_sessions(session_id)
 );
 
+CREATE TABLE IF NOT EXISTS network_evidence (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    evidence_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    target TEXT,
+    kind TEXT NOT NULL,
+    value TEXT,
+    source TEXT,
+    location TEXT,
+    status TEXT,
+    confidence REAL,
+    observed_at TEXT NOT NULL,
+    detail TEXT
+);
+
+CREATE TABLE IF NOT EXISTS infrastructure_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    link_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    source_entity TEXT NOT NULL,
+    relation TEXT NOT NULL,
+    target_entity TEXT NOT NULL,
+    evidence TEXT,
+    confidence REAL,
+    status TEXT,
+    observed_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS registry_entries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     registry_number INTEGER UNIQUE NOT NULL,
@@ -263,6 +291,10 @@ CREATE INDEX IF NOT EXISTS idx_scan_jobs_user ON scan_jobs(user_telegram_id);
 CREATE INDEX IF NOT EXISTS idx_scan_jobs_status ON scan_jobs(status);
 CREATE INDEX IF NOT EXISTS idx_registry_host ON registry_entries(host);
 CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_logs(timestamp);
+CREATE INDEX IF NOT EXISTS idx_network_evidence_session ON network_evidence(session_id);
+CREATE INDEX IF NOT EXISTS idx_network_evidence_kind ON network_evidence(kind);
+CREATE INDEX IF NOT EXISTS idx_infrastructure_session ON infrastructure_links(session_id);
+CREATE INDEX IF NOT EXISTS idx_infrastructure_relation ON infrastructure_links(relation);
 
 CREATE TABLE IF NOT EXISTS background_jobs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -11,11 +11,16 @@ assessment is an explicit handoff.
 3. One lightweight target overview is shown: hostname, IP, reverse DNS,
    provider, country, server/technology, HTTP status, SNI and certificate
    expiry, and redirect behaviour. Fields without real evidence are omitted.
-4. Discovery collects certificate transparency, DNS-label and page-reference
-   candidates, validates them, and stores the result as one discovery session.
+4. Discovery collects certificate transparency, DNS-label, page-reference and
+   response-resource candidates, validates them, and stores the result as one
+   discovery session.  The response layer is described in
+   `docs/RESPONSE_INTELLIGENCE.md`.
 5. The dashboard shows counts only. Candidate lists live in five category
    views: verified, qualified priority, working with limited evidence,
-   inconclusive, and rejected / not working.
+   inconclusive, and rejected / not working.  A **Network Intelligence** view
+   exposes response resources, infrastructure relationships, captive-portal
+   evidence, local namespaces and historical changes without mixing them into
+   the candidate lists.
 6. Selecting a verified, priority, limited-evidence or inconclusive candidate
    opens one compact discovery screen. It never starts a scan automatically.
    The screen offers **Run Host Scan**, **View Full Report**, PDF and TXT, plus
@@ -97,9 +102,10 @@ candidate view and the explicit Host Scanner handoff.
 discovery cancellation, hostname-first candidate lists, the six-action handoff,
 Back to Discovery Session, Rescan, stale callbacks and report retention.
 `tests/test_subdomain_dashboard.py`, `tests/test_priority_discovery.py`,
-`tests/test_related_discovery.py` and `tests/test_corrective_controls.py`
-cover provenance, priority rules, root exclusion and the wider discovery
-workflow.
+`tests/test_related_discovery.py`, `tests/test_corrective_controls.py` and
+`tests/test_response_intel.py` cover provenance, priority rules, root
+exclusion, response mining, namespaces, portal attribution and the wider
+discovery workflow.
 
 ## Navigation and message lifecycle
 

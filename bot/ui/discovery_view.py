@@ -81,6 +81,9 @@ CHECK_LABELS = {
     "certificate transparency": "certificate transparency",
     "dns": "DNS label",
     "page reference": "page reference",
+    "response reference": "response content",
+    "certificate SAN": "certificate SAN",
+    "captive portal reference": "captive portal",
     "related infrastructure": "related infrastructure",
 }
 
@@ -193,6 +196,8 @@ def is_priority(candidate):
     if not isinstance(candidate, dict):
         return False
     verified = str(candidate.get("status") or "").upper() == "LIVE"
+    if candidate.get("captive") or candidate.get("local_namespace"):
+        return False
     if "priority" in candidate:
         # Priority is an additional classification on top of verification; a
         # stale or malformed record can never make an unverified name priority.
@@ -207,6 +212,8 @@ def is_priority(candidate):
 def candidate_category(candidate):
     """The one primary category a candidate is counted under."""
     status = str((candidate or {}).get("status") or "UNVERIFIED").upper()
+    if (candidate or {}).get("captive"):
+        return INCONCLUSIVE
     if status == "LIVE":
         return PRIORITY if is_priority(candidate) else VERIFIED
     if status == "UNRESOLVED":
@@ -236,6 +243,13 @@ def category_name(candidate):
 
 def candidate_label(candidate):
     category = candidate_category(candidate)
+    if (candidate or {}).get("captive"):
+        return "INTERCEPTED BY CAPTIVE PORTAL"
+    namespace = str((candidate or {}).get("namespace") or "")
+    if namespace == "LOCAL / NON-PUBLIC":
+        return "LOCAL / NON-PUBLIC · not verified from VPS"
+    if namespace == "PRIVATE NETWORK HOST":
+        return "PRIVATE NETWORK HOST · not verified from VPS"
     if category == PRIORITY:
         return "QUALIFIED PRIORITY · verified"
     if category == VERIFIED:
@@ -267,6 +281,8 @@ def candidate_block(number, candidate, payload=None):
         ),
         design.bullet(f"{G['security']} Classification: {candidate_label(candidate)}"),
     ]
+    if candidate.get("namespace"):
+        lines.append(design.bullet(f"{G['network']} Namespace: {candidate.get('namespace')}"))
     return lines
 
 
@@ -288,8 +304,11 @@ def category_rows(payload, category):
     """Numbered rows for one primary category, in stable display order."""
     rows = numbered_candidates(payload)
     if category == VERIFIED:
-        return [(n, item) for n, item in rows
-                if str(item.get("status") or "").upper() == "LIVE"]
+        return [
+            (n, item) for n, item in rows
+            if str(item.get("status") or "").upper() == "LIVE"
+            and not item.get("captive")
+        ]
     if category == PRIORITY:
         return [(n, item) for n, item in rows if is_priority(item)]
     return [(n, item) for n, item in rows
@@ -302,15 +321,21 @@ def priority_candidates(payload):
 
 
 def verified_candidates(payload):
-    return [item for item in candidates(payload)
-            if str(item.get("status") or "").upper() == "LIVE"
-            and not (item.get("wildcard") and not item.get("wildcard_distinct"))]
+    return [
+        item for item in candidates(payload)
+        if str(item.get("status") or "").upper() == "LIVE"
+        and not item.get("captive")
+        and not (item.get("wildcard") and not item.get("wildcard_distinct"))
+    ]
 
 
 def _counts(payload):
     result = discovery_result(payload)
     rows = candidates(payload)
-    verified = [item for item in rows if str(item.get("status") or "").upper() == "LIVE"]
+    verified = [
+        item for item in rows
+        if str(item.get("status") or "").upper() == "LIVE" and not item.get("captive")
+    ]
     priority = [item for item in rows if is_priority(item)]
     limited = [item for item in rows if candidate_category(item) == LIMITED]
     rejected = [item for item in rows if candidate_category(item) == REJECTED]
@@ -324,6 +349,16 @@ def _counts(payload):
         "rejected": len(rejected),
         "inconclusive": len(inconclusive),
         "rejected_records": len(result.get("rejected") or []),
+        "resources": len((result.get("response_intel") or {}).get("resources") or []),
+        "references": len((result.get("response_intel") or {}).get("references") or []),
+        "relationships": len((result.get("relationships") or {}).get("edges") or []),
+        "captive_portal": bool(
+            ((result.get("response_intel") or {}).get("captive_portal") or {}).get("intercepted")
+        ),
+        "captive_status": (
+            ((result.get("response_intel") or {}).get("captive_portal") or {}).get("status")
+            or "NOT TESTED"
+        ),
     }
 
 
@@ -364,10 +399,22 @@ def dashboard(payload):
     lines.append(design.field(f"{G['failed']} Rejected / not working", counts["rejected"]))
     lines.append(design.field(f"{G['candidates']} Priority checks run", counts["priority_checks"]))
     lines.append(design.field(f"{G['warning']} Rejected records", counts["rejected_records"]))
+    lines.append(design.field(f"{G['request']} Response resources", counts["resources"]))
+    lines.append(design.field(f"{G['hop']} Extracted references", counts["references"]))
+    lines.append(design.field(f"{G['redirect']} Infrastructure links", counts["relationships"]))
+    lines.append(design.field(
+        f"{G['security']} Captive portal",
+        counts["captive_status"],
+    ))
     lines.append(design.field(
         f"{G['status']} Discovery status",
         "CANCELLED · partial evidence" if cancelled else "COMPLETED",
     ))
+    if result.get("response_intel_error"):
+        lines.append(design.field(
+            f"{G['warning']} Response intelligence",
+            safe_text(result.get("response_intel_error"))[:200],
+        ))
     if cancelled:
         lines.append(design.note(
             "Checks that did not finish are not verified results."
@@ -446,6 +493,26 @@ def category_text(payload, category, page=1, per_page=8):
         lines.append("")
     lines.extend(design.footer())
     return "\n".join(lines)
+
+
+def _response_evidence_lines(candidate, limit=5):
+    rows = [item for item in (candidate or {}).get("evidence") or [] if isinstance(item, dict)]
+    if not rows:
+        return []
+    lines = ["", design.category(G["request"], "Response Evidence")]
+    for item in rows[:limit]:
+        source = safe_url(item.get("source_url")) or "response resource"
+        location = item.get("location") or "content"
+        kind = item.get("content_type") or item.get("kind") or "reference"
+        lines.append(design.bullet(
+            f"{kind} · {location} · {source}"
+        ))
+    if candidate.get("captive"):
+        lines.append(design.warning(
+            "The response was intercepted by a captive portal and is not "
+            "attributed to this hostname."
+        ))
+    return lines
 
 
 def candidate_detail(payload, number):
@@ -549,6 +616,16 @@ def candidate_detail(payload, number):
     if item.get("priority_evidence"):
         lines.append(design.field("Priority evidence",
                                   item["priority_evidence"].get("reason")))
+    if item.get("namespace"):
+        lines.append(design.field(f"{G['network']} Namespace", item.get("namespace")))
+    if item.get("namespace_note"):
+        lines.append(design.note(item.get("namespace_note")))
+    if item.get("confidence") is not None:
+        lines.append(design.field(
+            f"{G['coverage']} Evidence confidence",
+            f"{item.get('confidence')}/100 · {item.get('confidence_label')}",
+        ))
+    lines.extend(_response_evidence_lines(item))
     lines.append("")
     lines.append(design.note(
         "Reverse DNS, provider and country appear when they were already "
@@ -680,8 +757,218 @@ def _candidate_report_lines(item, payload=None):
     if item.get("priority_evidence"):
         lines.append(design.field("Priority evidence",
                                   item["priority_evidence"].get("reason")))
+    if item.get("namespace"):
+        lines.append(design.field(f"{G['network']} Namespace", item.get("namespace")))
+    if item.get("namespace_note"):
+        lines.append(design.note(item.get("namespace_note")))
+    if item.get("confidence") is not None:
+        lines.append(design.field(
+            f"{G['coverage']} Evidence confidence",
+            f"{item.get('confidence')}/100 · {item.get('confidence_label')}",
+        ))
+    lines.extend(_response_evidence_lines(item))
     lines.append("")
     return lines
+
+
+def _intel(payload):
+    value = discovery_result(payload).get("response_intel")
+    return value if isinstance(value, dict) else {}
+
+
+def _graph(payload):
+    value = discovery_result(payload).get("relationships")
+    return value if isinstance(value, dict) else {}
+
+
+def _history(payload):
+    value = discovery_result(payload).get("history")
+    return value if isinstance(value, dict) else {}
+
+
+def _confidence_lines(payload):
+    rows = [item for item in candidates(payload) if item.get("confidence") is not None]
+    if not rows:
+        return []
+    values = [int(item.get("confidence") or 0) for item in rows]
+    average = round(sum(values) / len(values)) if values else 0
+    return [design.field(
+        f"{G['coverage']} Mean evidence confidence",
+        f"{average}/100 across {len(values)} candidate(s)",
+    )]
+
+
+def network_intelligence_text(payload, section="overview"):
+    """Network intelligence built from stored response evidence.
+
+    Sections are separate so a user can inspect resources, relationships, the
+    portal finding and historical changes without reading one huge message.
+    """
+    payload = _payload(payload)
+    result = discovery_result(payload)
+    intel = _intel(payload)
+    graph = _graph(payload)
+    history = _history(payload)
+    domain = result.get("domain") or payload.get("domain")
+    section = str(section or "overview")
+    lines = [
+        design.BRAND,
+        design.RULE,
+        design.category("🧠", "Network Intelligence"),
+        design.note(f"TARGET {domain}" + (f" · SESSION {payload.get('job_id')}" if payload.get("job_id") else "")),
+        "",
+    ]
+    if section == "resources":
+        resources = [item for item in intel.get("resources") or [] if isinstance(item, dict)]
+        lines.append(design.category(G["request"], "Response Resources"))
+        if not resources:
+            lines.append(design.note("No response resource was fetched for this session."))
+        for item in resources[:10]:
+            status = item.get("status")
+            headline = f"{safe_url(item.get('url'))} · HTTP {status if status is not None else 'NO RESPONSE'}"
+            lines.append(design.bullet(headline))
+            lines.append(design.bullet(
+                f"{G['info']} {item.get('content_type') or 'unknown type'} · "
+                f"{item.get('bytes') or 0} bytes · {len(item.get('references') or [])} references"
+            ))
+            if item.get("expected_status") is not None:
+                lines.append(design.bullet(
+                    f"{G['info']} Expected HTTP {item.get('expected_status')}"
+                ))
+            if item.get("attributed_to_target") is False:
+                lines.append(design.bullet(
+                    f"{G['warning']} Response is not attributed to the requested host"
+                ))
+            if item.get("error"):
+                lines.append(design.bullet(f"{G['failed']} {safe_text(item.get('error'))}"))
+        lines.append(design.note(
+            "Only the target and its known contextual paths were requested. "
+            "Extracted URLs are evidence, not automatic requests."
+        ))
+        lines.append("")
+        lines.extend(design.footer())
+        return "\n".join(lines)
+
+    if section == "relationships":
+        edges = [item for item in graph.get("edges") or [] if isinstance(item, dict)]
+        lines.append(design.category(G["redirect"], "Infrastructure Relationships"))
+        lines.append(design.field("Links", len(edges)))
+        if not edges:
+            lines.append(design.note("No relationship edge was built from this session."))
+        for edge in edges[:18]:
+            relation = str(edge.get("relation") or "related").replace("_", " ")
+            status = edge.get("status") or "CONFIRMED"
+            lines.append(design.bullet(
+                f"{edge.get('source')} → {relation} → {edge.get('target')} "
+                f"({status}, {edge.get('confidence')})"
+            ))
+            for evidence_text in (edge.get("evidence") or [])[:1]:
+                lines.append(design.note(safe_text(evidence_text)))
+        lines.append(design.note(
+            "A shared address or certificate is correlation evidence, not "
+            "proof of common ownership."
+        ))
+        lines.append("")
+        lines.extend(design.footer())
+        return "\n".join(lines)
+
+    if section == "portal":
+        portal = intel.get("captive_portal") or {}
+        lines.append(design.category(G["security"], "Captive Portal & Namespace"))
+        lines.append(design.field("Status", portal.get("status") or "NOT TESTED"))
+        if portal.get("original_url"):
+            lines.append(design.field(f"{G['start']} Original", safe_url(portal.get("original_url"))))
+        if portal.get("final_url"):
+            lines.append(design.field(f"{G['destination']} Final", safe_url(portal.get("final_url"))))
+        if portal.get("portal_host"):
+            lines.append(design.field(f"{G['host']} Portal host", portal.get("portal_host")))
+        if portal.get("status_code") is not None:
+            lines.append(design.field(f"{G['status']} Response", portal.get("status_code")))
+        if portal.get("expected_status") is not None:
+            lines.append(design.field("Expected status", portal.get("expected_status")))
+        if portal.get("indicators"):
+            lines.append(design.category(G["evidence"], "Interception Evidence"))
+            for item in portal.get("indicators"):
+                lines.append(design.bullet(safe_text(item)))
+        if portal.get("embedded_hosts"):
+            lines.append(design.field(
+                f"{G['host']} Embedded hosts",
+                ", ".join(portal.get("embedded_hosts")[:12]),
+            ))
+        lines.append(design.note(portal.get("note") or "No portal conclusion was recorded."))
+        local = [
+            item for item in candidates(payload)
+            if item.get("local_namespace")
+        ]
+        if local:
+            lines.append(design.category(G["network"], "Local / Non-Public Names"))
+            for item in local[:10]:
+                lines.append(design.bullet(
+                    f"{item.get('host')} · {item.get('namespace')} · {item.get('namespace_note')}"
+                ))
+        lines.append("")
+        lines.extend(design.footer())
+        return "\n".join(lines)
+
+    if section == "history":
+        lines.append(design.category(G["history"], "Historical Changes"))
+        if not history:
+            lines.append(design.note("No earlier completed discovery was available for comparison."))
+        else:
+            lines.append(design.field("Previous observation", history.get("old_observed_at")))
+            lines.append(design.field("Current observation", history.get("new_observed_at")))
+            for item in history.get("summary") or []:
+                lines.append(design.bullet(item))
+            if history.get("new_hosts"):
+                lines.append(design.field("New hosts", ", ".join(history["new_hosts"][:12])))
+            if history.get("removed_hosts"):
+                lines.append(design.field("Removed hosts", ", ".join(history["removed_hosts"][:12])))
+            for change in (history.get("status_changes") or [])[:8]:
+                lines.append(design.bullet(
+                    f"{change.get('host')}: {change.get('old')} → {change.get('new')}"
+                ))
+            lines.append(design.note(history.get("note") or ""))
+        lines.append("")
+        lines.extend(design.footer())
+        return "\n".join(lines)
+
+    analytics = result.get("analytics") or {}
+    lines.append(design.category(G["request"], "Response Intelligence"))
+    lines.append(design.field("Vantage", intel.get("vantage") or "production VPS"))
+    lines.append(design.field("Observed at", intel.get("observed_at")))
+    resource_count = len(intel.get("resources") or [])
+    lines.append(design.field("Resources", analytics.get("resources_fetched", resource_count)))
+    lines.append(design.field(
+        "Resources answered",
+        analytics.get("resources_ok", sum(
+            1 for item in intel.get("resources") or []
+            if isinstance(item, dict) and item.get("status") is not None
+        )),
+    ))
+    lines.append(design.field("References", analytics.get("unique_references", 0)))
+    lines.append(design.field("Unique hosts", analytics.get("unique_hosts", 0)))
+    lines.append(design.field("Subdomain references", len(intel.get("subdomain_hosts") or [])))
+    lines.append(design.field("Related infrastructure", len(intel.get("related_hosts") or [])))
+    lines.append(design.field("Bytes downloaded", analytics.get("bytes_downloaded", 0)))
+    lines.append("")
+    lines.append(design.category(G["security"], "Interception"))
+    portal = intel.get("captive_portal") or {}
+    lines.append(design.field("Captive portal", portal.get("status") or "NOT TESTED"))
+    lines.append(design.field("Infrastructure links", len(graph.get("edges") or [])))
+    lines.extend(_confidence_lines(payload))
+    lines.append("")
+    lines.append(design.category(G["history"], "Comparison"))
+    for item in (history.get("summary") or ["No earlier completed discovery."]):
+        lines.append(design.bullet(item))
+    lines.append("")
+    lines.append(design.note(
+        "This view reports observations. It does not claim that a referenced "
+        "host is operational and does not assign ownership from shared "
+        "infrastructure."
+    ))
+    lines.append("")
+    lines.extend(design.footer())
+    return "\n".join(lines)
 
 
 def full_report(payload):
@@ -785,9 +1072,88 @@ def full_report(payload):
     for item in candidates(payload):
         lines.extend(_candidate_report_lines(item, payload))
 
+    intel = _intel(payload)
+    graph = _graph(payload)
+    history = _history(payload)
+    next_section = 11
+
+    if intel:
+        lines.append(design.category(G["request"], f"{next_section}. Response Intelligence"))
+        resources = [item for item in intel.get("resources") or [] if isinstance(item, dict)]
+        lines.append(design.field("Vantage", intel.get("vantage") or "production VPS"))
+        lines.append(design.field("Observed at", intel.get("observed_at")))
+        lines.append(design.field("Resources examined", len(resources)))
+        lines.append(design.field("References extracted", len(intel.get("references") or [])))
+        if intel.get("subdomain_hosts"):
+            lines.append(design.field("Subdomain references", ", ".join(intel["subdomain_hosts"][:12])))
+        if intel.get("related_hosts"):
+            lines.append(design.field("Related infrastructure", ", ".join(intel["related_hosts"][:12])))
+        if intel.get("errors"):
+            lines.append(design.field(
+                f"{G['warning']} Resource errors",
+                "; ".join(safe_text(item) for item in intel["errors"][:4]),
+            ))
+        for resource in resources[:8]:
+            status = resource.get("status")
+            lines.append(design.bullet(
+                f"{safe_url(resource.get('url'))} · "
+                f"HTTP {status if status is not None else 'NO RESPONSE'} "
+                f"· {len(resource.get('references') or [])} references"
+            ))
+            if resource.get("error"):
+                lines.append(design.bullet(f"{G['failed']} {safe_text(resource.get('error'))}"))
+        lines.append("")
+        next_section += 1
+
+    portal = intel.get("captive_portal") or {}
+    local_names = [item for item in candidates(payload) if item.get("local_namespace")]
+    if portal or local_names:
+        lines.append(design.category(G["security"], f"{next_section}. Captive Portal & Namespace"))
+        if portal:
+            lines.append(design.field("Status", portal.get("status") or "NOT TESTED"))
+            if portal.get("original_url"):
+                lines.append(design.field(f"{G['start']} Original", safe_url(portal.get("original_url"))))
+            if portal.get("final_url"):
+                lines.append(design.field(f"{G['destination']} Final", safe_url(portal.get("final_url"))))
+            if portal.get("portal_host"):
+                lines.append(design.field(f"{G['host']} Portal host", portal.get("portal_host")))
+            for indicator in portal.get("indicators") or []:
+                lines.append(design.bullet(safe_text(indicator)))
+        for item in local_names[:10]:
+            lines.append(design.bullet(
+                f"{item.get('host')} · {item.get('namespace')} · {item.get('namespace_note')}"
+            ))
+        lines.append("")
+        next_section += 1
+
+    if graph.get("edges"):
+        lines.append(design.category(G["redirect"], f"{next_section}. Infrastructure Relationships"))
+        for edge in (graph.get("edges") or [])[:15]:
+            lines.append(design.bullet(
+                f"{edge.get('source')} → {str(edge.get('relation') or '').replace('_', ' ')} "
+                f"→ {edge.get('target')} ({edge.get('status')}, {edge.get('confidence')})"
+            ))
+        lines.append(design.note(
+            "Shared infrastructure is correlation evidence, not ownership proof."
+        ))
+        lines.append("")
+        next_section += 1
+
+    if history:
+        lines.append(design.category(G["history"], f"{next_section}. Historical Changes"))
+        for item in history.get("summary") or []:
+            lines.append(design.bullet(item))
+        if history.get("new_hosts"):
+            lines.append(design.field("New hosts", ", ".join(history["new_hosts"][:12])))
+        if history.get("removed_hosts"):
+            lines.append(design.field("Removed hosts", ", ".join(history["removed_hosts"][:12])))
+        lines.append(design.note(history.get("note") or ""))
+        lines.append("")
+        next_section += 1
+
     handoffs = payload.get("handoffs") or []
     if handoffs:
-        lines.append(design.category("🔬", "11. Host Scanner Handoffs"))
+        lines.append(design.category("🔬", f"{next_section}. Host Scanner Handoffs"))
         for item in handoffs:
             lines.append(design.bullet(
                 f"{item.get('host')} — host scan {item.get('job_id')} "
@@ -798,10 +1164,11 @@ def full_report(payload):
             "the discovery result is not replaced."
         ))
         lines.append("")
+        next_section += 1
 
     special = result.get("special_candidates") or []
     if special:
-        lines.append(design.category("⚠️", "12. Investigation Evidence"))
+        lines.append(design.category("⚠️", f"{next_section}. Investigation Evidence"))
         for item in special:
             lines.append(design.bullet(
                 f"{item.get('host')} — {item.get('source') or 'discovery source'}"
