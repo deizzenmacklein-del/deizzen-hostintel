@@ -15,7 +15,9 @@ Status legend: DONE / PARTIAL / NOT IMPLEMENTED.
 - Rate limiting: DONE (basic)
 - SSRF protection: DONE
 - Host Scanner: DONE (real DNS, HTTP/HTTPS, TLS/SNI, CDN, ports 80/443/22 and verified subdomains; timings, cookies, metadata; priority `.co.ke`/`.com` candidates and verified ISP Ledger finding)
+- Host Scanner submenus: DONE (consistent emoji vocabulary across overview, DNS, DNSSEC, IP, server/technology, HTTP, TLS, ports, security, CDN, performance, discovery and redirect views)
 - Host Intelligence Report: DONE (bold heading, DNSSEC reason, TLS certificate validity/expiry, ASN/country formatting, honest unavailable states, concise redirect intelligence)
+- Full Host Intelligence Report: DONE (13 organized sections shared with the Telegram submenus and PDF export; no raw placeholders or duplicated detail)
 - Redirect intelligence: DONE (HTTP/HTTPS hop trace, 301/302/303/307/308, loops, limits, failures, sanitised destinations)
 - SNI Analyzer: DONE (real TLS; expanded cert parsing, ALPN, endpoints, controlled comparisons)
 - WebSocket Tester: DONE (real handshake)

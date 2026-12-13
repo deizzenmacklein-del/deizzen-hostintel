@@ -452,6 +452,32 @@ def _local_chain(hostname, resolver):
     if not root_dnskey["rrsets"]:
         result["local_validation"] = "INCOMPLETE"
         result["errors"].append(f"root DNSKEY not available ({root_dnskey['error']})")
+        # The chain cannot be validated without the trust anchor, but the
+        # resolver may still return the zone's DS and DNSKEY records.  Walk
+        # from the queried name upwards, stop at the first signed zone, and
+        # keep that evidence so the report never claims "no DS" when the
+        # lookup simply did not run.  Three bounded candidates only.
+        for candidate in list(reversed(_zone_candidates(hostname)))[:3]:
+            ds_q = _query(resolver, candidate, "DS")
+            key_q = _query(resolver, candidate, "DNSKEY")
+            ds_count = len(ds_q["rrsets"][0]) if ds_q.get("rrsets") else 0
+            key_count = len(key_q["rrsets"][0]) if key_q.get("rrsets") else 0
+            if not (ds_count or key_count):
+                continue
+            result["ds_count"] = ds_count
+            result["ds_error"] = ds_q.get("error")
+            result["chain_steps"].append({
+                "zone": str(candidate),
+                "ds": f"{ds_count} record(s)" if ds_count else "none returned",
+                "dnskey": f"{key_count} key(s)" if key_count else "none returned",
+                "signature": "NOT VERIFIED (root anchor unavailable)",
+            })
+            if key_count:
+                result["dnskey_count"] = key_count
+                result["dnskey_error"] = key_q.get("error")
+                result["signed_zone"] = str(candidate)
+                result["signatures"].extend(summarize_signatures(key_q.get("sigs")))
+                break
         return result
 
     root_rrset = root_dnskey["rrsets"][0]
@@ -711,6 +737,14 @@ def classify_dnssec(evidence):
     dnssec_data = e.get("resolver_dnssec_data")
     proof = e.get("denial_proof") or {}
     proof_valid = bool(proof.get("validated"))
+    local_errors = [str(err) for err in (e.get("local_errors") or [])]
+    trust_anchor_unavailable = any(
+        marker in " ".join(local_errors).lower()
+        for marker in (
+            "root dnskey not available", "root dnskey query failed",
+            "root trust anchor", "trust anchor not available",
+        )
+    )
 
     status = STATUS_INDETERMINATE
     reason = "evidence is not sufficient for a DNSSEC conclusion"
@@ -729,6 +763,14 @@ def classify_dnssec(evidence):
     elif lookup_error in ("TIMEOUT", "SERVFAIL") and dnskey_count == 0 and ds_count == 0:
         status = STATUS_INDETERMINATE
         reason = f"DNS lookup did not complete ({lookup_error})"
+    elif trust_anchor_unavailable:
+        # The root DNSKEY could not be fetched or read.  That is a failed
+        # check, not evidence that the zone is unsigned.
+        status = STATUS_INDETERMINATE
+        reason = (
+            "the root DNSKEY or trust anchor could not be retrieved, so the "
+            "chain of trust cannot be established"
+        )
     elif ds_count > 0 and dnskey_count == 0:
         status = STATUS_FAILED
         if dnskey_error in ("SERVFAIL", "TIMEOUT"):
@@ -740,8 +782,7 @@ def classify_dnssec(evidence):
             reason = f"a DS record exists but DNSKEY data is missing ({dnskey_error or 'not returned'})"
     elif local == "FAILED":
         status = STATUS_FAILED
-        errors = e.get("local_errors") or []
-        reason = errors[0] if errors else "signature or chain-of-trust verification failed"
+        reason = local_errors[0] if local_errors else "signature or chain-of-trust verification failed"
     elif local == "INSECURE" and dnskey_count > 0:
         status = STATUS_SIGNED_NOT_VALIDATED
         reason = (

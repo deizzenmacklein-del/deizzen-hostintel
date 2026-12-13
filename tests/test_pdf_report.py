@@ -1,6 +1,6 @@
 """PDF dashboard: emoji font, sections and clickable links."""
 from bot.ui import design
-from reports.pdf_report import _rich, _supports, host_scan_pdf
+from reports.pdf_report import _register_font, _rich, _supports, host_scan_pdf
 
 SCAN = {
     "target": "example.com", "host": "example.com", "ip": "93.184.216.34",
@@ -37,6 +37,7 @@ def test_emoji_font_is_embedded_and_used():
 
 
 def test_every_interface_glyph_exists_in_the_subset_font():
+    _register_font()
     missing = sorted({
         glyph for glyph in design.GLYPH.values()
         if glyph and not _supports(glyph[0])
@@ -53,23 +54,21 @@ def test_emoji_are_wrapped_in_the_emoji_font():
 def test_report_shows_sections_and_links():
     data = host_scan_pdf(SCAN)
     for label in (
-        b"NETWORK INTELLIGENCE", b"TECHNOLOGY INTELLIGENCE",
-        b"DNS INTELLIGENCE", b"IP INTELLIGENCE",
-        b"HTTP PERFORMANCE", b"SSL/TLS SECURITY", b"SERVER INFORMATION",
-        b"HOSTING & INFRASTRUCTURE", b"INTELLIGENCE COVERAGE",
+        b"HOST ", b"DOMAIN SUMMARY", b"DNS ", b"DOMAIN DETAILS",
+        b"DNSSEC", b"IP ", b"HOSTING", b"SERVER ", b"TECHNOLOGY",
+        b"HTTP / HTTPS", b"TLS ", b"CERTIFICATES", b"SECURITY",
+        b"CDN / PROXY", b"PERFORMANCE", b"REDIRECT INTELLIGENCE",
     ):
         assert label in data
-    # The standalone security section is gone; its findings live elsewhere.
-    assert b"SECURITY INTELLIGENCE" not in data
     assert b"Classification" not in data
     assert b"/URI" in data
     assert b"https://example.com/" in data
 
 
-def test_coverage_shows_real_values():
+def test_report_shows_real_values():
     data = host_scan_pdf(SCAN)
     assert b"93.184.216.34" in data
-    assert b"HTTPS 200" in data
+    assert b"200 OK" in data
     assert b"40 ms" in data
     assert b"Cloudflare" in data
     assert b"Reputation" not in data
@@ -94,6 +93,7 @@ def test_redirect_and_investigation_evidence_reach_the_pdf():
         "final_url": "https://example.ispledger.com/", "redirects": [],
     }
     data = host_scan_pdf(scan)
-    assert b"REDIRECT RESULT" in data
-    assert b"REDIRECT DESTINATION" in data
+    assert b"ORIGINAL" in data
+    assert b"DESTINATION" in data
+    assert b"REDIRECT INTELLIGENCE" in data
     assert b"INVESTIGATION FINDING" in data

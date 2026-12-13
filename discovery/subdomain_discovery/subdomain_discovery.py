@@ -254,20 +254,35 @@ def classify_host(host, addresses=None, error=None, responded=None):
 
 
 async def validate_candidate(host, probe=None):
-    """Validate one candidate.  ``probe`` is an optional async callable."""
+    """Validate one candidate.  ``probe`` is an optional async callable.
+
+    A probe may return a bool or a dict of HTTP evidence.  The evidence is
+    kept with the candidate so the discovery view can show the real DNS,
+    HTTP/HTTPS and final status instead of a bare status word.
+    """
     addresses, error = await asyncio.to_thread(dns_lookup, host)
     responded = None
+    http_evidence = None
     if addresses and probe is not None:
         try:
-            responded = bool(await probe(host))
+            result = await probe(host)
         except Exception:
-            responded = False
+            result = None
+        if isinstance(result, dict):
+            http_evidence = result
+            responded = bool(result.get("ok"))
+        else:
+            responded = bool(result)
+            http_evidence = {"responded": responded}
+    if http_evidence is None:
+        http_evidence = {"responded": False}
     status = classify_host(host, addresses, error, responded)
     return {
         "host": host,
         "status": status,
         "addresses": addresses,
         "error": error,
+        "http": http_evidence,
         "confirmed": status == LIVE,
     }
 

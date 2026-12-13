@@ -87,7 +87,7 @@ def test_report_has_no_overview_or_reachability_field():
     assert "INTELLIGENCE OVERVIEW" not in upper
     assert "REACHABILITY" not in upper
     assert "93.184.216.34" in out
-    assert "HTTPS 200" in upper
+    assert "HTTPS: 200 OK" in upper
     assert "COMPLETED" not in upper
 
 

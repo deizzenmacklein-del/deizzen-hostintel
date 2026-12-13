@@ -67,12 +67,12 @@ def scan_running_kb(job_id, kind="host"):
 def custom_scan_categories_kb(selected=None):
     selected = selected or set()
     cats = [
-        ("🌐 DNS Intelligence", "dns"),
-        ("🔗 HTTP Analysis", "http"),
-        ("📍 IP & Hosting", "ip"),
+        ("🧭 DNS Intelligence", "dns"),
+        ("🌐 HTTP Analysis", "http"),
+        ("🌍 IP & Hosting", "ip"),
         ("🖥️ Server Identification", "server"),
-        ("🌐 Subdomain Discovery", "subdomains"),
-        ("🔌 Ports & Services", "ports"),
+        ("🔍 Subdomain Discovery", "subdomains"),
+        ("🚪 Ports & Services", "ports"),
     ]
     rows = []
     for i in range(0, len(cats), 2):
@@ -81,7 +81,7 @@ def custom_scan_categories_kb(selected=None):
             mark = "✅ " if key in selected else ""
             row.append(InlineKeyboardButton(f"{mark}{label}", callback_data=f"scan:cat:{key}"))
         rows.append(row)
-    rows.append([InlineKeyboardButton("🚀 Run Custom Scan", callback_data="scan:custom:run")])
+    rows.append([InlineKeyboardButton("🔄 Run Custom Scan", callback_data="scan:custom:run")])
     rows.append([InlineKeyboardButton("⬅️ Back to Scanner", callback_data="user:host_scanner")])
     return InlineKeyboardMarkup(rows)
 

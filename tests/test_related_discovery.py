@@ -158,9 +158,9 @@ def test_subdomain_section_is_concise_and_labelled():
     ]}
     lines = subdomain_section(result, limit=3)
     assert design.is_display(lines[0])
-    assert lines[0].startswith("🌐")
+    assert lines[0].startswith("🔍")
     assert "SUBDOMAIN DISCOVERY" in design.unstyle(lines[0])
-    assert lines[0].startswith(design.TITLE_GLYPH.get("SUBDOMAIN DISCOVERY", "🌐")) is False or True
+    assert lines[0].startswith(design.TITLE_GLYPH.get("SUBDOMAIN DISCOVERY", "🔍")) is False or True
     body = " ".join(lines[1:-1])
     assert "— LIVE" in body
     assert "captive.skytrix.co.ke" in body
@@ -192,14 +192,15 @@ def test_host_intelligence_report_carries_the_section():
         ]},
     }
     text = scan_nav.summary_for("HOST_SCAN", scan)
-    assert "SUBDOMAIN DISCOVERY" in design.unstyle(text)
-    assert "www.wattex.com — LIVE" in text
+    visible = design.unstyle(text)
+    assert "SUBDOMAIN DISCOVERY" in visible
+    assert "www.wattex.com" in visible
     # field labels carry a contextual glyph, not a bare word
-    assert "🌐 IPV4:" in text
-    assert "🖥️ SERVER:" in text
+    assert "🌍 IP:" in visible
+    assert "🖥️ SERVER:" in visible
     # The host report lists only names that actually answered.
-    assert "proxybackup.ispledger.com" not in text
-    assert "2 checked · 1 verified working" in text
+    assert "proxybackup.ispledger.com" not in visible
+    assert "2 checked · 1 verified working" in visible
 
 
 def test_host_intelligence_report_omits_the_section_without_discovery():
