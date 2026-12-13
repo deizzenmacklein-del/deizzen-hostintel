@@ -205,7 +205,7 @@ def test_discovery_page_keeps_later_candidates_selectable():
         button.callback_data for row in page_two.inline_keyboard for button in row
     ]
     assert "dscan:SCAN-page:list:3" in page_two_callbacks
-    assert any(callback == "dscan:SCAN-page:inspect:9" for callback in page_two_callbacks)
+    assert "dscan:SCAN-page:inspect:9:list:2" in page_two_callbacks
 
 
 def test_inspection_report_separates_each_hostname():
@@ -490,7 +490,8 @@ async def test_inspect_all_stops_after_a_cancelled_host(monkeypatch):
                user_id=1001, summary="", report_text="")
     calls = []
 
-    async def fake_scan(update, context, host, mode, cats, job_id=None):
+    async def fake_scan(update, context, host, mode, cats, job_id=None,
+                        discovery_origin=None):
         calls.append(host)
         if len(calls) == 2:
             return {"status": "CANCELLED", "job_id": "SCAN-cancelled"}
@@ -520,7 +521,8 @@ async def test_inspect_all_never_exceeds_the_server_side_limit(monkeypatch):
                user_id=1001, summary="", report_text="")
     calls = []
 
-    async def fake_scan(update, context, host, mode, cats, job_id=None):
+    async def fake_scan(update, context, host, mode, cats, job_id=None,
+                        discovery_origin=None):
         calls.append(host)
         return {"status": "SUCCESS", "job_id": "SCAN-" + host.split(".")[0], "host": host}
 

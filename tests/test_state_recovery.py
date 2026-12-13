@@ -84,12 +84,11 @@ async def test_dashboard_replaces_the_tapped_screen():
     await callback_router(update, context)
 
     query = update.callback_query
-    # The tapped keyboard is cleared and the same message becomes the panel.
+    # The tapped message becomes the User Panel, not the Admin Panel.
     assert query.message.edits
-    assert query.message.edits[0][0] == "markup"
-    assert query.message.edits[0][1] is None
     text = _visible(query.message.edits[-1][0])
-    assert "CONTROL CENTER" in text
+    assert "USER ACCESS" in text
+    assert "CONTROL CENTER" not in text
     assert query.message.replies == []
 
 

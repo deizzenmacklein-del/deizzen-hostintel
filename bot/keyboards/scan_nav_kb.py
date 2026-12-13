@@ -1,7 +1,7 @@
 """Keyboards for interactive scan result navigation."""
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-from bot.keyboards.user_kb import nav_row
+from bot.keyboards.user_kb import handoff_report_kb, nav_row
 
 
 def _file_rows(job_id):
@@ -11,7 +11,14 @@ def _file_rows(job_id):
     ]
 
 
-def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False):
+def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None):
+    # A Discovery handoff is a separate workflow.  Its report offers the six
+    # agreed actions only; the normal Host Scanner section menu stays out.
+    if kind == "HOST_SCAN" and discovery:
+        return handoff_report_kb(
+            job_id,
+            back_callback=discovery.get("back_callback") or "user:usermenu",
+        )
     if kind == "PORT_SCAN":
         rows = [
             [
@@ -82,7 +89,12 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False):
     return InlineKeyboardMarkup(rows)
 
 
-def section_nav(job_id, section, page=1, total=1):
+def section_nav(job_id, section, page=1, total=1, discovery=None):
+    if discovery:
+        return handoff_report_kb(
+            job_id,
+            back_callback=discovery.get("back_callback") or "user:usermenu",
+        )
     rows = []
     nav = []
     if total and total > 1:

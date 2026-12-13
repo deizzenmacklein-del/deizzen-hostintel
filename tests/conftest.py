@@ -14,6 +14,16 @@ os.environ["TIMEZONE"] = "UTC"
 
 
 @pytest.fixture(autouse=True)
+def fresh_screens():
+    # Navigation state is per Telegram chat in production; tests must not
+    # inherit the previous test's current screen.
+    from bot.ui import screens
+    screens.reset()
+    yield
+    screens.reset()
+
+
+@pytest.fixture(autouse=True)
 async def fresh_db():
     # Reset DB singleton between tests.
     import database.db as dbmod

@@ -69,7 +69,8 @@ def test_discovery_dashboard_summarises_counts_without_a_candidate_report():
     assert "QUALIFIED PRIORITY: 2" in dashboard
     assert "VERIFIED WORKING: 2" in dashboard
     assert "REJECTED / NOT WORKING: 2" in dashboard
-    assert "UNVERIFIED / INCONCLUSIVE: 1" in dashboard
+    assert "INCONCLUSIVE: 1" in dashboard
+    assert "WORKING — LIMITED EVIDENCE: 0" in dashboard
     assert "REJECTED RECORDS: 1" in dashboard
     # The dashboard is a summary: candidate lists live in category views.
     assert "www.skytrix.co.ke" not in dashboard
@@ -86,7 +87,7 @@ def test_discovery_dashboard_summarises_counts_without_a_candidate_report():
     assert "login.skytrix.co.ke" in rejected
     assert "old.skytrix.co.ke" in rejected
     inconclusive = design.unstyle(discovery_view.category_text(_payload(), "inconclusive"))
-    assert "UNVERIFIED / INCONCLUSIVE" in inconclusive
+    assert "INCONCLUSIVE" in inconclusive
     assert "captive.skytrix.co.ke" in inconclusive
     report = design.unstyle(discovery_view.full_report(_payload()))
     assert "wildcard certificate entry" in report
@@ -109,10 +110,11 @@ def test_full_report_contains_every_group_and_candidate_evidence():
     assert "3. REQUIRED PRIORITY CHECKS" in text
     assert "4. QUALIFIED PRIORITY HOSTS" in text
     assert "5. VERIFIED WORKING SUBDOMAINS" in text
-    assert "6. UNVERIFIED / INCONCLUSIVE" in text
-    assert "7. REJECTED / NOT WORKING" in text
-    assert "8. REJECTED" in text
-    assert "9. CANDIDATE EVIDENCE" in text
+    assert "6. WORKING — LIMITED EVIDENCE" in text
+    assert "7. INCONCLUSIVE" in text
+    assert "8. REJECTED / NOT WORKING" in text
+    assert "9. REJECTED" in text
+    assert "10. CANDIDATE EVIDENCE" in text
     assert "POWERED BY DEIZZEN 001" in text
 
 
@@ -280,14 +282,16 @@ async def test_wildcard_dns_is_not_reported_as_a_verified_subdomain(monkeypatch)
     assert www["status"] == sd.UNVERIFIED
     assert www["priority"] is False
     text = design.unstyle(discovery_view.category_text(
-        {"job_id": "SCAN-wild", "discovery": result}, "inconclusive",
+        {"job_id": "SCAN-wild", "discovery": result}, "limited",
     ))
-    assert "wildcard default · not attributed" in text
+    assert "WORKING — LIMITED EVIDENCE" in text
+    assert "wildcard default" in text
     dashboard = design.unstyle(discovery_view.dashboard({
         "job_id": "SCAN-wild", "discovery": result,
     }))
     assert "VERIFIED WORKING: 0" in dashboard
-    assert "UNVERIFIED / INCONCLUSIVE: 1" in dashboard
+    assert "WORKING — LIMITED EVIDENCE: 1" in dashboard
+    assert "INCONCLUSIVE: 0" in dashboard
 
 
 class _FakeMessage:
