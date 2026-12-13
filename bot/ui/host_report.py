@@ -69,6 +69,8 @@ PORT_WORDS = {
 
 MISSING = {"", "none", "null", "n/a", "na", "unknown", "not tested", "[]", "{}"}
 
+LOCAL_NAMESPACES = ("LOCAL / NON-PUBLIC", "PRIVATE NETWORK HOST")
+
 
 # ---------------------------------------------------------------------------
 # Small value helpers
@@ -480,12 +482,21 @@ def dns_rows(scan, include_dnssec=True):
         return [("note", "", "DNS was not assessed in this scan.")], False
 
     dns_error = str(dns.get("error") or "").strip()
+    namespace_value = str(scan.get("namespace") or "").strip()
+    local_namespace = namespace_value in LOCAL_NAMESPACES
     record_types = ("A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA")
     observed_types = [rtype for rtype in record_types if rtype in dns]
     if dns_error and not observed_types:
         # A failed resolver is not an empty answer.  Never report it as
         # "no records", which would turn an incomplete check into a negative
         # finding.
+        if local_namespace:
+            return [
+                ("field", f"{G['network']} Namespace", namespace_value),
+                ("note", "", scan.get("namespace_note") or
+                 "A public resolver cannot verify a local namespace."),
+                ("field", f"{G['dns']} Public DNS", f"FAILED · {dns_error}"),
+            ], True
         return [("field", f"{G['failed']} DNS lookup", f"FAILED · {dns_error}")], True
 
     rows = []
@@ -520,7 +531,14 @@ def dns_rows(scan, include_dnssec=True):
         rows.append(("note", "", "PTR lookup was not performed in this scan."))
 
     if nxdomain and not has_values:
-        rows.insert(0, ("field", f"{G['failed']} Domain status", "NXDOMAIN · the domain does not exist"))
+        if local_namespace:
+            rows.insert(0, ("field", f"{G['network']} Namespace", namespace_value))
+            if present(scan.get("namespace_note")):
+                rows.insert(1, ("note", "", scan.get("namespace_note")))
+            rows.insert(2, ("field", f"{G['dns']} Public DNS",
+                            "NXDOMAIN · not resolvable from the production VPS"))
+        else:
+            rows.insert(0, ("field", f"{G['failed']} Domain status", "NXDOMAIN · the domain does not exist"))
     elif nxdomain:
         rows.append(("note", "", f"NXDOMAIN returned for: {', '.join(nxdomain)}."))
     if missing:
@@ -567,6 +585,17 @@ def dns_rows(scan, include_dnssec=True):
 
 def dnssec_rows(scan):
     scan = scan or {}
+    namespace_value = str(scan.get("namespace") or "").strip()
+    if namespace_value in LOCAL_NAMESPACES:
+        return [
+            ("field", f"{G['network']} Namespace", namespace_value),
+            ("field", f"{G['dnssec']} Validation status",
+             f"{G['inconclusive']} NOT APPLICABLE"),
+            ("note", "",
+             "Public DNSSEC does not validate a local or custom namespace. "
+             "There is no public zone to sign until the name resolves from an "
+             "authorized local vantage."),
+        ], True
     dns = scan.get("dns") if isinstance(scan.get("dns"), dict) else {}
     ds = dns.get("dnssec") or scan.get("dnssec") or {}
     if not isinstance(ds, dict) or not ds:
@@ -1039,6 +1068,12 @@ def http_rows(scan, include_security_headers=True, include_redirect_detail=True,
     if errors:
         for error in errors[:3]:
             rows.append(("field", f"{G['failed']} Request error", error))
+    namespace_value = str(scan.get("namespace") or "").strip()
+    if namespace_value in LOCAL_NAMESPACES:
+        rows.append(("note", "",
+                     "This is a local or custom namespace. The production VPS "
+                     "cannot route to it, so an unreachable request here is not "
+                     "proof that the host is offline."))
     if not rows or (len(rows) == 1 and rows[0][0] == "field" and rows[0][1].endswith("Tested URL")):
         return [("note", "", "No HTTP or HTTPS response was observed.")], True
     return rows, True
@@ -1435,6 +1470,97 @@ def _isp_finding_rows(scan):
     return rows
 
 
+def _provider_intel(scan):
+    """Provider evidence from the scan or the response-intelligence payload."""
+    scan = scan or {}
+    value = scan.get("provider_intel")
+    if not isinstance(value, dict):
+        value = (scan.get("response_intel") or {}).get("provider_intel")
+    return value if isinstance(value, dict) else {}
+
+
+def _provider_status_text(item):
+    status = (item or {}).get("status")
+    if status is None:
+        return "NO RESPONSE"
+    return f"HTTP {status_text(status)}"
+
+
+def _provider_mark(item):
+    """A green mark only for a successful provider response."""
+    status = (item or {}).get("status")
+    if status is None:
+        return G["failed"]
+    try:
+        return G["verified"] if 200 <= int(status) < 400 else G["warning"]
+    except (TypeError, ValueError):
+        return G["inconclusive"]
+
+
+def hotspot_rows(scan):
+    """Public WISPMAN provider evidence for a local .spot/.wifi target."""
+    provider = _provider_intel(scan)
+    if not provider:
+        return [], False
+    rows = [
+        ("field", f"{G['provider']} Provider", provider.get("provider") or "WISPMAN"),
+        ("field", f"{G['network']} Target namespace",
+         provider.get("namespace") or scan.get("namespace") or "LOCAL / NON-PUBLIC"),
+        ("field", f"{G['status']} Correlation", provider.get("status") or "INCONCLUSIVE"),
+        ("field", f"{G['request']} Provider domains tested",
+         f"{provider.get('reachable', 0)}/{provider.get('tested', 0)} answered"),
+    ]
+    for item in provider.get("domains") or []:
+        if not isinstance(item, dict):
+            continue
+        host = str(item.get("host") or "")
+        if not host:
+            continue
+        mark = _provider_mark(item)
+        detail = _provider_status_text(item)
+        if item.get("title"):
+            detail += f" · {item.get('title')}"
+        if item.get("server"):
+            detail += f" · {item.get('server')}"
+        rows.append(("field", f"{mark} Provider domain", f"{host} · {detail}"))
+        if item.get("final_url") and item.get("final_url") != item.get("url"):
+            rows.append(("bullet", "", f"{G['destination']} {item.get('final_url')}"))
+        if item.get("relation"):
+            rows.append(("bullet", "", f"{G['evidence']} {item.get('relation')}"))
+        if item.get("error"):
+            rows.append(("bullet", "", f"{G['failed']} {item.get('error')}"))
+    if provider.get("note"):
+        rows.append(("note", "", provider.get("note")))
+    else:
+        rows.append(("note", "",
+                     "Provider availability is not proof that this local name "
+                     "belongs to that provider or that it is online."))
+    rows.append(("note", "",
+                 "Run Host Scanner on a provider domain for a full assessment."))
+    return rows, True
+
+
+def _provider_overview_rows(scan):
+    """Compact first-page provider summary; details live in the section."""
+    provider = _provider_intel(scan)
+    if not provider:
+        return []
+    domains = [
+        str(item.get("host")) for item in provider.get("domains") or []
+        if isinstance(item, dict) and item.get("host")
+    ]
+    rows = [
+        ("field", f"{G['provider']} Provider",
+         f"{provider.get('provider') or 'WISPMAN'} · "
+         f"{provider.get('reachable', 0)}/{provider.get('tested', 0)} answered"),
+    ]
+    if domains:
+        rows.append(("field", f"{G['request']} Domains", ", ".join(domains)))
+    if provider.get("status"):
+        rows.append(("field", f"{G['status']} Correlation", provider.get("status")))
+    return rows
+
+
 def discovery_rows(scan):
     scan = scan or {}
     result = scan.get("subdomains")
@@ -1569,6 +1695,9 @@ def _summary_rows(scan):
     state = scan.get("status")
     if present(state):
         rows.append(("field", f"{G['status']} Scan status", state))
+    namespace_value = str(scan.get("namespace") or "").strip()
+    if namespace_value:
+        rows.append(("field", f"{G['network']} Namespace", namespace_value))
     return rows
 
 
@@ -1611,6 +1740,8 @@ def section_definitions(scan, full=False):
     add("perf", G["performance"], "PERFORMANCE", perf_data, perf_ok)
     discovery_data, discovery_ok = discovery_rows(scan)
     add("related", G["discovery"], "SUBDOMAIN DISCOVERY", discovery_data, discovery_ok)
+    hotspot_data, hotspot_ok = hotspot_rows(scan)
+    add("hotspot", G["provider"], "HOTSPOT PROVIDER INTELLIGENCE", hotspot_data, hotspot_ok)
     redirect_data = redirect_detail(scan)
     if not redirect_data:
         intel = ((scan.get("http") or {}).get("redirect") or {})
@@ -1722,6 +1853,11 @@ def discovery_overview_text(scan):
     rows = []
     if present(host):
         rows.append(("field", f"{G['host']} Hostname", host))
+    if present(scan.get("namespace")):
+        rows.append(("field", f"{G['network']} Namespace", scan.get("namespace")))
+    provider_rows = _provider_overview_rows(scan)
+    if provider_rows:
+        rows.extend(provider_rows)
     addresses = _addresses(scan)
     if addresses:
         rows.append(("field", f"{G['ip']} IP address", ", ".join(addresses)))
@@ -1806,6 +1942,7 @@ def overview_text(scan):
     lines.extend(_overview_block(G["domain"], "Target Information", [
         ("field", f"{G['host']} Host", host),
         ("field", f"{G['start']} URL", target_url(scan)),
+        ("field", f"{G['network']} Namespace", scan.get("namespace")),
     ]))
 
     addresses = _addresses(scan)
@@ -1815,6 +1952,10 @@ def overview_text(scan):
     ]))
 
     lines.extend(_overview_block(G["dns"], "DNS Overview", dns_overview_rows(scan)))
+
+    lines.extend(_overview_block(
+        G["provider"], "Hotspot Provider", _provider_overview_rows(scan),
+    ))
 
     asn, asn_org = _split_asn(ipi.get("asn"))
     hosting_rows = [

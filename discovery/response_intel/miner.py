@@ -14,7 +14,7 @@ import re
 import time
 from urllib.parse import urljoin, urlsplit
 
-from discovery.response_intel import captive, namespace
+from discovery.response_intel import captive, hotspot, namespace
 from discovery.response_intel.extractor import (
     extract_references, hosts_from_references, normalise_host,
 )
@@ -355,12 +355,19 @@ async def mine_target(domain, overview=None, fetch=None, cancel_check=None,
             "Custom or local namespace with no public address. The VPS cannot "
             "verify it; no response request was attempted."
         )
+        # The local name cannot be requested from this vantage, but the public
+        # hotspot provider behind a .spot/.wifi namespace can.  This is a
+        # separate public investigation, never a request to the local host.
+        intel["provider_intel"] = await hotspot.investigate(
+            host, cancel_check=cancel_check,
+        )
         intel["analytics"] = {
             "resources_requested": 0, "resources_fetched": 0,
             "resources_ok": 0, "resources_failed": 0,
             "bytes_downloaded": 0, "unique_urls": 0, "unique_hosts": 0,
             "subdomain_hosts": 0, "related_hosts": 0,
             "captive_portal": False,
+            "providers_reachable": (intel["provider_intel"] or {}).get("reachable", 0),
         }
         return intel
 
@@ -480,6 +487,11 @@ async def mine_target(domain, overview=None, fetch=None, cancel_check=None,
     })
     ok = [item for item in resources if item.get("status") is not None]
     failed_homepage = 1 if (homepage_attempted and homepage is None) else 0
+    if hotspot.is_hotspot_target(host):
+        intel["provider_intel"] = await hotspot.investigate(
+            host, cancel_check=cancel_check,
+        )
+    provider = intel.get("provider_intel") or {}
     intel["analytics"] = {
         "resources_requested": requested,
         "resources_fetched": len(resources),
@@ -491,5 +503,6 @@ async def mine_target(domain, overview=None, fetch=None, cancel_check=None,
         "subdomain_hosts": len(subdomains),
         "related_hosts": len(related),
         "captive_portal": bool(portal.get("intercepted")),
+        "providers_reachable": provider.get("reachable", 0),
     }
     return intel

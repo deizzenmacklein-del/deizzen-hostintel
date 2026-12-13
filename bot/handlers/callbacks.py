@@ -35,7 +35,7 @@ TAG_RE = re.compile(r"<[^>]+>")
 JOB_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 ALLOWED_SCAN_SECTIONS = {
     "menu", "full", "rescan", "dns", "dnssec", "ip", "tech", "http", "tls",
-    "security", "ports", "cdn", "perf", "related", "redirect",
+    "security", "ports", "cdn", "perf", "related", "hotspot", "redirect",
 }
 
 
@@ -731,7 +731,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 q, exec_summary(scan),
                 markup=scan_result_menu(
                     job_id, cached.get("kind"), cancellable=cancellable,
-                    discovery=discovery,
+                    discovery=discovery, provider=bool(scan.get("provider_intel")),
                 ),
             )
             return

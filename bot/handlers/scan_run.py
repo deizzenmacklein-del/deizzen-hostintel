@@ -297,7 +297,10 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
                 await message.reply_text(
                     page,
                     parse_mode="HTML",
-                    reply_markup=scan_result_menu(job_id) if last else None,
+                    reply_markup=(
+                        scan_result_menu(job_id, provider=bool(scan.get("provider_intel")))
+                        if last else None
+                    ),
                 )
         await _send_isp_ledger_alert(update, tg_id, scan)
         return scan

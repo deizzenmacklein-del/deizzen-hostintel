@@ -91,6 +91,10 @@ def _source_counts(result):
 
 INSPECT_ALL_LIMIT = 20
 CANDIDATES_PER_PAGE = 8
+DISCOVERY_INTEL_SECTIONS = (
+    "overview", "resources", "relationships", "portal", "history",
+    "engines", "provider",
+)
 
 
 def _dashboard_menu(payload):
@@ -972,7 +976,10 @@ def _intel_menu(job_id):
             InlineKeyboardButton("🛡️ Portal", callback_data=f"dscan:{job_id}:intel:portal"),
         ],
         [
+            InlineKeyboardButton("🏢 Provider", callback_data=f"dscan:{job_id}:intel:provider"),
             InlineKeyboardButton("🧰 Engines", callback_data=f"dscan:{job_id}:intel:engines"),
+        ],
+        [
             InlineKeyboardButton("🗂️ History", callback_data=f"dscan:{job_id}:intel:history"),
         ],
         [InlineKeyboardButton("📄 Full Report", callback_data=f"dscan:{job_id}:preview")],
@@ -1346,7 +1353,7 @@ async def handle_discovery_callback(q, context, tg_id, data):
         return
 
     if action == "intel":
-        section = arg if arg in ("overview", "resources", "relationships", "portal", "history", "engines") else "overview"
+        section = arg if arg in DISCOVERY_INTEL_SECTIONS else "overview"
         await _screen(
             q, discovery_view.network_intelligence_text(payload, section),
             _intel_menu(job_id),

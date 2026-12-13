@@ -113,6 +113,26 @@ def _observations(result, intel, scan_ref):
             location=portal.get("final_url"),
             observed_at=intel.get("observed_at"),
         ))
+    provider = intel.get("provider_intel") or {}
+    for item in provider.get("domains") or []:
+        if not isinstance(item, dict) or not item.get("host"):
+            continue
+        detail = "%s · %s" % (
+            item.get("relation") or "provider candidate",
+            item.get("title") or "no page title",
+        )
+        rows.append(evidence.make_observation(
+            "hotspot_provider", item.get("host"), "provider homepage",
+            domain, scan_ref,
+            status=(
+                evidence.STATUS_CONFIRMED if item.get("reachable")
+                else evidence.STATUS_INCONCLUSIVE
+            ),
+            confidence=0.6 if item.get("relation") == "REFERENCES TARGET" else 0.3,
+            detail=detail[:300],
+            location=item.get("final_url") or item.get("url"),
+            observed_at=provider.get("observed_at") or intel.get("observed_at"),
+        ))
     for candidate in result.get("candidates") or []:
         if not isinstance(candidate, dict) or not candidate.get("host"):
             continue

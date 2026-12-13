@@ -171,18 +171,26 @@ async def test_miner_reuses_scan_body_and_fetches_contextual_resources():
 
 
 @pytest.mark.asyncio
-async def test_miner_does_not_request_a_local_only_namespace_from_the_vps():
+async def test_miner_does_not_request_a_local_only_namespace_from_the_vps(monkeypatch):
     calls = []
 
     async def forbidden(url, trace=None):
         calls.append(url)
         raise AssertionError("local-only target must not be requested")
 
+    async def fake_provider(target, fetch=None, cancel_check=None):
+        return {
+            "provider": "WISPMAN", "target": target, "domains": [],
+            "tested": 0, "reachable": 0, "status": "NO PROVIDER RESPONSE",
+        }
+
+    monkeypatch.setattr(miner.hotspot, "investigate", fake_provider)
     intel = await miner.mine_target("knet.spot", overview={"host": "knet.spot"}, fetch=forbidden)
     assert calls == []
     assert intel["resources"] == []
     assert intel["namespace"] == namespace.LOCAL
     assert intel["captive_portal"]["status"] == "NOT TESTED"
+    assert intel["provider_intel"]["provider"] == "WISPMAN"
 
 
 def test_correlated_http_and_https_are_not_double_counted():
