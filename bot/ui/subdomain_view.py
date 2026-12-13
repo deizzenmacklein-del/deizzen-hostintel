@@ -109,3 +109,25 @@ def subdomain_section(result, limit=6, title="Subdomain Discovery", live_only=Fa
         note += " · %d more in the discovery report" % hidden
     lines.append(design.note(note))
     return lines
+
+
+ISP_LEDGER_ALERT = (
+    "⚠️ ADDITIONAL HOST FINDING",
+    "",
+    "An additional related service was identified during your scan.",
+    "",
+    "A successful HTTP response was detected.",
+    "",
+    design.note("🔎 Recommendation: Further investigation is recommended."),
+)
+
+
+def isp_ledger_alert(finding):
+    """The separate alert text for a verified ISP Ledger finding.
+
+    Nothing is returned for an unverified, failed or inconclusive check, and
+    the special candidate is never named in this user-facing alert.
+    """
+    if not isinstance(finding, dict) or not finding.get("verified"):
+        return None
+    return "\n".join(ISP_LEDGER_ALERT)

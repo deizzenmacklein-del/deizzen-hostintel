@@ -410,13 +410,17 @@ async def _read_http_response_checked(reader, max_bytes, method):
 
 
 async def pinned_fetch(url, timeout=15, max_redirects=5, max_bytes=1_000_000,
-                       method="GET", dns_timeout=None):
+                       method="GET", dns_timeout=None, trace=None):
     """Fetch a URL with DNS validation and connection-level IP pinning.
 
     Returns ``(response, redirect_chain, error)``.  The connection always goes
     to a validated IP.  There is no hostname fallback and no retry with a
     different address.  Redirects are validated and resolved again before
     their connection is opened.
+
+    When ``trace`` is a list, one entry per response read is appended to it:
+    ``{"url", "status", "location"}``.  This is the real hop evidence used by
+    redirect intelligence; it never changes which connection is opened.
     """
     method = (method or "GET").upper()
     if method not in ("GET", "HEAD", "OPTIONS"):
@@ -476,6 +480,12 @@ async def pinned_fetch(url, timeout=15, max_redirects=5, max_bytes=1_000_000,
 
         if status_code is None:
             return None, chain, rerr or "invalid_response"
+        if trace is not None:
+            trace.append({
+                "url": current,
+                "status": status_code,
+                "location": (headers or {}).get("location"),
+            })
         resp = PinnedResponse(status_code, headers or {}, body or b"", current, method=method)
         resp.truncated = bool(truncated)
         if rerr and rerr != "response_too_large":

@@ -415,6 +415,18 @@ def _story(scan, styles):
             sub_rows.append(("Discovery", str(subdomains.get("error"))[:180]))
         story.extend(_section("🌐 VERIFIED SUBDOMAINS", sub_rows, BLUE, styles))
 
+    finding = scan.get("isp_ledger") or {}
+    if finding.get("verified"):
+        from intelligence.redirect_intel.redirect_intel import sanitize_url
+        finding_rows = [
+            ("Status", "VERIFIED · HTTP 200"),
+            ("Service host", finding.get("host")),
+            ("Final URL", sanitize_url(finding.get("final_url"))),
+            ("Redirect hops", len(finding.get("redirects") or [])),
+            ("Note", "Special priority candidate, not an ordinary subdomain result."),
+        ]
+        story.extend(_section("🔎 INVESTIGATION FINDING", finding_rows, AMBER, styles))
+
     ports = scan.get("ports")
     if isinstance(ports, list) and ports:
         from scanner.port_scanner.port_scanner import summarize_port_results
@@ -449,6 +461,9 @@ def _story(scan, styles):
     perf = [
         ("Final URL", http.get("final_url")),
         ("Redirect chain", http.get("redirect_chain")),
+        ("Redirect result", (http.get("redirect") or {}).get("completion")),
+        ("Redirect destination", (http.get("redirect") or {}).get("destination")),
+        ("Final status", _status_line((http.get("redirect") or {}).get("final_status"))),
         ("Content type", http.get("content_type")),
         ("Content length", http.get("content_length")),
         ("Response time", _response_time(http.get("response_time_ms"))),
@@ -526,6 +541,21 @@ def _response_time(value):
     from intelligence.coverage import performance_rating
     rating = performance_rating(value)
     return f"{value} ms · {rating}" if rating else f"{value} ms"
+
+
+def _status_line(code):
+    """An HTTP status with its reason phrase, or None when not observed."""
+    if code is None:
+        return None
+    try:
+        number = int(code)
+    except (TypeError, ValueError):
+        return str(code)
+    from http import HTTPStatus
+    try:
+        return f"{number} {HTTPStatus(number).phrase}"
+    except ValueError:
+        return str(number)
 
 
 def _rdap_range(rdap):

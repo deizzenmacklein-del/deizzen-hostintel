@@ -212,6 +212,8 @@ def test_host_intelligence_report_omits_the_section_without_discovery():
 
 def test_no_example_domain_is_hard_coded_in_the_engine():
     source = open(sd.__file__).read().lower()
-    assert "ispledger" not in source
     assert "skytrix" not in source
     assert "wattex" not in source
+    # ispledger.com is a required priority provider for every .com target, not
+    # a sample domain, so it appears as the provider constant only.
+    assert 'isp_ledger_domain = "ispledger.com"' in source

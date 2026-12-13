@@ -11,6 +11,7 @@ from bot.scan_cache import store_scan
 from bot.handlers.scan_nav import exec_summary, scan_completion_summary, host_state_line
 from bot.keyboards.scan_nav_kb import scan_result_menu
 from bot.keyboards.user_kb import back_to_user_menu, scan_running_kb
+from bot.ui.subdomain_view import isp_ledger_alert
 from registry.registry import update_from_scan
 from bot.handlers.scan_ref import new_scan_ref
 
@@ -19,6 +20,38 @@ logger = logging.getLogger(__name__)
 
 def _job_id():
     return new_scan_ref()
+
+
+async def _send_isp_ledger_alert(update, tg_id, scan):
+    """One separate alert for a verified ISP Ledger finding.
+
+    The notification centre row is the duplicate guard: the same verified
+    finding is never alerted twice, while the evidence stays in the scan and
+    the centre for investigation.
+    """
+    finding = scan.get("isp_ledger") or {}
+    text = isp_ledger_alert(finding)
+    if not text:
+        return
+    is_new = True
+    try:
+        from notifications.centre import DISCOVERY_UPDATES, add
+        is_new = await add(
+            tg_id, DISCOVERY_UPDATES, "isp_ledger_finding",
+            subject=finding.get("host"),
+            detail="HTTP %s via %s" % (
+                finding.get("http_status"), finding.get("verified_via"),
+            ),
+            dedupe_key="isp_ledger:%s" % str(finding.get("host") or "").lower(),
+        )
+    except Exception as e:
+        logger.error("ISP Ledger notification failed: %s", e)
+    if not is_new:
+        return
+    try:
+        await update.message.reply_text(render(text), parse_mode="HTML")
+    except Exception as e:
+        logger.error("ISP Ledger alert send failed: %s", e)
 
 
 def scan_options(mode, cats):
@@ -190,6 +223,7 @@ async def run_single_scan(update, context, target, mode, cats):
                 parse_mode="HTML",
                 reply_markup=scan_result_menu(job_id) if last else None,
             )
+        await _send_isp_ledger_alert(update, tg_id, scan)
     except Exception as e:
         logger.exception("scan failed")
         await db.update("scan_jobs", {"status": "FAILED", "finished_at": now_iso(), "error": str(e)}, "job_id=?", (job_id,))

@@ -6,6 +6,7 @@ and only then supporting details.  Every line is plain text in the grammar of
 ``bot.ui.design``; ``bot.ui.formatting`` adds the Telegram hierarchy.
 """
 import ipaddress
+from http import HTTPStatus
 
 from bot.ui import design
 from bot.ui.design import field, note, bullet, category, GLYPH
@@ -214,6 +215,95 @@ def _dns_record_text(record):
     return text
 
 
+def _status_text(code):
+    """A real HTTP status with its reason phrase."""
+    try:
+        number = int(code)
+    except (TypeError, ValueError):
+        return design.UNKNOWN if code is None else str(code)
+    try:
+        phrase = HTTPStatus(number).phrase
+    except ValueError:
+        phrase = None
+    return f"{number} {phrase}" if phrase else str(number)
+
+
+def _redirect_block(scan):
+    """Concise redirect summary from real hop evidence.
+
+    A failed check is reported as a failure and is never shown as
+    "none detected".  The full hop evidence stays in the detailed HTTP view
+    and the Full Report.
+    """
+    intel = (scan.get("http") or {}).get("redirect") or {}
+    if not intel:
+        return []
+    completion = str(intel.get("completion") or "")
+    if not intel.get("redirected"):
+        if completion in ("FAILED", "LOOP", "LIMIT REACHED", "NOT TESTED", "NO DESTINATION"):
+            return [field("🔀 Redirect check", f"{completion} · {intel.get('error') or 'no final response'}")]
+        return [field("🔀 Redirect", "None detected")]
+    fields = [
+        field("Original", intel.get("original_url")),
+        field("Status", _status_text(intel.get("status"))),
+        field("Destination", intel.get("destination") or design.UNKNOWN),
+        field("Redirects", intel.get("redirects")),
+    ]
+    if intel.get("final_status") is not None:
+        fields.append(field("Final status", _status_text(intel.get("final_status"))))
+    if intel.get("final_url") and intel.get("final_url") != intel.get("destination"):
+        fields.append(field("Final destination", intel.get("final_url")))
+    if completion in ("LOOP", "LIMIT REACHED", "FAILED", "NO DESTINATION"):
+        fields.append(field("Completion", completion))
+    if intel.get("error"):
+        fields.append(note(f"Redirect error: {intel.get('error')}"))
+    return _block("🔀", "Redirect Intelligence", fields)
+
+
+def _redirect_evidence(scan):
+    """Full per-hop redirect evidence for both schemes."""
+    evidence = (scan.get("http") or {}).get("redirects") or {}
+    rows = []
+    for scheme in ("https", "http"):
+        data = evidence.get(scheme) or {}
+        if not data:
+            continue
+        rows.append(field(f"{scheme.upper()} redirect", data.get("completion")))
+        if data.get("redirected"):
+            rows.append(bullet(f"original {data.get('original_url')}"))
+            for hop in data.get("hops") or []:
+                target = hop.get("location") or "no Location header"
+                rows.append(bullet(f"{_status_text(hop.get('status'))} -> {target}"))
+            rows.append(bullet(
+                f"final {_status_text(data.get('final_status'))} · {data.get('final_url')}"
+            ))
+        elif data.get("error"):
+            rows.append(bullet(f"error {data.get('error')}"))
+    if not rows:
+        return []
+    return ["", category("🔀", "Redirect Evidence"), *rows]
+
+
+def _isp_ledger_lines(scan):
+    """Internal investigation evidence for a verified priority finding.
+
+    The special candidate is never listed as an ordinary subdomain result.
+    """
+    finding = scan.get("isp_ledger") or {}
+    if not finding.get("verified"):
+        return []
+    from intelligence.redirect_intel.redirect_intel import sanitize_url
+    lines = [category("🔎", "Investigation Finding")]
+    lines.append(field("Status", "VERIFIED · HTTP 200"))
+    lines.append(field("Service host", finding.get("host")))
+    if finding.get("final_url"):
+        lines.append(field("Final URL", sanitize_url(finding.get("final_url"))))
+    if finding.get("redirects"):
+        lines.append(field("Redirect hops", len(finding.get("redirects"))))
+    lines.append(note("Special priority candidate. Not an ordinary subdomain result."))
+    return lines
+
+
 def _host_summary(scan):
     from intelligence.ip_intelligence.ip_intel import (
         format_country, format_hosting, split_asn,
@@ -289,6 +379,7 @@ def _host_summary(scan):
         network_fields.append(field("🔐 SNI", scan.get("sni")))
     network_fields.append(field("Status", host_state_line(scan)))
     lines.extend(_block(GLYPH["network"], "Network Intelligence", network_fields))
+    lines.extend(_redirect_block(scan))
 
     # DNS records other than the addresses already shown above.  An IP
     # target has no domain records, so it is not reported as NXDOMAIN noise.
@@ -355,6 +446,11 @@ def _host_summary(scan):
     if subdomain_lines:
         lines.append("")
         lines.extend(subdomain_lines)
+
+    finding_lines = _isp_ledger_lines(scan)
+    if finding_lines:
+        lines.append("")
+        lines.extend(finding_lines)
 
     errors = [e for e in (scan.get("errors") or []) if str(e).strip()]
     if errors:
@@ -630,6 +726,7 @@ def section_text(scan, section):
         lines.append(field("Final URL", http.get("final_url")))
         lines.append(field("Redirect chain", http.get("redirect_chain")))
         lines.append(field("Redirect statuses", http.get("redirect_statuses")))
+        lines.extend(_redirect_evidence(scan))
         lines.append(field("Content type", http.get("content_type")))
         lines.append(field("Content length", http.get("content_length")))
         lines.append(field("Server", http.get("server_header")))
@@ -727,12 +824,16 @@ def section_text(scan, section):
             lines = subdomain_section(subdomains, limit=20, live_only=True)
             lines.append("")
             lines.append(note("Only names that answered on HTTP or HTTPS are listed."))
-            return "\n".join(lines)
-        lines = [category(GLYPH["network"], "Subdomain Discovery")]
-        lines.append(design.evidence(
-            design.NOT_TESTED, "No working subdomains were verified in this scan.",
-        ))
-        lines.append(note("Use Host Discovery for the wider subdomain report."))
+        else:
+            lines = [category(GLYPH["network"], "Subdomain Discovery")]
+            lines.append(design.evidence(
+                design.NOT_TESTED, "No working subdomains were verified in this scan.",
+            ))
+            lines.append(note("Use Host Discovery for the wider subdomain report."))
+        finding = _isp_ledger_lines(scan)
+        if finding:
+            lines.append("")
+            lines.extend(finding)
         return "\n".join(lines)
 
     if section == "ports":

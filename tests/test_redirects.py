@@ -170,3 +170,27 @@ async def test_redirect_with_userinfo_blocked(monkeypatch):
     assert resp is None
     assert err == "userinfo_not_allowed"
     assert len(conns) == 1
+
+
+async def test_trace_records_every_real_hop(monkeypatch):
+    install(monkeypatch, {"a.test": [PUBLIC_A], "b.test": [PUBLIC_B]},
+            [response(301, "https://b.test/"), response(200)])
+    trace = []
+    resp, chain, err = await ssrf.pinned_fetch("https://a.test/", trace=trace)
+    assert err is None
+    assert resp.status_code == 200
+    assert [hop["status"] for hop in trace] == [301, 200]
+    assert trace[0] == {
+        "url": "https://a.test/", "status": 301, "location": "https://b.test/",
+    }
+    assert trace[1]["location"] is None
+
+
+async def test_trace_keeps_the_responding_hop_of_a_loop(monkeypatch):
+    install(monkeypatch, {"a.test": [PUBLIC_A], "b.test": [PUBLIC_B]},
+            [response(301, "https://b.test/"), response(301, "https://a.test/")])
+    trace = []
+    resp, _, err = await ssrf.pinned_fetch("https://a.test/", trace=trace)
+    assert resp is None
+    assert err == "redirect_loop"
+    assert [hop["status"] for hop in trace] == [301, 301]

@@ -31,6 +31,7 @@ EVENT_GLYPHS = {
     "discovery_completed": "🌐",
     "scan_failed": "⚠️",
     "scan_cancelled": "🛑",
+    "isp_ledger_finding": "🔎",
     "system": "⚙️",
 }
 
