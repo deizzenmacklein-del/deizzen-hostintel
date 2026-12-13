@@ -23,6 +23,7 @@ import time
 from discovery.response_intel import evidence as evidence_model
 from discovery.subdomain_discovery import subdomain_discovery as sd
 from intelligence.http_engines import engine_manager as default_manager
+from intelligence.http_engines import health as engine_health
 from intelligence.http_engines.evidence import ENGINE_CURL, sanitize_url
 
 MAX_TRIAGE = 40
@@ -57,6 +58,7 @@ def _engine_record(probe_result, role):
         "title": probe_result.title,
         "redirects": len(probe_result.redirects or []),
         "duration_ms": (probe_result.timings or {}).get("total_ms"),
+        "peer_verified": (probe_result.extra or {}).get("peer_verified", True),
         "observed_at": probe_result.observed_at,
     }
 
@@ -98,10 +100,12 @@ async def augment_with_engines(result, *, probe=None, manager=None,
         "triage": {"targets": 0, "engine": None, "responded": 0},
         "verified": [],
         "enriched": [],
+        "api": [],
         "disagreements": [],
         "evidence_only": [],
         "requests": 0,
         "duration_ms": 0,
+        "health": engine_health.current_health(),
     }
     targets = [
         host for host, candidate in candidates.items()
@@ -238,6 +242,37 @@ async def augment_with_engines(result, *, probe=None, manager=None,
         _attach(candidate, _engine_record(record, "detail"))
         if host not in summary["enriched"]:
             summary["enriched"].append(host)
+
+    # A JSON/API endpoint is the one place HTTPie adds evidence the curl
+    # record does not carry: a second engine's status and content type.
+    api_candidates = [
+        candidate for candidate in confirmed
+        if _is_json_candidate(candidate)
+    ][:2] if hasattr(manager, "probe_api") else []
+    for candidate in api_candidates:
+        if cancel_check is not None and cancel_check():
+            summary["stage"] = "CANCELLED"
+            break
+        host = sd.normalise_host(candidate.get("host"))
+        try:
+            record = await manager.probe_api(
+                "https://" + host, timeout=15,
+            )
+        except Exception:
+            continue
+        if record is None or record.reason == "engine_unavailable":
+            continue
+        summary["requests"] += 1
+        _attach(candidate, _engine_record(record, "api inspection"))
+        if host not in summary["api"]:
+            summary["api"].append(host)
+        candidate["api_engine"] = {
+            "engine": record.engine,
+            "version": record.engine_version,
+            "status": record.status,
+            "content_type": record.content_type,
+            "peer_verified": (record.extra or {}).get("peer_verified", False),
+        }
     observations = []
     for host in summary["verified"] + summary["enriched"]:
         observations.append(evidence_model.make_observation(
@@ -259,6 +294,15 @@ async def augment_with_engines(result, *, probe=None, manager=None,
     if summary["stage"] == "CANCELLED":
         result["cancelled"] = True
     return result
+
+
+def _is_json_candidate(candidate):
+    http = (candidate or {}).get("http") or {}
+    content_types = [http.get("content_type")]
+    for attempt in http.get("attempts") or []:
+        if isinstance(attempt, dict):
+            content_types.append(attempt.get("content_type"))
+    return any("json" in str(value or "").lower() for value in content_types)
 
 
 async def _deep_probe(manager, host):

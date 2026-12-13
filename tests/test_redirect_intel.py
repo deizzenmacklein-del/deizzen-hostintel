@@ -1,6 +1,4 @@
 """Redirect intelligence: real hop evidence, honest completion states, report output."""
-from types import SimpleNamespace
-
 import pytest
 
 from bot.handlers import scan_nav
@@ -283,39 +281,50 @@ def test_full_report_keeps_the_redirect_evidence():
 # --- Scanner integration ----------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_http_analyze_builds_redirect_intelligence_from_pinned_fetches(monkeypatch):
+async def test_http_analyze_builds_redirect_intelligence_from_engine_evidence(monkeypatch):
     import scanner.host_scanner.host_scanner as hs
+    from intelligence.http_engines import host_adapter
 
     def fake_measure(host, port, scheme):
         return {}
 
-    async def fake_fetch(url, timeout=None, max_redirects=None, trace=None, method="GET"):
+    async def fake_fetch_scheme(scheme, host, path, *, timeout=None,
+                                max_redirects=None, manager=None,
+                                cancel_check=None):
         headers = {"content-type": "text/html", "server": "nginx"}
-        if method != "GET":
-            return SimpleNamespace(status_code=200, url=url, headers=headers, text=""), [url], None
-        if url.startswith("http://example.com"):
-            if trace is not None:
-                trace.extend(_trace(
-                    ("http://example.com", 301, "https://example.com/"),
-                    ("https://example.com/", 200, None),
-                ))
-            return (
-                SimpleNamespace(
-                    status_code=200, url="https://example.com/",
-                    headers=headers, text="<title>Example</title>",
-                ),
-                ["http://example.com", "https://example.com/"],
-                None,
+        if scheme == "http":
+            trace = _trace(
+                ("http://example.com", 301, "https://example.com/"),
+                ("https://example.com/", 200, None),
             )
-        if trace is not None:
-            trace.append({"url": url, "status": 200, "location": None})
-        return (
-            SimpleNamespace(status_code=200, url=url, headers=headers, text="<title>Example</title>"),
-            [url],
-            None,
-        )
+            return {
+                "status": 200, "final_url": "https://example.com/",
+                "chain": ["http://example.com", "https://example.com/"],
+                "trace": trace, "headers": headers,
+                "content_type": "text/html", "content_length": None,
+                "bytes": 30, "elapsed": 12, "server": "nginx",
+                "text": "<title>Example</title>", "error": None,
+                "failure": None, "timings": {"total_ms": 12},
+                "cookies": [], "engine_record": {"engine": "curl", "status": 200},
+            }
+        return {
+            "status": 200, "final_url": "https://example.com/",
+            "chain": ["https://example.com/"],
+            "trace": [{"url": "https://example.com/", "status": 200, "location": None}],
+            "headers": headers, "content_type": "text/html",
+            "content_length": None, "bytes": 30, "elapsed": 10,
+            "server": "nginx", "text": "<title>Example</title>",
+            "error": None, "failure": None, "timings": {"total_ms": 10},
+            "cookies": [], "engine_record": {"engine": "curl", "status": 200},
+        }
 
-    monkeypatch.setattr("security.ssrf.pinned_fetch", fake_fetch)
+    async def fake_probe_method(url, method, *, timeout=None, manager=None,
+                                cancel_check=None):
+        return {"status": 200, "allowed": None,
+                "engine_record": {"engine": "curl", "status": 200}}
+
+    monkeypatch.setattr(host_adapter, "fetch_scheme", fake_fetch_scheme)
+    monkeypatch.setattr(host_adapter, "probe_method", fake_probe_method)
     monkeypatch.setattr(hs, "_measure_connection", fake_measure)
 
     result = await hs.http_analyze("example.com", "example.com", "https://example.com")
@@ -330,6 +339,7 @@ async def test_http_analyze_builds_redirect_intelligence_from_pinned_fetches(mon
     assert result["redirect_statuses"] == [301, 200]
     # The HTTPS probe had no redirect of its own.
     assert result["redirects"]["https"]["redirected"] is False
+    assert result["engines"]
 
 
 def test_redirect_count_ignores_the_final_response():

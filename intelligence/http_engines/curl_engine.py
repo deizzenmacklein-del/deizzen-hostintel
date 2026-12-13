@@ -57,6 +57,42 @@ EXIT_REASONS = {
 }
 
 
+def cookie_attributes(value):
+    """Cookie attributes without the cookie value.
+
+    A report needs the name, domain, expiry and flags, never the secret value.
+    Repeated headers are separated before a new ``name=`` token; an Expires
+    date also contains a comma, so a plain comma split would break it.
+    """
+    import re
+    cookies = []
+    for segment in re.split(r",\s*(?=[^;,]+=)", str(value or "")):
+        parts = [part.strip() for part in segment.split(";") if part.strip()]
+        if not parts or "=" not in parts[0]:
+            continue
+        name = parts[0].split("=", 1)[0].strip()
+        if not name:
+            continue
+        cookie = {
+            "name": name, "secure": False, "httponly": False,
+            "samesite": None, "path": None, "domain": None,
+            "expires": None, "max_age": None,
+        }
+        for attribute in parts[1:]:
+            low = attribute.lower()
+            if low == "secure":
+                cookie["secure"] = True
+            elif low == "httponly":
+                cookie["httponly"] = True
+            elif "=" in attribute:
+                key, attr_value = attribute.split("=", 1)
+                key = key.strip().lower()
+                if key in ("expires", "max-age", "path", "domain", "samesite"):
+                    cookie["max_age" if key == "max-age" else key] = attr_value.strip()
+        cookies.append(cookie)
+    return cookies
+
+
 def _reason_for(exit_code, stderr):
     if exit_code in EXIT_REASONS:
         return EXIT_REASONS[exit_code]
@@ -327,6 +363,9 @@ class CurlEngine:
                     " ".join(args[:6]), scope.sanitize_url(url),
                 ),
             )
+            cookies = cookie_attributes(headers.get("set-cookie"))
+            if cookies:
+                result.extra["cookie_attributes"] = cookies
             if (metrics or {}).get("ssl_verify_result") not in (None, "", "0"):
                 result.tls["verify_result"] = int(metrics["ssl_verify_result"])
                 result.tls["verification"] = "VERIFY FAILED"

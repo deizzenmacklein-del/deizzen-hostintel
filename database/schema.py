@@ -412,4 +412,18 @@ CREATE TABLE IF NOT EXISTS http_engine_benchmarks (
 );
 CREATE INDEX IF NOT EXISTS idx_engine_benchmark ON http_engine_benchmarks(benchmark_id);
 
+-- Engine health checks.  ``installed`` is a path that exists; ``operational``
+-- means the adapter's own version probe actually ran.  Keeping the history
+-- lets the Engines screen distinguish installed from working.
+CREATE TABLE IF NOT EXISTS http_engine_health (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    engine TEXT NOT NULL,
+    engine_version TEXT,
+    installed INTEGER NOT NULL,
+    operational INTEGER NOT NULL,
+    detail TEXT,
+    checked_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_engine_health_engine ON http_engine_health(engine, id);
+
 """

@@ -18,10 +18,17 @@ import time
 
 ENGINE_CURL = "curl"
 ENGINE_PD_HTTPX = "pd-httpx"
+ENGINE_HTTPIE = "httpie"
+ENGINE_WGET2 = "wget2"
+ENGINE_REQWEST = "reqwest"
+ENGINE_OHA = "oha"
 ENGINE_ASYNC = "async"
 
 PROFILE_DETAIL = "detail"
 PROFILE_BATCH = "batch"
+PROFILE_API = "api"
+PROFILE_RESOURCE = "resource"
+PROFILE_PERFORMANCE = "performance"
 PROFILE_EMBEDDED = "embedded"
 
 # One client identity for every engine, so a status difference is a real

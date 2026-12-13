@@ -18,7 +18,8 @@ import time
 
 from intelligence.http_engines import scope
 from intelligence.http_engines.evidence import (
-    ENGINE_ASYNC, ENGINE_CURL, ENGINE_PD_HTTPX, now_iso,
+    ENGINE_ASYNC, ENGINE_CURL, ENGINE_HTTPIE, ENGINE_OHA, ENGINE_PD_HTTPX,
+    ENGINE_REQWEST, ENGINE_WGET2, now_iso,
 )
 
 MAX_TARGETS = 20
@@ -72,6 +73,12 @@ async def _single(manager, name, host, timeout):
         return await manager.embedded.probe(url_for(host), timeout=timeout)
     if name == ENGINE_PD_HTTPX:
         return await manager.batch.probe_single(host, timeout=timeout)
+    if name == ENGINE_HTTPIE:
+        return await manager.httpie.probe(url_for(host), timeout=timeout)
+    if name == ENGINE_WGET2:
+        return await manager.wget2.fetch(url_for(host), timeout=timeout)
+    if name == ENGINE_REQWEST:
+        return await manager.reqwest.probe(url_for(host), timeout=timeout)
     return await manager.curl.probe(url_for(host), timeout=timeout,
                                     sample_bytes=65536)
 
@@ -104,15 +111,22 @@ async def _run_engine(manager, name, targets, *, trials, concurrency, timeout,
                 [url_for(host) for host in targets],
                 max_concurrency=concurrency, timeout=timeout,
             )
-        elif name == ENGINE_ASYNC:
+        elif name in (ENGINE_ASYNC, ENGINE_HTTPIE, ENGINE_REQWEST, ENGINE_WGET2):
             from intelligence.http_engines.manager import url_for
             semaphore = asyncio.Semaphore(max(1, int(concurrency)))
+            engines = {
+                ENGINE_ASYNC: manager.embedded,
+                ENGINE_HTTPIE: manager.httpie,
+                ENGINE_REQWEST: manager.reqwest,
+                ENGINE_WGET2: manager.wget2,
+            }
+            engine = engines[name]
 
             async def one(host):
                 async with semaphore:
-                    return await manager.embedded.probe(
-                        url_for(host), timeout=timeout,
-                    )
+                    if name == ENGINE_WGET2:
+                        return await engine.fetch(url_for(host), timeout=timeout)
+                    return await engine.probe(url_for(host), timeout=timeout)
 
             results = list(await asyncio.gather(*(one(host) for host in targets)))
         else:
@@ -138,6 +152,9 @@ async def _run_engine(manager, name, targets, *, trials, concurrency, timeout,
     version = {
         ENGINE_CURL: manager.curl.version,
         ENGINE_PD_HTTPX: manager.batch.version,
+        ENGINE_HTTPIE: manager.httpie.version,
+        ENGINE_WGET2: manager.wget2.version,
+        ENGINE_REQWEST: manager.reqwest.version,
         ENGINE_ASYNC: manager.embedded.version,
     }.get(name)
     return {
@@ -198,7 +215,8 @@ def _agreement(primary, secondary):
 
 async def benchmark_engines(manager, targets, *, profile="batch", trials=DEFAULT_TRIALS,
                             concurrency=5, timeout=10, engines=None, vantage=None,
-                            commit=None, persist=False, db=None):
+                            commit=None, persist=False, db=None,
+                            measure_oha=False):
     """Run a measured engine comparison and optionally store its history."""
     allowed, rejected, _validated = await scope.authorize_batch(
         targets, limit=MAX_TARGETS,
@@ -212,7 +230,10 @@ async def benchmark_engines(manager, targets, *, profile="batch", trials=DEFAULT
         }
     capabilities_data = manager.get_engine_capabilities()
     names = engines or [
-        name for name in (ENGINE_CURL, ENGINE_PD_HTTPX, ENGINE_ASYNC)
+        name for name in (
+            ENGINE_CURL, ENGINE_PD_HTTPX, ENGINE_HTTPIE, ENGINE_WGET2,
+            ENGINE_REQWEST, ENGINE_ASYNC,
+        )
         if capabilities_data["engines"].get(name, {}).get("available")
     ]
     runs = {}
@@ -222,6 +243,18 @@ async def benchmark_engines(manager, targets, *, profile="batch", trials=DEFAULT
             concurrency=concurrency, timeout=timeout, profile=profile,
         )
     baseline = runs.get(ENGINE_CURL)
+    oha_measurement = None
+    if (profile == "batch" and (measure_oha or ENGINE_OHA in (engines or ()))
+            and getattr(manager, "oha", None) is not None and manager.oha.available):
+        # oha is a measurement tool, not a per-target prober.  It measures one
+        # authorized target with the same timeout and a bounded request count.
+        try:
+            oha_measurement = await manager.benchmark_oha(
+                allowed[0], requests=min(50, max(10, trials * 10)),
+                concurrency=concurrency, timeout=timeout,
+            )
+        except Exception:
+            oha_measurement = None
     payload = {
         "ok": True,
         "benchmark_id": "bench-" + hashlib.sha256(
@@ -249,6 +282,7 @@ async def benchmark_engines(manager, targets, *, profile="batch", trials=DEFAULT
             name: _agreement(baseline["results"] if baseline else None, run["results"])
             for name, run in runs.items() if name != ENGINE_CURL
         },
+        "oha": oha_measurement,
         "note": (
             "Measured on the same targets, timeout, redirect policy and "
             "concurrency. The first trial is a warm-up and is excluded."
@@ -281,6 +315,18 @@ async def save_benchmark(payload, db=None):
             engine.get("failed"), engine.get("requests_per_second"),
             engine.get("p50_ms"), engine.get("p95_ms"), engine.get("p99_ms"),
             engine.get("bytes"), json.dumps(engine, sort_keys=True)[:4000],
+            payload.get("observed_at") or now_iso(),
+        ))
+    oha = payload.get("oha") or {}
+    if oha:
+        rows.append((
+            payload["benchmark_id"], payload.get("commit"), ENGINE_OHA,
+            oha.get("engine_version"), payload.get("vantage"), "performance",
+            1, payload.get("trials"), oha.get("total_s"),
+            oha.get("requests"), 1 if oha.get("ok") else 0,
+            0 if oha.get("ok") else 1, oha.get("requests_per_second"),
+            oha.get("p50_ms"), oha.get("p95_ms"), oha.get("p99_ms"),
+            oha.get("bytes"), json.dumps(oha, sort_keys=True)[:4000],
             payload.get("observed_at") or now_iso(),
         ))
     try:
@@ -332,4 +378,15 @@ def summarize(payload):
                 "%s status agreement: %s of %s targets"
                 % (name, agreement["same_status"], agreement["compared"])
             )
+    oha = payload.get("oha") or {}
+    if oha:
+        if oha.get("ok"):
+            lines.append(
+                "oha %s: %s req/s, p50 %s ms, p95 %s ms, p99 %s ms"
+                % (oha.get("engine_version") or "unknown",
+                   oha.get("requests_per_second"), oha.get("p50_ms"),
+                   oha.get("p95_ms"), oha.get("p99_ms"))
+            )
+        else:
+            lines.append("oha: %s" % (oha.get("error") or "no measurement"))
     return "\n".join(lines)

@@ -83,7 +83,7 @@ def main():
     from bot.handlers.commands import (
         scan_command, sni_command, ws_command, discover_command,
         history_command, compare_command, account_command, help_command, admin_command,
-        ports_command, fetch_command,
+        ports_command, fetch_command, engines_command, benchmark_command,
         approve_command, reject_command, block_command, suspend_command,
         restore_command, backup_command, appoint_admin_command,
         remove_admin_command, lockdown_command, unlock_command,
@@ -102,6 +102,8 @@ def main():
     app.add_handler(CommandHandler("compare", compare_command))
     app.add_handler(CommandHandler("account", account_command))
     app.add_handler(CommandHandler("help", help_command))
+    app.add_handler(CommandHandler("engines", engines_command))
+    app.add_handler(CommandHandler("benchmark", benchmark_command))
     app.add_handler(CommandHandler("admin", admin_command))
     app.add_handler(CommandHandler("approve", approve_command))
     app.add_handler(CommandHandler("reject", reject_command))
