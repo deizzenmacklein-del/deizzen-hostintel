@@ -603,3 +603,75 @@ async def test_discovery_cancel_is_owner_scoped_and_closes_the_session(monkeypat
     )
     assert session["status"] == "CANCELLED"
     assert any("CANCELLED" in text for text, _kw in update.message.edits)
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_priority_probing_marks_discovery_cancelled(monkeypatch):
+    """A cancel pressed while priority candidates are probed must be obeyed.
+
+    The probe stage used the same cancel event as validation, so the discovery
+    watcher has to stay live through it: otherwise the run would finish and be
+    stored as COMPLETED.
+    """
+    from bot.handlers import discover_ops
+    from database.db import get_db
+    from scanner.host_scanner import host_scanner
+
+    target = "probe-cancel-test.com"
+
+    async def fake_scan(target, mode="auto", options=None, job_id=None, progress=None):
+        return {
+            "host": target, "target": target, "status": "SUCCESS", "job_id": job_id,
+            "dns": {"A": {"values": ["203.0.113.7"]}},
+            "http": {"https_status": 200},
+        }
+
+    async def fake_discover(host, page_hosts=None, cancel_check=None, progress=None):
+        return {
+            "domain": host, "registrable_domain": host, "candidates": [],
+            "confirmed": [], "priority": [], "unverified": [], "unresolved": [],
+            "unavailable": [], "rejected": [], "special_candidates": [],
+            "sources": {}, "cancelled": False,
+            "counts": {"candidates": 0, "priority": 0, "verified": 0,
+                       "unverified": 0, "failed": 0, "rejected": 0},
+        }
+
+    async def fake_recursive(*args, **kwargs):
+        return {"hosts": {}, "by_depth": {}, "total": 0}
+
+    async def fake_probe(result, probe, limit=20, cancel_check=None):
+        db = await get_db()
+        row = await db.fetchone(
+            "SELECT job_id FROM scan_jobs WHERE target=? AND scan_type='DISCOVERY' "
+            "ORDER BY id DESC LIMIT 1", (target,),
+        )
+        await db.update("scan_jobs", {"cancel_flag": 1}, "job_id=?", (row["job_id"],))
+        seen = False
+        for _ in range(40):
+            if cancel_check is not None and cancel_check():
+                seen = True
+                break
+            await asyncio.sleep(0.1)
+        result["cancelled"] = seen
+        return result
+
+    monkeypatch.setattr(host_scanner, "scan_host", fake_scan)
+    monkeypatch.setattr(discover_ops, "discover_subdomains", fake_discover)
+    monkeypatch.setattr(discover_ops, "recursive_discover", fake_recursive)
+    monkeypatch.setattr(discover_ops, "probe_candidates", fake_probe)
+
+    update = _Update()
+    await discover_ops.run_discovery(update, None, target)
+
+    db = await get_db()
+    job = await db.fetchone(
+        "SELECT * FROM scan_jobs WHERE target=? AND scan_type='DISCOVERY' "
+        "ORDER BY id DESC LIMIT 1", (target,),
+    )
+    assert job["status"] == "CANCELLED"
+    session = await db.fetchone(
+        "SELECT * FROM discovery_sessions WHERE session_id=?", (job["job_id"],)
+    )
+    assert session["status"] == "CANCELLED"
+    shown = " ".join(design.unstyle(text) for text, _kw in update.message.edits)
+    assert "CANCELLED" in shown.upper()

@@ -362,14 +362,14 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
         cancel_event = asyncio.Event()
         stop_monitor = asyncio.Event()
 
-        async def _watch_cancel():
-            while not stop_monitor.is_set():
+        async def _watch_cancel(stop):
+            while not stop.is_set():
                 if await is_scan_cancelled_async(db, job_id):
                     cancel_event.set()
                     return
                 await asyncio.sleep(0.5)
 
-        monitor = asyncio.create_task(_watch_cancel())
+        monitor = asyncio.create_task(_watch_cancel(stop_monitor))
         discovery_task = asyncio.create_task(discover_subdomains(
             host, page_hosts=page_hosts, cancel_check=cancel_event.is_set,
             progress=lambda pct, stage: report(55 + int(pct * 0.25), stage),
@@ -417,11 +417,24 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
         if isinstance(discovery, Exception):
             raise discovery
         await report(82, "qualifying priority candidates")
-        discovery = await probe_candidates(
-            discovery, _probe_subdomain,
-            limit=min(20, len(discovery.get("candidates") or [])),
-            cancel_check=cancel_event.is_set,
-        )
+        # The priority-probe stage is its own phase, so it needs its own cancel
+        # watcher: otherwise a cancel pressed during probing would be ignored
+        # and a half-finished discovery would be reported as complete.
+        probe_stop = asyncio.Event()
+        probe_monitor = asyncio.create_task(_watch_cancel(probe_stop))
+        try:
+            discovery = await probe_candidates(
+                discovery, _probe_subdomain,
+                limit=min(20, len(discovery.get("candidates") or [])),
+                cancel_check=cancel_event.is_set,
+            )
+        finally:
+            probe_stop.set()
+            probe_monitor.cancel()
+            try:
+                await probe_monitor
+            except (asyncio.CancelledError, Exception):
+                pass
         cancelled = bool(cancel_event.is_set() or discovery.get("cancelled"))
         await report(92, "preparing the discovery report")
         payload = {
