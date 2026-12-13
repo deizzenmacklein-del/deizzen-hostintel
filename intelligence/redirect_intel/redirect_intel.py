@@ -125,6 +125,14 @@ def _completion(hops, redirects, final_status, error):
     return NOT_TESTED
 
 
+def count_redirects(hops):
+    """Redirect responses in a hop trace; the final response is not one."""
+    return sum(
+        1 for hop in hops or ()
+        if isinstance(hop, dict) and hop.get("status") in REDIRECT_CODES
+    )
+
+
 def build_redirect_intel(original_url, trace=None, final_status=None,
                          final_url=None, error=None):
     """Turn a pinned-transport hop trace into redirect evidence."""

@@ -15,6 +15,7 @@ from intelligence.ip_intelligence.ip_intel import ip_lookup_basic, rdap_lookup, 
 from intelligence.cdn_detection.cdn import detect_cdn, detect_server_tech
 from intelligence.redirect_intel.redirect_intel import (
     build_redirect_intel,
+    count_redirects,
     primary_redirect,
     sanitize_url,
 )
@@ -1074,8 +1075,11 @@ def format_host_report(scan):
             lines.append(f"Redirect hops: {redirect.get('redirects')}")
             if redirect.get("intermediate"):
                 lines.append(f"Redirect intermediate: {redirect.get('intermediate')}")
-            lines.append(f"Final destination: {redirect.get('final_url')}")
-            lines.append(f"Final status: {_status_text(redirect.get('final_status'))}")
+            # Only a response that was actually read is a final state; a loop,
+            # hop limit or failed hop has none.
+            if redirect.get("final_status") is not None:
+                lines.append(f"Final destination: {redirect.get('final_url')}")
+                lines.append(f"Final status: {_status_text(redirect.get('final_status'))}")
         if redirect.get("error"):
             lines.append(f"Redirect error: {redirect.get('error')}")
         for scheme in ("https", "http"):
@@ -1157,7 +1161,7 @@ def format_host_report(scan):
         lines.append(f"Service host: {finding.get('host')}")
         if finding.get("final_url"):
             lines.append(f"Final URL: {sanitize_url(finding.get('final_url'))}")
-        lines.append(f"Redirect hops: {len(finding.get('redirects') or [])}")
+        lines.append(f"Redirect hops: {count_redirects(finding.get('redirects'))}")
         lines.append("Note: special priority candidate, not an ordinary subdomain result.")
     lines.append("")
 

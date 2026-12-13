@@ -417,12 +417,12 @@ def _story(scan, styles):
 
     finding = scan.get("isp_ledger") or {}
     if finding.get("verified"):
-        from intelligence.redirect_intel.redirect_intel import sanitize_url
+        from intelligence.redirect_intel.redirect_intel import count_redirects, sanitize_url
         finding_rows = [
             ("Status", "VERIFIED · HTTP 200"),
             ("Service host", finding.get("host")),
             ("Final URL", sanitize_url(finding.get("final_url"))),
-            ("Redirect hops", len(finding.get("redirects") or [])),
+            ("Redirect hops", count_redirects(finding.get("redirects"))),
             ("Note", "Special priority candidate, not an ordinary subdomain result."),
         ]
         story.extend(_section("🔎 INVESTIGATION FINDING", finding_rows, AMBER, styles))

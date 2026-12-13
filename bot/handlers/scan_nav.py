@@ -251,13 +251,23 @@ def _redirect_block(scan):
     ]
     if intel.get("final_status") is not None:
         fields.append(field("Final status", _status_text(intel.get("final_status"))))
-    if intel.get("final_url") and intel.get("final_url") != intel.get("destination"):
-        fields.append(field("Final destination", intel.get("final_url")))
+        if intel.get("final_url") and intel.get("final_url") != intel.get("destination"):
+            fields.append(field("Final destination", intel.get("final_url")))
     if completion in ("LOOP", "LIMIT REACHED", "FAILED", "NO DESTINATION"):
         fields.append(field("Completion", completion))
     if intel.get("error"):
         fields.append(note(f"Redirect error: {intel.get('error')}"))
     return _block("🔀", "Redirect Intelligence", fields)
+
+
+def _completion_text(value):
+    """A completion state as report words.
+
+    ``NONE`` is a tested result with no redirect, not an unknown state, and
+    the field formatter would otherwise print it as ``UNKNOWN``.
+    """
+    word = str(value or "").strip()
+    return "None detected" if word == "NONE" else word
 
 
 def _redirect_evidence(scan):
@@ -268,15 +278,22 @@ def _redirect_evidence(scan):
         data = evidence.get(scheme) or {}
         if not data:
             continue
-        rows.append(field(f"{scheme.upper()} redirect", data.get("completion")))
+        rows.append(field(f"{scheme.upper()} redirect", _completion_text(data.get("completion"))))
         if data.get("redirected"):
             rows.append(bullet(f"original {data.get('original_url')}"))
             for hop in data.get("hops") or []:
-                target = hop.get("location") or "no Location header"
-                rows.append(bullet(f"{_status_text(hop.get('status'))} -> {target}"))
-            rows.append(bullet(
-                f"final {_status_text(data.get('final_status'))} · {data.get('final_url')}"
-            ))
+                status = _status_text(hop.get("status"))
+                target = hop.get("location")
+                # Only a redirect response has a destination; the final
+                # response must not be given an invented Location.
+                rows.append(bullet(f"{status} -> {target}" if target else status))
+            # Only a response that was actually read is a final observation.
+            # A loop, hop limit or failed hop has none; its completion state
+            # above already says so.
+            if data.get("final_status") is not None:
+                rows.append(bullet(
+                    f"final {_status_text(data.get('final_status'))} · {data.get('final_url')}"
+                ))
         elif data.get("error"):
             rows.append(bullet(f"error {data.get('error')}"))
     if not rows:
@@ -292,14 +309,14 @@ def _isp_ledger_lines(scan):
     finding = scan.get("isp_ledger") or {}
     if not finding.get("verified"):
         return []
-    from intelligence.redirect_intel.redirect_intel import sanitize_url
+    from intelligence.redirect_intel.redirect_intel import count_redirects, sanitize_url
     lines = [category("🔎", "Investigation Finding")]
     lines.append(field("Status", "VERIFIED · HTTP 200"))
     lines.append(field("Service host", finding.get("host")))
     if finding.get("final_url"):
         lines.append(field("Final URL", sanitize_url(finding.get("final_url"))))
     if finding.get("redirects"):
-        lines.append(field("Redirect hops", len(finding.get("redirects"))))
+        lines.append(field("Redirect hops", count_redirects(finding.get("redirects"))))
     lines.append(note("Special priority candidate. Not an ordinary subdomain result."))
     return lines
 

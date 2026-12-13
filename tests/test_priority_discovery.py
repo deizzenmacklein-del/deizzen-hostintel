@@ -285,3 +285,38 @@ async def test_non_com_targets_do_not_run_the_isp_ledger_check(monkeypatch):
 
     assert checked == []
     assert "isp_ledger" not in scan
+
+
+# --- The finding in the report ----------------------------------------------------
+
+def _verified_finding():
+    return {
+        "host": "wattex.ispledger.com",
+        "verified": True,
+        "http_status": 200,
+        "verified_via": "https",
+        "final_url": "https://wattex.ispledger.com/index.php?_route=login",
+        "redirects": [
+            {"url": "https://wattex.ispledger.com", "status": 302,
+             "location": "https://wattex.ispledger.com/index.php?_route=login"},
+            {"url": "https://wattex.ispledger.com/index.php?_route=login",
+             "status": 200, "location": None},
+        ],
+    }
+
+
+def test_finding_counts_redirects_not_every_response():
+    from scanner.host_scanner.host_scanner import format_host_report
+
+    report = format_host_report({"isp_ledger": _verified_finding()})
+    # The trace holds one 302 and the final 200: one redirect, not two.
+    assert "Redirect hops: 1" in report
+
+
+def test_detailed_view_shows_the_finding_with_the_real_hop_count():
+    from bot.handlers import scan_nav
+    from bot.ui import design
+
+    text = design.unstyle(scan_nav.section_text({"isp_ledger": _verified_finding()}, "related"))
+    assert "INVESTIGATION FINDING" in text
+    assert "REDIRECT HOPS: 1" in text

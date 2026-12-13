@@ -7,6 +7,7 @@ from bot.handlers import scan_nav
 from bot.ui import design
 from intelligence.redirect_intel.redirect_intel import (
     build_redirect_intel,
+    count_redirects,
     primary_redirect,
     sanitize_url,
 )
@@ -329,3 +330,69 @@ async def test_http_analyze_builds_redirect_intelligence_from_pinned_fetches(mon
     assert result["redirect_statuses"] == [301, 200]
     # The HTTPS probe had no redirect of its own.
     assert result["redirects"]["https"]["redirected"] is False
+
+
+def test_redirect_count_ignores_the_final_response():
+    assert count_redirects([
+        {"status": 301, "location": "https://example.com/"},
+        {"status": 200, "location": None},
+    ]) == 1
+    assert count_redirects([{"status": 200, "location": None}]) == 0
+    assert count_redirects(None) == 0
+
+
+def test_detailed_http_view_reports_a_tested_no_redirect_as_none_detected():
+    intel = _intel(_trace(("https://example.com/", 200, None)), final_status=200)
+    scan = _scan(intel)
+    scan["http"]["redirects"] = {"https": intel, "http": intel}
+    visible = design.unstyle(scan_nav.section_text(scan, "http"))
+    # A completed check that found no redirect is not an unknown state.
+    assert "HTTPS REDIRECT: None detected" in visible
+    assert "REDIRECT: UNKNOWN" not in visible
+
+
+def test_detailed_http_view_does_not_invent_a_location_for_the_final_response():
+    intel = _intel(_trace(
+        ("http://example.com", 301, "https://example.com/"),
+        ("https://example.com/", 200, None),
+    ), final_url="https://example.com/")
+    visible = design.unstyle(scan_nav.section_text(_scan(intel), "http"))
+    assert "301 Moved Permanently -> https://example.com/" in visible
+    assert "200 OK -> " not in visible
+    assert "no Location header" not in visible
+
+
+def test_detailed_http_view_does_not_invent_a_final_observation_for_a_loop():
+    intel = build_redirect_intel(
+        "http://example.com",
+        trace=_trace(
+            ("http://example.com", 301, "https://example.com/"),
+            ("https://example.com/", 302, "http://example.com"),
+        ),
+        final_status=None, error="redirect_loop",
+    )
+    visible = design.unstyle(scan_nav.section_text(_scan(intel), "http"))
+    assert "HTTP REDIRECT: LOOP" in visible
+    # Both real hops are evidence; the loop has no final response to report.
+    assert "301 Moved Permanently -> https://example.com/" in visible
+    assert "302 Found -> http://example.com" in visible
+    assert "FINAL UNKNOWN" not in visible
+
+
+def test_failed_chain_never_claims_a_final_destination_it_never_reached():
+    # A blocked destination stays out of the transport chain, so the scanner
+    # passes the last URL it really requested; it is not a final destination.
+    intel = build_redirect_intel(
+        "http://example.com",
+        trace=_trace(("http://example.com", 301, "https://blocked.test/")),
+        final_status=None, final_url="http://example.com", error="blocked_redirect",
+    )
+    scan = _scan(intel)
+    visible = design.unstyle(scan_nav.exec_summary(scan))
+    assert "COMPLETION: FAILED" in visible
+    assert "FINAL DESTINATION" not in visible
+
+    report = format_host_report(scan)
+    assert "Redirect result: FAILED" in report
+    assert "Redirect destination: https://blocked.test/" in report
+    assert "Final destination" not in report
