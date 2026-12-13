@@ -394,16 +394,25 @@ async def scan_ports(host, ports=None, allowlist=None, concurrency=None, timeout
 
     cancelled = False
 
-    async def _cancel_check():
+    def _cancel_requested():
         nonlocal cancelled
         if cancel_check is not None:
             try:
                 if cancel_check():
                     cancelled = True
-                    raise asyncio.CancelledError
             except Exception:
                 cancelled = True
-                raise
+        return cancelled
+
+    def _cancelled_result(port):
+        return {
+            "host": host,
+            "port": port,
+            "transport": "TCP",
+            "status": STATUS_NOT_TESTED,
+            "service": None,
+            "error": "scan cancelled",
+        }
 
     seen = set()
     targets = []
@@ -419,7 +428,8 @@ async def scan_ports(host, ports=None, allowlist=None, concurrency=None, timeout
 
     async def _run(port):
         async with sem:
-            await _cancel_check()
+            if _cancel_requested():
+                return _cancelled_result(port)
             probe_task = asyncio.ensure_future(probe_port(
                 host, port, timeout=timeout, allowlist=allowlist, banner=banner,
                 banner_timeout=banner_timeout,
@@ -427,32 +437,16 @@ async def scan_ports(host, ports=None, allowlist=None, concurrency=None, timeout
             done, _ = await asyncio.wait(
                 [probe_task], return_when=asyncio.FIRST_COMPLETED
             )
-            try:
-                await _cancel_check()
-            except asyncio.CancelledError:
+            if _cancel_requested():
                 if not probe_task.done():
                     probe_task.cancel()
                     try:
                         await probe_task
-                    except asyncio.CancelledError:
+                    except (asyncio.CancelledError, Exception):
                         pass
-                return {
-                    "host": host,
-                    "port": port,
-                    "transport": "TCP",
-                    "status": "CLOSED",
-                    "service": None,
-                    "error": "scan cancelled",
-                }
+                return _cancelled_result(port)
             if probe_task.done() and probe_task.cancelled():
-                return {
-                    "host": host,
-                    "port": port,
-                    "transport": "TCP",
-                    "status": "CLOSED",
-                    "service": None,
-                    "error": "scan cancelled",
-                }
+                return _cancelled_result(port)
             try:
                 result = probe_task.result()
             except Exception as e:
@@ -464,7 +458,8 @@ async def scan_ports(host, ports=None, allowlist=None, concurrency=None, timeout
                     "service": None,
                     "error": str(e)[:200],
                 }
-            await _cancel_check()
+            if _cancel_requested():
+                return _cancelled_result(port)
             return result
 
     tasks = [asyncio.ensure_future(_run(port)) for port in targets]
@@ -520,6 +515,10 @@ def summarize_port_results(results):
         "not_identified_open": [
             r["port"] for r in results
             if r.get("status") == STATUS_OPEN and not r.get("service")
+        ],
+        "untested": len([r for r in results if r.get("status") == STATUS_NOT_TESTED]),
+        "untested_ports": [
+            r["port"] for r in results if r.get("status") == STATUS_NOT_TESTED
         ],
     }
 
@@ -620,6 +619,10 @@ def format_port_report(host, results, allowlist=None):
         f"Ports tested: {summary['tested']}  Open: {summary['open']}  Identified: {summary['identified']}",
         f"Open ports: {summary['open_ports']}",
         f"Open but not identified: {summary['not_identified_open']}",
+    ]
+    if summary["untested"]:
+        lines.append(f"Not tested (cancelled): {summary['untested_ports']}")
+    lines += [
         "",
     ]
     lines.extend(format_port_lines(results, indent=""))

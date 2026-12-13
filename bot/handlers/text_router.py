@@ -22,6 +22,13 @@ async def text_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not text:
         return
 
+    if context.user_data.get("discovery_mode"):
+        context.user_data.pop("discovery_mode", None)
+        from bot.handlers.discover_ops import run_discovery
+        logger.info("discovery input from %s", update.effective_user.id)
+        await run_discovery(update, context, text)
+        return
+
     if not context.user_data.get("scan_mode"):
         lines = [
             design.category(design.GLYPH["scan"], "Host Scanner"), "",

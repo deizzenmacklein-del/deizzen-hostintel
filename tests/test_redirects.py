@@ -180,9 +180,12 @@ async def test_trace_records_every_real_hop(monkeypatch):
     assert err is None
     assert resp.status_code == 200
     assert [hop["status"] for hop in trace] == [301, 200]
-    assert trace[0] == {
+    assert {
+        key: trace[0][key] for key in ("url", "status", "location")
+    } == {
         "url": "https://a.test/", "status": 301, "location": "https://b.test/",
     }
+    assert isinstance(trace[0]["elapsed_ms"], int)
     assert trace[1]["location"] is None
 
 

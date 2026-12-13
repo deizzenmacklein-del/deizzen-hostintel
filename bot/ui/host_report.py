@@ -397,7 +397,12 @@ def redirect_detail(scan):
             for hop in data.get("hops") or []:
                 status = status_text(hop.get("status"))
                 target = hop.get("location")
-                rows.append(("bullet", "", f"{G['hop']} {status} -> {target}" if target else f"{G['hop']} {status}"))
+                timing = hop.get("elapsed_ms")
+                suffix = f" · {timing} ms" if isinstance(timing, int) else ""
+                rows.append(("bullet", "", (
+                    f"{G['hop']} {status} -> {target}{suffix}" if target
+                    else f"{G['hop']} {status}{suffix}"
+                )))
             if data.get("final_status") is not None:
                 rows.append(("bullet", "", f"{G['destination']} final {status_text(data.get('final_status'))} · {data.get('final_url')}"))
             rows.append(("field", f"{G['hop']} Hop count", data.get("redirects")))
@@ -528,7 +533,14 @@ def dns_rows(scan, include_dnssec=True):
     if not has_values and not nxdomain and not failed and not dns_error:
         rows.append(("note", "", "The resolver returned no records for this name."))
 
-    rows.append(("field", f"{G['domain']} DNS resolver", "System default resolver"))
+    resolver = dns.get("resolver") or {}
+    resolver_addresses = resolver.get("addresses") if isinstance(resolver, dict) else None
+    if present(resolver_addresses):
+        rows.append(("field", f"{G['domain']} DNS resolver",
+                     ", ".join(str(item) for item in resolver_addresses)))
+    else:
+        rows.append(("field", f"{G['domain']} DNS resolver",
+                     "System resolver (address not exposed)"))
     registration = scan.get("registration") or {}
     if present(registration.get("registrar")):
         rows.append(("field", f"{G['provider']} Registrar", registration.get("registrar")))
@@ -732,7 +744,19 @@ def tech_rows(scan):
     if present(server):
         rows.append(("field", f"{G['server']} Server software", server))
     technologies = st.get("technologies") or []
-    if present(technologies):
+    confirmed = st.get("confirmed_technologies")
+    possible = st.get("possible_technologies")
+    if not isinstance(confirmed, list) or not isinstance(possible, list):
+        classification = str(st.get("classification") or "").upper()
+        if classification == "POSSIBLE":
+            confirmed, possible = [], list(technologies)
+        else:
+            confirmed, possible = list(technologies), []
+    if present(confirmed):
+        rows.append(("field", f"{G['verified']} Confirmed technologies", confirmed))
+    if present(possible):
+        rows.append(("field", f"{G['warning']} Possible fingerprints", possible))
+    if not present(confirmed) and not present(possible) and present(technologies):
         rows.append(("field", f"{G['tech']} Detected technologies", technologies))
     classification = str(st.get("classification") or "").upper()
     if present(classification) and classification not in ("UNKNOWN",):
@@ -778,6 +802,153 @@ def _cookie_fields(cookies):
     return rows
 
 
+CACHE_CONTROL_DIRECTIVES = (
+    "public", "private", "no-cache", "no-store", "max-age", "s-maxage",
+    "must-revalidate", "proxy-revalidate", "immutable",
+    "stale-while-revalidate", "stale-if-error",
+)
+
+CACHE_HEADER_ROWS = (
+    ("expires", G["expiry"], "Expires"),
+    ("age", G["status"], "Age"),
+    ("etag", G["tag"], "ETag"),
+    ("last-modified", G["time"], "Last-Modified"),
+    ("vary", G["hop"], "Vary"),
+    ("pragma", G["info"], "Pragma"),
+    ("cf-cache-status", G["cdn"], "CF-Cache-Status"),
+    ("x-cache", G["cdn"], "X-Cache"),
+    ("x-cache-hits", G["status"], "X-Cache-Hits"),
+    ("x-served-by", G["cdn"], "X-Served-By"),
+    ("via", G["connection"], "Via"),
+    ("cdn-cache-control", G["cdn"], "CDN-Cache-Control"),
+    ("surrogate-control", G["cdn"], "Surrogate-Control"),
+)
+
+
+def _cache_directives(value):
+    """Parse a real Cache-Control value into a directive -> value mapping."""
+    directives = {}
+    for part in str(value or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        name, _, argument = part.partition("=")
+        name = name.strip().lower()
+        argument = argument.strip().strip('"')
+        if not name:
+            continue
+        directives[name] = argument or "present"
+    return directives
+
+
+def _cache_interpretation(headers, directives):
+    """Header-based cache meaning, without inventing a HIT or MISS."""
+    words = []
+    if "no-store" in directives:
+        words.append("explicitly non-cacheable (no-store)")
+    elif "no-cache" in directives:
+        words.append("revalidation required before reuse (no-cache)")
+    elif "private" in directives:
+        words.append("private/browser caching only")
+    elif "public" in directives or "s-maxage" in directives:
+        words.append("shared caching permitted")
+    elif "max-age" in directives:
+        words.append("cache lifetime declared by max-age")
+
+    if "must-revalidate" in directives or "proxy-revalidate" in directives:
+        words.append("stale reuse requires revalidation")
+    if "immutable" in directives:
+        words.append("response marked immutable while fresh")
+    if "stale-while-revalidate" in directives:
+        words.append("stale-while-revalidate window declared")
+    if "stale-if-error" in directives:
+        words.append("stale-if-error fallback declared")
+    if present(headers.get("age")):
+        words.append(f"Age header reports {headers.get('age')} seconds of cache age")
+    if present(headers.get("cf-cache-status")):
+        words.append(f"CDN cache status {headers.get('cf-cache-status')}")
+    if present(headers.get("x-cache")):
+        words.append(f"intermediary cache header {headers.get('x-cache')}")
+    if not words:
+        if present(headers.get("expires")) or present(headers.get("etag")) or present(headers.get("last-modified")):
+            words.append("validator or expiry header present without an explicit Cache-Control policy")
+        else:
+            words.append("no explicit cache policy in the response headers; actual cache behaviour is not proven")
+    return "; ".join(words)
+
+
+def cache_rows(scan, include_interpretation=True):
+    """Detailed HTTP cache evidence from the headers actually returned."""
+    http = (scan or {}).get("http") or {}
+    headers = http.get("cache_headers") or {}
+    if not isinstance(headers, dict):
+        headers = {}
+    cache_control = headers.get("cache-control")
+    directives = _cache_directives(cache_control)
+    rows = []
+    if present(cache_control):
+        rows.append(("field", f"{G['cache']} Cache-Control", cache_control))
+    for name in CACHE_CONTROL_DIRECTIVES:
+        if name in directives:
+            value = directives[name]
+            if name in ("max-age", "s-maxage", "stale-while-revalidate", "stale-if-error"):
+                value = f"{value} seconds"
+            label = {
+                "max-age": "Max-Age",
+                "s-maxage": "Shared Cache Lifetime",
+                "public": "Public",
+                "private": "Private",
+                "no-cache": "No-Cache",
+                "no-store": "No-Store",
+                "must-revalidate": "Must-Revalidate",
+                "proxy-revalidate": "Proxy-Revalidate",
+                "immutable": "Immutable",
+                "stale-while-revalidate": "Stale-While-Revalidate",
+                "stale-if-error": "Stale-If-Error",
+            }.get(name, name.title())
+            glyph = G["ttl"] if "max-age" in name else G["cache"]
+            rows.append(("field", f"{glyph} {label}", value))
+    for key, glyph, label in CACHE_HEADER_ROWS:
+        if present(headers.get(key)):
+            rows.append(("field", f"{glyph} {label}", headers.get(key)))
+    if include_interpretation and (rows or http.get("http_status") is not None
+                                   or http.get("https_status") is not None):
+        rows.append(("field", f"{G['verified']} Cache interpretation",
+                     _cache_interpretation(headers, directives)))
+        rows.append(("note", "", "Header-based interpretation; no repeated request was used to measure a cache HIT or MISS."))
+    return rows
+
+
+def cache_overview_rows(scan):
+    """A short first-page cache summary backed by the same headers."""
+    http = (scan or {}).get("http") or {}
+    headers = http.get("cache_headers") or {}
+    if not isinstance(headers, dict):
+        headers = {}
+    directives = _cache_directives(headers.get("cache-control"))
+    rows = []
+    if present(headers.get("cache-control")):
+        rows.append(("field", f"{G['cache']} Cache-Control", headers.get("cache-control")))
+    if "max-age" in directives:
+        rows.append(("field", f"{G['ttl']} Max-Age", f"{directives['max-age']} seconds"))
+    if "s-maxage" in directives:
+        rows.append(("field", f"{G['ttl']} Shared Cache", f"{directives['s-maxage']} seconds"))
+    if present(headers.get("cf-cache-status")):
+        rows.append(("field", f"{G['cdn']} CDN cache", headers.get("cf-cache-status")))
+    if present(headers.get("age")):
+        rows.append(("field", f"{G['status']} Age", f"{headers.get('age')} seconds"))
+    if present(headers.get("expires")):
+        rows.append(("field", f"{G['expiry']} Expires", headers.get("expires")))
+    if not rows and (
+        http.get("http_status") is not None or http.get("https_status") is not None
+    ):
+        rows.append(("field", f"{G['cache']} Cache policy", "No explicit cache headers returned"))
+    if rows:
+        rows.append(("field", f"{G['verified']} Interpretation",
+                     _cache_interpretation(headers, directives)))
+    return rows
+
+
 def http_rows(scan, include_security_headers=True, include_redirect_detail=True, include_timings=True, include_redirect_summary=True, include_server=True):
     scan = scan or {}
     http = scan.get("http") or {}
@@ -810,9 +981,7 @@ def http_rows(scan, include_security_headers=True, include_redirect_detail=True,
         rows.append(("field", f"{G['destination']} Canonical URL", safe_url(http.get("canonical"))))
     if present(http.get("compression")):
         rows.append(("field", f"{G['performance']} Compression", http.get("compression")))
-    cache = http.get("cache_headers") or {}
-    if present(cache):
-        rows.append(("field", f"{G['time']} Cache", ", ".join(f"{k} {v}" for k, v in cache.items())))
+    rows.extend(cache_rows(scan))
     rows.extend(_cookie_fields(http.get("cookies")))
 
     present_headers, missing_headers = _header_set(scan)
@@ -902,8 +1071,23 @@ def tls_rows(scan):
     if present(sans):
         rows.append(("field", f"{G['subject']} SANs", sans))
     chain = scan.get("certificate_chain") or scan.get("cert_chain")
-    if present(chain):
+    if isinstance(chain, (list, tuple)) and chain:
+        rows.append(("field", f"{G['issuer']} Certificate chain",
+                     f"{len(chain)} certificate(s) presented by the endpoint"))
+        for index, item in enumerate(chain[:5], start=1):
+            if not isinstance(item, dict):
+                continue
+            subject = item.get("subject") or "subject not disclosed"
+            issuer = item.get("issuer") or "issuer not disclosed"
+            rows.append(("bullet", "", f"{G['subject']} {index}. {subject} — issued by {issuer}"))
+        rows.append(("note", "", (
+            "The chain is the sequence the endpoint presented; trust is decided "
+            "by the verified handshake above."
+        )))
+    elif present(chain):
         rows.append(("field", f"{G['issuer']} Certificate chain", chain))
+    else:
+        rows.append(("note", "", "The certificate chain was not collected for this handshake."))
     if present(scan.get("certificate_error")):
         rows.append(("field", f"{G['failed']} Certificate error", scan.get("certificate_error")))
     if state["state"] != CERT_VALID:
@@ -1090,7 +1274,11 @@ def cdn_rows(scan):
         evidence = cdn.get("evidence") or []
         if present(evidence):
             rows.append(("field", f"{G['info']} Supporting evidence", text_value(evidence)))
-        if present(cdn.get("origin_uncertainty")):
+        if present(cdn.get("observed_address")):
+            rows.append(("field", f"{G['ip']} Observed address", cdn.get("observed_address")))
+        if present(cdn.get("origin_evidence")):
+            rows.append(("field", f"{G['info']} Origin evidence", cdn.get("origin_evidence")))
+        elif present(cdn.get("origin_uncertainty")):
             rows.append(("note", "", "The observed address may be a CDN edge, not the origin server."))
         return rows, True
     if http.get("http_status") is not None or http.get("https_status") is not None:
@@ -1261,6 +1449,8 @@ def discovery_rows(scan):
             rows.append(("bullet", "", f"{G['dns']} DNS: {_candidate_dns_text(candidate)}"))
             rows.append(("bullet", "", f"{G['http']} HTTP/HTTPS: {_candidate_http_text(candidate)}"))
             rows.append(("bullet", "", f"{G['status']} Final status: {status}"))
+            if candidate.get("wildcard"):
+                rows.append(("bullet", "", f"{G['warning']} Wildcard DNS: response is not uniquely attributable"))
     working = [
         item for item in candidates
         if str(item.get("status") or "").upper() == "LIVE"
@@ -1418,6 +1608,39 @@ def _overview_block(emoji, title, rows):
     return [design.category(emoji, title), *body, ""]
 
 
+def dns_overview_rows(scan):
+    """Short DNS facts for the first page, with material failures intact."""
+    dns = (scan or {}).get("dns")
+    if not isinstance(dns, dict) or not dns:
+        return [("field", f"{G['inconclusive']} DNS status", "NOT TESTED")]
+    if dns.get("error"):
+        return [("field", f"{G['failed']} DNS status", f"FAILED · {dns.get('error')}")]
+    rows = []
+    status = "RESPONDED" if any(
+        isinstance(dns.get(name), dict) and (dns.get(name) or {}).get("values")
+        for name in ("A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA")
+    ) else "NO ANSWER RECORDED"
+    rows.append(("field", f"{G['dns']} DNS status", status))
+    for name, glyph, label in (
+        ("A", G["ip"], "A records"),
+        ("AAAA", G["ip"], "AAAA records"),
+        ("CNAME", G["hop"], "CNAME"),
+        ("NS", G["server"], "Nameservers"),
+    ):
+        record = dns.get(name)
+        if isinstance(record, dict) and present(_record_values(record)):
+            rows.append(("field", f"{glyph} {label}", _record_text(record, max_values=3, max_chars=220)))
+    failures = [
+        f"{name} ({(dns.get(name) or {}).get('error')})"
+        for name in ("A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA")
+        if isinstance(dns.get(name), dict) and (dns.get(name) or {}).get("error")
+        not in (None, "NO_ANSWER", "NO_IPS", "NO_RECORD")
+    ]
+    if failures:
+        rows.append(("field", f"{G['warning']} Resolver errors", ", ".join(failures[:4])))
+    return rows
+
+
 def overview_text(scan):
     """The concise Host Intelligence Report shown after a scan."""
     scan = scan or {}
@@ -1449,6 +1672,8 @@ def overview_text(scan):
         ("field", f"{G['request']} Reverse DNS", scan.get("reverse_dns")),
     ]))
 
+    lines.extend(_overview_block(G["dns"], "DNS Overview", dns_overview_rows(scan)))
+
     asn, asn_org = _split_asn(ipi.get("asn"))
     hosting_rows = [
         ("field", f"{G['provider']} Provider", _format_hosting(ipi)),
@@ -1465,21 +1690,34 @@ def overview_text(scan):
     lines.extend(_overview_block(G["server"], "Server", server_rows))
 
     status_rows = []
+    if http.get("request_method"):
+        status_rows.append(("field", f"{G['request']} Method", http.get("request_method")))
     if http.get("http_status") is not None:
         status_rows.append(("field", f"{G['status']} HTTP", status_text(http.get("http_status"))))
     if http.get("https_status") is not None:
         status_rows.append(("field", f"{G['status']} HTTPS", status_text(http.get("https_status"))))
+    if present(http.get("content_type")):
+        status_rows.append(("field", f"{G['info']} Content type", http.get("content_type")))
     if present(final_url(scan)):
         status_rows.append(("field", f"{G['destination']} Final URL", final_url(scan)))
     lines.extend(_overview_block(G["http"], "HTTP / HTTPS", status_rows))
+    lines.extend(_overview_block(G["cache"], "HTTP Cache", cache_overview_rows(scan)))
 
     state = certificate_state(scan)
     cert_rows = []
     if state["state"] != CERT_UNAVAILABLE:
         mark = CERT_MARKS.get(state["state"], G["inconclusive"])
         cert_rows.append(("field", f"{G['tls']} Status", _status_mark(mark, state["state"])))
+        if present(scan.get("cert_issuer")):
+            cert_rows.append(("field", f"{G['issuer']} Issuer", scan.get("cert_issuer")))
         if present(scan.get("sni")):
             cert_rows.append(("field", f"{G['tls']} SNI", scan.get("sni")))
+        if state["state"] == CERT_HOSTNAME_MISMATCH:
+            cert_rows.append(("field", f"{G['security']} Hostname", f"{G['failed']} MISMATCH"))
+        elif state["state"] == CERT_VALID:
+            cert_rows.append(("field", f"{G['security']} Hostname", f"{G['verified']} VERIFIED"))
+        elif state["state"] in (CERT_EXPIRED, CERT_NOT_YET_VALID, CERT_INVALID):
+            cert_rows.append(("field", f"{G['security']} Hostname", f"{G['inconclusive']} UNABLE TO VERIFY"))
         if state["not_after"] is not None:
             cert_rows.append(("field", f"{G['expiry']} Expires", state["not_after"].isoformat()))
         if state["remaining"] is not None and state["state"] != CERT_EXPIRED:

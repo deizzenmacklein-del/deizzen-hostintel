@@ -8,7 +8,8 @@ Interface: Telegram Bot. Deployment: Linux VPS. Standalone project, independent 
 
 - User registration with approval workflow
 - Host Scanner (DNS, HTTP/HTTPS, IP/hosting, server identification)
-- SNI Analyzer (TLS, certificates, protocol testing, basic WebSocket)
+- SNI Analyzer (TLS, certificates, protocol testing, basic WebSocket; available by command, not a primary menu entry)
+- Image Scanner (clearly labelled UNVERIFIED placeholder)
 - WebSocket Tester (WS/WSS handshake)
 - Host Discovery & Network Intelligence (page extraction, subdomain discovery via crt.sh + DNS, recursive discovery, classification)
 - Automatic Host Intelligence Registry (horizontal table, sequential numbering, exports)

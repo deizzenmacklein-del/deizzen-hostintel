@@ -442,6 +442,7 @@ async def pinned_fetch(url, timeout=15, max_redirects=5, max_bytes=1_000_000,
     current = url
     visited = {url}
     for _ in range(max_redirects + 1):
+        hop_started = time.perf_counter()
         connect_ip = ips[0]
         port = parsed.port if parsed.port is not None else _default_port(parsed)
         ctx = None
@@ -461,6 +462,7 @@ async def pinned_fetch(url, timeout=15, max_redirects=5, max_bytes=1_000_000,
             raise
         except Exception as e:
             return None, chain, f"connect_failed: {e}"
+        connect_ms = int((time.perf_counter() - hop_started) * 1000)
 
         req = (
             f"{method} {_request_path(parsed)} HTTP/1.1\r\n"
@@ -504,6 +506,8 @@ async def pinned_fetch(url, timeout=15, max_redirects=5, max_bytes=1_000_000,
                 "url": current,
                 "status": status_code,
                 "location": (headers or {}).get("location"),
+                "connect_ms": connect_ms,
+                "elapsed_ms": int((time.perf_counter() - hop_started) * 1000),
             })
         resp = PinnedResponse(status_code, headers or {}, body or b"", current, method=method)
         resp.truncated = bool(truncated)

@@ -1,4 +1,5 @@
 """Port scan command."""
+import asyncio
 import logging
 from telegram import Update
 from telegram.ext import ContextTypes
@@ -17,6 +18,7 @@ from registry.registry import update_from_scan
 from scanner.port_scanner.port_scanner import scan_ports
 from intelligence.realtime import assess_freshness
 from bot.handlers.scan_ref import new_scan_ref
+from bot.services.cancel_service import is_scan_cancelled_async
 
 logger = logging.getLogger(__name__)
 
@@ -96,24 +98,35 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         reply_markup=scan_running_kb(job_id, "port"),
     )
     try:
-        results = await scan_ports(host, ports=ports)
-        if results and results[0].get("error") == "scan cancelled":
-            await db.update(
-                "scan_jobs",
-                {"status": "CANCELLED", "finished_at": now_iso()},
-                "job_id=?",
-                (job_id,),
+        cancel_event = asyncio.Event()
+        stop_monitor = asyncio.Event()
+
+        async def _watch_cancel():
+            while not stop_monitor.is_set():
+                if await is_scan_cancelled_async(db, job_id):
+                    cancel_event.set()
+                    return
+                await asyncio.sleep(0.4)
+
+        monitor = asyncio.create_task(_watch_cancel())
+        try:
+            results = await scan_ports(
+                host, ports=ports, cancel_check=cancel_event.is_set,
             )
-            await msg.edit_text(
-                render("\n".join([
-                    design.category(design.GLYPH["cancel"], "Scan Cancelled"), "",
-                    design.field("Scan ID", job_id),
-                    design.note("The scan stopped and its reference is closed."),
-                ])),
-                parse_mode="HTML",
-                reply_markup=back_to_user_menu(),
+        finally:
+            stop_monitor.set()
+            monitor.cancel()
+            try:
+                await monitor
+            except (asyncio.CancelledError, Exception):
+                pass
+        was_cancelled = bool(
+            cancel_event.is_set()
+            or any(
+                isinstance(result, dict) and result.get("error") == "scan cancelled"
+                for result in results or []
             )
-            return
+        )
         started_at = now_iso()
         scan = {
             "host": host,
@@ -123,6 +136,8 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "completed_at": now_iso(),
             "data_class": "LIVE RESULT",
             "scan_mode": "FRESH DIRECT CHECKS",
+            "status": "CANCELLED" if was_cancelled else "SUCCESS",
+            "cancelled": was_cancelled,
             "ports": results,
             "allowlist": allowlist,
             "summary": summarize_port_results(results),
@@ -137,9 +152,15 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ),
         }
         report = format_port_report(host, results, allowlist)
+        if was_cancelled:
+            report += (
+                "\n\nSCAN CANCELLED: unfinished ports are NOT TESTED, not CLOSED.\n"
+                "Completed port results above remain valid evidence."
+            )
         summary = exec_summary(scan)
         await db.update("scan_jobs", {
-            "status": "COMPLETED", "finished_at": now_iso(),
+            "status": "CANCELLED" if was_cancelled else "COMPLETED",
+            "finished_at": now_iso(),
             "result_summary": report[:500],
         }, "job_id=?", (job_id,))
         store_scan(job_id, "PORT_SCAN", scan, report, summary=summary, user_id=tg_id)
@@ -159,11 +180,17 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         if len(pages) == 1:
             await msg.edit_text(pages[0], parse_mode="HTML", reply_markup=scan_result_menu(job_id, "PORT_SCAN"))
-        # Real-time registry update from port evidence too.
+        # Partial, cancelled evidence is preserved but is not promoted as a
+        # complete registry observation.
         try:
-            await update_from_scan(scan, source="port_scan")
+            if not was_cancelled:
+                await update_from_scan(
+                    scan, source="port_scan", submitted_by=tg_id,
+                    submitted_username=getattr(update.effective_user, "username", None),
+                )
         except Exception as e:
             logger.error("registry port update failed: %s", e)
+
     except Exception as e:
         logger.exception("ports failed")
         await db.update("scan_jobs", {"status": "FAILED", "finished_at": now_iso(), "error": str(e)[:300]}, "job_id=?", (job_id,))

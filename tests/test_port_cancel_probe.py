@@ -64,6 +64,9 @@ async def test_port_scan_cooperative_cancel_stops_pending_probes():
     assert len(done) == 1
     ports = task.result()
     assert any(p.get("error") == "scan cancelled" for p in ports)
+    cancelled = [p for p in ports if p.get("error") == "scan cancelled"]
+    assert cancelled and all(p.get("status") == "NOT TESTED" for p in cancelled)
+    assert all(p.get("status") != "CLOSED" for p in cancelled)
 
     # Restore monkeypatched functions to avoid test pollution.
     psp.resolve_and_check_async = _orig_resolve
@@ -72,3 +75,15 @@ async def test_port_scan_cooperative_cancel_stops_pending_probes():
     if hasattr(sid, "_read_banner") and sid._read_banner is slow_read:
         delattr(sid, "_read_banner")
     sid.identify_service = _orig_identify_service
+
+
+async def test_port_scan_cancel_before_the_first_probe():
+    from scanner.port_scanner.port_scanner import scan_ports
+
+    results = await scan_ports(
+        "example.com", ports=[22, 25], allowlist=[22, 25],
+        cancel_check=lambda: True,
+    )
+    assert results
+    assert all(row["status"] == "NOT TESTED" for row in results)
+    assert all(row["error"] == "scan cancelled" for row in results)

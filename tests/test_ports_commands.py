@@ -54,7 +54,7 @@ async def test_ports_command_uses_fresh_timestamp(monkeypatch):
 
     monkeypatch.setattr("bot.handlers.ports_ops.check_user_access", check_user_access)
 
-    async def fake_scan(host, ports=None):
+    async def fake_scan(host, ports=None, cancel_check=None):
         return [
             {
                 "host": host,

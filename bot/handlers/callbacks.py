@@ -14,6 +14,7 @@ from bot.ui import design
 from bot.ui.formatting import esc, render, render_pages
 from bot.keyboards.scan_nav_kb import scan_result_menu, section_nav
 from bot.services.cancel_service import (
+    ACTION_CANCEL_DISCOVERY,
     ACTION_CANCEL_HOST,
     ACTION_CANCEL_PORT,
     can_cancel_scan,
@@ -168,7 +169,11 @@ async def send_export(q, tg_id, job_id, fmt):
     scan_result = cached["result"]
     if job_id and not scan_result.get("job_id"):
         scan_result = {**scan_result, "job_id": job_id}
-    text = "\n".join(section_pages(scan_result, "full", cached))
+    if cached.get("kind") == "DISCOVERY":
+        from bot.ui.discovery_view import full_report
+        text = full_report(scan_result)
+    else:
+        text = "\n".join(section_pages(scan_result, "full", cached))
     if fmt == "pdf":
         doc = None
         if cached.get("kind") == "HOST_SCAN":
@@ -177,6 +182,12 @@ async def send_export(q, tg_id, job_id, fmt):
                 doc = host_scan_pdf(scan_result, job_id=job_id)
             except Exception as e:
                 logger.error("host pdf build failed: %s", e)
+        if doc is None and cached.get("kind") == "DISCOVERY":
+            try:
+                from reports.pdf_report import discovery_pdf
+                doc = discovery_pdf(scan_result, text)
+            except Exception as e:
+                logger.error("discovery pdf build failed: %s", e)
         if doc is None:
             doc = text_to_pdf(f"DEIZZEN HOSTINTEL - {job_id}", text)
     else:
@@ -192,6 +203,9 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.warning("callback answer failed: %s", e)
     data = q.data
     tg_id = q.from_user.id
+    if context is not None and getattr(context, "user_data", None) is not None:
+        if data != "user:discovery" and not str(data or "").startswith("dscan:"):
+            context.user_data.pop("discovery_mode", None)
     logger.info(
         "callback: data=%s tg_id=%s chat=%s",
         data, tg_id, getattr(getattr(q, "message", None), "chat_id", None),
@@ -365,6 +379,30 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
+    # Standalone Subdomain Discovery is domain-first: the button asks for a
+    # domain and the next typed message starts the session, with no command.
+    if data == "user:discovery":
+        from bot.handlers.discover_ops import discovery_start_text, discovery_start_markup
+        context.user_data["discovery_mode"] = True
+        await say(q, discovery_start_text(), markup=discovery_start_markup())
+        return
+
+    if data.startswith("dscan:"):
+        if not await user_actions_allowed(tg_id):
+            await page_message(
+                q, "Emergency Lockdown",
+                [design.warning("User actions are paused during lockdown.")],
+                emoji=design.GLYPH["security"],
+            )
+            return
+        allowed, reason = await check_scan_access(tg_id)
+        if not allowed:
+            await _deny(q, "Access Denied", f"Access not allowed: {reason}")
+            return
+        from bot.handlers.discover_ops import handle_discovery_callback
+        await handle_discovery_callback(q, context, tg_id, data)
+        return
+
     # Route
     if data == "user:host_scanner":
         lines = [
@@ -375,10 +413,9 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await say(q, render("\n".join(lines)), markup=scan_mode_kb())
     elif data == "user:sni":
         lines = [
-            design.category("🛰️", "SNI Analyzer"), "",
-            design.field("Target", "hostname or hostname:ip"),
-            "",
-            design.note("Send the target with /sni, or type it in this chat."),
+            design.category(design.GLYPH["tls"], "TLS & SNI"), "",
+            design.note("Host Scanner reports TLS, SNI, certificate and cipher evidence."),
+            design.note("The dedicated SNI analyzer is still available with /sni."),
         ]
         await say(q, render("\n".join(lines)), markup=back_to_user_menu())
     elif data == "user:ws":
@@ -389,16 +426,13 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             design.note("Send /ws <endpoint> to test the upgrade and TLS handshake."),
         ]
         await say(q, render("\n".join(lines)), markup=back_to_user_menu())
-    elif data == "user:discovery":
-        lines = [
-            design.category("🧭", "Host Discovery"), "",
-            design.field("Target", "example.com"),
-            "",
-            design.note("Send /discover <target> to find related hosts."),
-        ]
-        await say(q, render("\n".join(lines)), markup=back_to_user_menu())
-    elif data == "user:history":
-        await show_user_history(q, tg_id)
+    elif data == "user:history" or data.startswith("user:history:page:"):
+        page = data.rsplit(":", 1)[-1] if data.startswith("user:history:page:") else "1"
+        try:
+            page_number = max(1, int(page))
+        except (TypeError, ValueError):
+            page_number = 1
+        await show_user_history(q, tg_id, page_number)
     elif data == "user:compare":
         lines = [
             design.category("⚖️", "Compare Scans"), "",
@@ -407,13 +441,23 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             design.note("Find scan IDs in My Scan History."),
         ]
         await say(q, render("\n".join(lines)), markup=back_to_user_menu())
-    elif data == "user:reports":
-        lines = [
-            design.category("📄", "My Reports"), "",
-            design.note("Reports are saved after each scan."),
-            design.note("Open My Scan History and tap a scan to reopen it."),
-        ]
-        await say(q, render("\n".join(lines)), markup=back_to_user_menu())
+    elif data == "user:reports" or data.startswith("user:reports:page:"):
+        page = data.rsplit(":", 1)[-1] if data.startswith("user:reports:page:") else "1"
+        try:
+            page_number = max(1, int(page))
+        except (TypeError, ValueError):
+            page_number = 1
+        await show_user_reports(q, tg_id, page_number)
+    elif data == "user:image":
+        await page_message(
+            q, "Image Scanner",
+            [
+                design.field("Status", "UNVERIFIED"),
+                design.note("This planned module has no scanner implementation yet."),
+                design.note("Use Host Scanner or Subdomain Discovery for live checks."),
+            ],
+            markup=back_to_user_menu(), emoji="🖼️",
+        )
     elif data == "user:account":
         await show_account(q, tg_id)
     elif data == "user:help":
@@ -536,10 +580,21 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
         if section == "rescan":
-            await say(
-                q,
-                f"<b>🔄 RESCAN</b>\n\n<b>TARGET</b>\n<code>{scan.get('host')}</code>",
-                markup=back_to_user_menu(),
+            target = scan.get("target") or scan.get("host")
+            if not target:
+                await page_message(
+                    q, "Rescan Unavailable",
+                    [design.warning("This scan has no stored target.")],
+                    markup=back_to_user_menu(), emoji=design.GLYPH["warning"],
+                )
+                return
+            from bot.handlers.scan_run import run_single_scan
+            await run_single_scan(
+                type("RescanUpdate", (), {
+                    "effective_user": q.from_user,
+                    "effective_message": q.message,
+                })(),
+                context, str(target), "auto", [],
             )
             return
         pages = section_pages(scan, section, cached)
@@ -706,7 +761,11 @@ async def handle_scan_cancel(q, tg_id, data):
     parts = data.split(":")
     job_id = parts[1] if len(parts) > 1 else ""
     kind = parts[2] if len(parts) > 2 else ""
-    action = {"host": ACTION_CANCEL_HOST, "port": ACTION_CANCEL_PORT}.get(kind)
+    action = {
+        "host": ACTION_CANCEL_HOST,
+        "port": ACTION_CANCEL_PORT,
+        "discovery": ACTION_CANCEL_DISCOVERY,
+    }.get(kind)
     if not _valid_job_id(job_id) or not action:
         await page_message(
             q, "Invalid Cancel Request",
@@ -759,28 +818,129 @@ async def handle_scan_cancel(q, tg_id, data):
         logger.exception("cancel message send failed: %s", e)
 
 
-async def show_user_history(q, tg_id):
+async def show_user_history(q, tg_id, page=1, per_page=8):
     from database.db import get_db
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
     db = await get_db()
-    rows = await db.fetchall("SELECT * FROM scan_jobs WHERE user_telegram_id=? ORDER BY id DESC LIMIT 20", (tg_id,))
+    try:
+        page = max(1, int(page))
+    except (TypeError, ValueError):
+        page = 1
+    total_row = await db.fetchone(
+        "SELECT COUNT(*) c FROM scan_jobs WHERE user_telegram_id=?", (tg_id,),
+    )
+    total = (total_row or {}).get("c", 0) or 0
+    pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, pages)
+    offset = (page - 1) * per_page
+    rows = await db.fetchall(
+        "SELECT * FROM scan_jobs WHERE user_telegram_id=? "
+        "ORDER BY id DESC LIMIT ? OFFSET ?",
+        (tg_id, per_page, offset),
+    )
     if not rows:
         await say(q, "<b>🗂️ MY SCAN HISTORY</b>\n\n<i>No scans yet.</i>", markup=back_to_user_menu())
         return
-    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-    lines = [category_line("🗂️", "My Scan History"), "", design.note("Tap a scan to reopen its report.")]
+    lines = [
+        design.category("🗂️", "My Scan History"), "",
+        design.field("Page", f"{page} of {pages}"),
+        design.field("Total scans", total),
+        design.note("Tap a scan to reopen its report."),
+    ]
     buttons = []
-    for r in rows[:8]:
+    for r in rows:
         glyph, _ = design.status_word(r["status"])
         lines.append("")
         lines.append(f"{glyph} {r['scan_type']} · {r['job_id']}")
         lines.append(f"{r['target']} · {r['status']} · {str(r['created_at'])[:16]}")
         buttons.append(InlineKeyboardButton(
             f"📂 {r['target'][:18]} · {r['status'][:10]}",
-            callback_data=f"scanview:{r['job_id']}:menu",
+            callback_data=(
+                f"dscan:{r['job_id']}:menu" if r["scan_type"] == "DISCOVERY"
+                else f"scanview:{r['job_id']}:menu"
+            ),
         ))
     rows_kb = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    nav = []
+    if page > 1:
+        nav.append(InlineKeyboardButton(
+            "⬅️ Prev", callback_data=f"user:history:page:{page - 1}"
+        ))
+    if page < pages:
+        nav.append(InlineKeyboardButton(
+            "Next ➡️", callback_data=f"user:history:page:{page + 1}"
+        ))
+    if nav:
+        rows_kb.append(nav)
     rows_kb.append([InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")])
     await say(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(rows_kb))
+
+
+async def show_user_reports(q, tg_id, page=1, per_page=8):
+    """List stored reports with working pagination, preview and exports."""
+    from database.db import get_db
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    db = await get_db()
+    try:
+        page = max(1, int(page))
+    except (TypeError, ValueError):
+        page = 1
+    total_row = await db.fetchone(
+        "SELECT COUNT(*) c FROM scan_jobs WHERE user_telegram_id=? AND status='COMPLETED'",
+        (tg_id,),
+    )
+    total = (total_row or {}).get("c", 0) or 0
+    pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, pages)
+    offset = (page - 1) * per_page
+    rows = await db.fetchall(
+        "SELECT job_id, scan_type, target, status, created_at FROM scan_jobs "
+        "WHERE user_telegram_id=? AND status='COMPLETED' "
+        "ORDER BY id DESC LIMIT ? OFFSET ?",
+        (tg_id, per_page, offset),
+    )
+    if not rows:
+        await page_message(
+            q, "My Reports", [design.note("No completed reports yet.")],
+            markup=back_to_user_menu(), emoji=design.GLYPH["report"],
+        )
+        return
+    lines = [
+        design.category(design.GLYPH["report"], "My Reports"), "",
+        design.field("Page", f"{page} of {pages}"),
+        design.field("Completed reports", total),
+        design.note("Open a report or download its current export."),
+    ]
+    buttons = []
+    for row in rows:
+        lines.append("")
+        lines.append(f"{design.GLYPH['report']} {row['scan_type']} · {row['job_id']}")
+        lines.append(f"{row['target']} · {str(row['created_at'])[:16]}")
+        prefix = "dscan" if row["scan_type"] == "DISCOVERY" else "scanview"
+        buttons.append([
+            InlineKeyboardButton(
+                f"📂 {str(row['target'])[:18]}",
+                callback_data=(
+                    f"dscan:{row['job_id']}:menu" if prefix == "dscan"
+                    else f"scanview:{row['job_id']}:menu"
+                ),
+            ),
+            InlineKeyboardButton("📥 PDF", callback_data=f"export:{row['job_id']}:pdf"),
+            InlineKeyboardButton("📝 TXT", callback_data=f"export:{row['job_id']}:txt"),
+        ])
+    nav = []
+    if page > 1:
+        nav.append(InlineKeyboardButton(
+            "⬅️ Prev", callback_data=f"user:reports:page:{page - 1}"
+        ))
+    if page < pages:
+        nav.append(InlineKeyboardButton(
+            "Next ➡️", callback_data=f"user:reports:page:{page + 1}"
+        ))
+    if nav:
+        buttons.append(nav)
+    buttons.append([InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")])
+    await say(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(buttons))
 
 
 async def show_account(q, tg_id):
@@ -810,12 +970,12 @@ async def show_help(q):
         design.field("Command", "/scan <host>"),
         design.category("🎛️", "Custom and Bulk"),
         design.field("Ports", "/ports <host> [ports]"),
-        design.category("🛰️", "SNI Analysis"),
-        design.field("Command", "/sni <hostname> [ip]"),
+        design.category("🖼️", "Image Scanner"),
+        design.field("Status", "UNVERIFIED · planned, not operational"),
         design.category("🌐", "WebSocket Test"),
         design.field("Command", "/ws <wss://endpoint>"),
-        design.category("🧭", "Host Discovery"),
-        design.field("Command", "/discover <host>"),
+        design.category("🔍", "Subdomain Discovery"),
+        design.field("Command", "/discover <domain>"),
         design.category("🗂️", "History and Account"),
         design.field("History", "/history"),
         design.field("Account", "/account"),
@@ -916,6 +1076,11 @@ async def admin_registry_page(q, page=1):
         lines.append("")
         lines.append(f"#{r['registry_number']} · {r['host']}")
         lines.append(f"IP: {r['resolved_ip']} · HTTP: {r['http_status']}")
+        if r.get("submitted_by") is not None:
+            submitter = str(r.get("submitted_by"))
+            if r.get("submitted_username"):
+                submitter += " (@" + str(r.get("submitted_username")).lstrip("@") + ")"
+            lines.append(f"Submitted by: {submitter}")
         if r["server_tech"]:
             lines.append(design.note(r["server_tech"]))
     # pagination buttons

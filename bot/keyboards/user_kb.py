@@ -7,11 +7,11 @@ def user_main_menu():
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton("🔍 Host Scanner", callback_data="user:host_scanner"),
-            InlineKeyboardButton("🛰️ SNI Analyzer", callback_data="user:sni"),
+            InlineKeyboardButton("🖼️ Image Scanner", callback_data="user:image"),
         ],
         [
             InlineKeyboardButton("🌐 WebSocket Tester", callback_data="user:ws"),
-            InlineKeyboardButton("🧭 Host Discovery", callback_data="user:discovery"),
+            InlineKeyboardButton("🔍 Subdomain Discovery", callback_data="user:discovery"),
         ],
         [InlineKeyboardButton("📂 Full User Menu", callback_data="user:usermenu")],
     ])
