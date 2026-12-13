@@ -23,8 +23,12 @@ async def test_scan_host_http_200(monkeypatch):
     monkeypatch.setattr(hs, "http_analyze", fake_http)
     async def fake_ip(ip):
         return {"country": "US", "isp": "X", "org": "Y", "asn": "Z", "hosting": False, "reverse_dns": "example.com"}
+    async def fake_special(candidate):
+        return {"host": candidate, "verified": False}
+
     monkeypatch.setattr("intelligence.ip_intelligence.ip_intel.ip_lookup_basic", fake_ip)
     monkeypatch.setattr("intelligence.ip_intelligence.ip_intel.rdap_lookup", AsyncMock(return_value={}))
+    monkeypatch.setattr(hs, "_isp_ledger_lookup", fake_special)
     scan = await scan_host("example.com")
     assert scan["status"] == "SUCCESS"
     assert scan["http"]["https_status"] == 200

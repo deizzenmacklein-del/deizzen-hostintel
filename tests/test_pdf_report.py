@@ -80,3 +80,20 @@ def test_report_has_no_overview_or_reachability():
     assert b"INTELLIGENCE OVERVIEW" not in data
     assert b"Reachability" not in data
     assert b"COMPLETED" not in data
+
+
+def test_redirect_and_investigation_evidence_reach_the_pdf():
+    scan = dict(SCAN)
+    scan["http"] = dict(SCAN["http"], redirect={
+        "redirected": True, "status": 301, "destination": "https://example.com/",
+        "redirects": 1, "final_status": 200, "final_url": "https://example.com/",
+        "completion": "COMPLETE", "original_url": "http://example.com",
+    })
+    scan["isp_ledger"] = {
+        "host": "example.ispledger.com", "verified": True, "http_status": 200,
+        "final_url": "https://example.ispledger.com/", "redirects": [],
+    }
+    data = host_scan_pdf(scan)
+    assert b"REDIRECT RESULT" in data
+    assert b"REDIRECT DESTINATION" in data
+    assert b"INVESTIGATION FINDING" in data

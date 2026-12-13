@@ -105,9 +105,17 @@ async def discover_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         from security.ssrf import pinned_fetch
         checked = 0
         registered = 0
+        special = {
+            row.get("host") for row in (subs.get("special_candidates") or [])
+            if isinstance(row, dict)
+        }
         for h in list(rec["hosts"].keys())[:30] + subs["all"][:30]:
             if checked >= 40:
                 break
+            # The special priority candidate is investigation evidence, not an
+            # ordinary discovery result, so it is never registered here.
+            if h in special:
+                continue
             checked += 1
             status = None
             for scheme in ("https", "http"):

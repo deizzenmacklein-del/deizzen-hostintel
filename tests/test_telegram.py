@@ -622,3 +622,53 @@ async def test_host_scan_flow_sends_the_new_report(monkeypatch):
     assert "www.example.com — LIVE" in visible
     assert "SECURITY HEADERS" not in visible.upper()
     assert "POWERED BY DEIZZEN 001" in visible
+
+
+async def test_verified_isp_ledger_finding_sends_one_separate_alert(monkeypatch):
+    from bot.handlers import scan_run
+    from bot.ui import design
+    from bot.ui.formatting import plain
+
+    async def fake_scan(target, mode="auto", options=None, job_id=None, progress=None):
+        return {
+            "target": target, "host": target,
+            "timestamp": "2026-12-12T00:00:00Z", "status": "SUCCESS",
+            "ip": "93.184.216.34",
+            "dns": {"A": {"values": ["93.184.216.34"], "error": None},
+                    "AAAA": {"values": [], "error": "NO_ANSWER"},
+                    "dnssec": {"status": "DNSSEC NOT ENABLED", "reason": "no DNSKEY"}},
+            "ip_intel": {"country": "US", "isp": "Test ISP"},
+            "http": {"http_status": 200, "https_status": 200,
+                     "final_url": "https://wattex.com/", "errors": []},
+            "subdomains": {"candidates": [], "confirmed": []},
+            "isp_ledger": {
+                "host": "wattex.ispledger.com", "verified": True,
+                "verified_via": "https", "http_status": 200,
+                "final_url": "https://wattex.ispledger.com/",
+                "redirects": [],
+            },
+            "coverage": {}, "errors": [],
+        }
+
+    monkeypatch.setattr(scan_run, "scan_host", fake_scan)
+    upd = FakeUpdate(1001)
+    ctx = FakeContext()
+
+    await scan_run.run_single_scan(upd, ctx, "wattex.com", "auto", [])
+    alerts = [
+        r for r in upd.message.replies
+        if "ADDITIONAL HOST FINDING" in design.unstyle(plain(r))
+    ]
+    assert len(alerts) == 1
+    alert = design.unstyle(plain(alerts[0]))
+    assert "A successful HTTP response was detected." in alert
+    assert "Further investigation is recommended." in alert
+    assert "wattex.ispledger.com" not in alert
+
+    # A repeated scan of the same verified finding does not alert again.
+    await scan_run.run_single_scan(upd, ctx, "wattex.com", "auto", [])
+    alerts = [
+        r for r in upd.message.replies
+        if "ADDITIONAL HOST FINDING" in design.unstyle(plain(r))
+    ]
+    assert len(alerts) == 1

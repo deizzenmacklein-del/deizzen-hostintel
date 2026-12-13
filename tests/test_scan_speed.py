@@ -27,8 +27,12 @@ async def test_independent_lookups_run_together(monkeypatch):
     monkeypatch.setattr(hs, "dns_full", slow_dns)
     monkeypatch.setattr(hs, "domain_registration", slow_registration)
     monkeypatch.setattr(hs, "http_analyze", slow_http)
+    async def fake_special(candidate):
+        return {"host": candidate, "verified": False, "reason": "not tested here"}
+
     monkeypatch.setattr(hs, "ip_lookup_basic", fake_ip)
     monkeypatch.setattr(hs, "rdap_lookup", fake_rdap)
+    monkeypatch.setattr(hs, "_isp_ledger_lookup", fake_special)
 
     started = time.monotonic()
     scan = await hs.scan_host("example.com")

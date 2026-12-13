@@ -53,6 +53,16 @@ UNAVAILABLE = "UNAVAILABLE"
 
 STATUSES = (LIVE, UNVERIFIED, UNRESOLVED, UNAVAILABLE)
 
+# Priority candidates.  A ``.co.ke`` target checks its captive portal and its
+# www host first; every ``.com`` target checks its own ISP Ledger service and
+# the shared ISP Ledger backup host, whatever the domain is associated with.
+ISP_LEDGER_DOMAIN = "ispledger.com"
+PROXYBACKUP_HOST = "proxybackup." + ISP_LEDGER_DOMAIN
+CO_KE_SUFFIX = "co.ke"
+
+# Kinds that are always tested before the wider label list.
+PRIORITY_KINDS = ("priority", "isp_ledger")
+
 
 def normalise_host(host):
     """Lowercase a host and strip scheme, path, port and trailing dot."""
@@ -82,14 +92,86 @@ def brand_label(host):
     return labels[0] if labels else ""
 
 
-def _add(candidates, host, parent, kind, reason):
+def isp_ledger_candidate(host):
+    """The special ``<brand>.ispledger.com`` candidate for a ``.com`` target.
+
+    Every ``.com`` target gets this candidate, independently of any known
+    association.  ISP Ledger's own names are not turned into a nested
+    ``ispledger.ispledger.com`` host.
+    """
+    domain = normalise_host(host)
+    root = registrable_domain(domain)
+    if not root.endswith(".com"):
+        return None
+    if root == ISP_LEDGER_DOMAIN or root.endswith("." + ISP_LEDGER_DOMAIN):
+        return None
+    brand = brand_label(root)
+    if not brand:
+        return None
+    return "%s.%s" % (brand, ISP_LEDGER_DOMAIN)
+
+
+def priority_candidates(host):
+    """Ordered priority candidates for one submitted host.
+
+    ``.co.ke`` targets check ``www`` and ``captive`` on the registrable root
+    domain.  Every ``.com`` target checks ``www``, its own ISP Ledger service
+    host and the shared ISP Ledger backup host.  The ISP Ledger service host is
+    marked ``special``: it is verified separately and never listed as an
+    ordinary subdomain result.
+    """
+    domain = normalise_host(host)
+    root = registrable_domain(domain)
+    candidates = []
+    seen = set()
+
+    def add(candidate, kind, reason, special=False):
+        candidate = normalise_host(candidate)
+        if not candidate or "." not in candidate or candidate == domain:
+            return
+        if candidate in seen:
+            return
+        seen.add(candidate)
+        candidates.append({
+            "host": candidate, "kind": kind, "reason": reason, "special": special,
+            "order": len(candidates),
+        })
+
+    if not root or "." not in root:
+        return candidates
+    if root.endswith("." + CO_KE_SUFFIX):
+        add("www." + root, "priority", "priority host for a .co.ke domain")
+        add("captive." + root, "priority", "priority captive portal host for a .co.ke domain")
+    if root.endswith(".com"):
+        add("www." + root, "priority", "priority host for a .com domain")
+        special = isp_ledger_candidate(domain)
+        if special:
+            add(special, "isp_ledger", "ISP Ledger service for a .com domain", special=True)
+        if root != ISP_LEDGER_DOMAIN:
+            add(PROXYBACKUP_HOST, "priority", "ISP Ledger backup host for a .com domain")
+    return candidates
+
+
+def _candidate_sort_key(candidate):
+    """Status first, then priority candidates in their priority order."""
+    status = candidate.get("status", UNRESOLVED)
+    rank = STATUSES.index(status) if status in STATUSES else len(STATUSES)
+    priority = 0 if candidate.get("kind") in PRIORITY_KINDS else 1
+    order = candidate.get("order", 0) if priority == 0 else 0
+    return (rank, priority, order, candidate.get("host") or "")
+
+
+def _add(candidates, host, parent, kind, reason, order=0):
     """Add one candidate, keeping the first record for a host."""
     host = normalise_host(host)
     if not host or "." not in host or "*" in host:
         return
     if host in candidates:
         return
-    candidates[host] = {"host": host, "parent": normalise_host(parent), "kind": kind, "reason": reason}
+    candidates[host] = {
+        "host": host, "parent": normalise_host(parent), "kind": kind,
+        "reason": reason, "order": order,
+    }
 
 
 def candidate_hostnames(domain, related_domains=(), labels=None, infra_labels=None):
@@ -188,6 +270,88 @@ async def validate_candidate(host, probe=None):
         "error": error,
         "confirmed": status == LIVE,
     }
+
+
+def _now():
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat()
+
+
+async def verify_special_candidate(host, fetch=None, timeout=None):
+    """DNS and HTTP(S) verification for one special ISP Ledger candidate.
+
+    The candidate counts as verified only when its DNS name resolves and a
+    final HTTP 200 response is observed on HTTPS or HTTP.  A DNS answer or a
+    TCP connection alone is never enough.  Redirects are followed by the
+    pinned transport, which also keeps its SSRF checks on every hop.
+    """
+    host = normalise_host(host)
+    timeout = Config.CONN_TIMEOUT if timeout is None else timeout
+    evidence = {
+        "host": host,
+        "dns": [],
+        "dns_error": None,
+        "attempts": [],
+        "verified": False,
+        "verified_via": None,
+        "http_status": None,
+        "final_url": None,
+        "redirects": [],
+        "reason": None,
+        "observed_at": _now(),
+    }
+    addresses, error = await asyncio.to_thread(dns_lookup, host)
+    evidence["dns"] = addresses
+    evidence["dns_error"] = error
+    if not addresses:
+        if error in (None, "nxdomain"):
+            evidence["reason"] = "no DNS record"
+        else:
+            evidence["reason"] = "DNS lookup failed (%s)" % error
+        return evidence
+    if fetch is None:
+        from security.ssrf import pinned_fetch
+        fetch = pinned_fetch
+    for scheme in ("https", "http"):
+        url = "%s://%s" % (scheme, host)
+        trace = []
+        try:
+            response, chain, fetch_error = await fetch(
+                url, timeout=timeout, max_redirects=3, trace=trace,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            response, chain, fetch_error = None, [url], str(exc)[:160]
+        attempt = {
+            "scheme": scheme,
+            "url": url,
+            "status": getattr(response, "status_code", None),
+            "final_url": (chain or [url])[-1],
+            "redirects": [dict(hop) for hop in trace],
+            "error": fetch_error,
+        }
+        evidence["attempts"].append(attempt)
+        if attempt["status"] == 200:
+            evidence.update({
+                "verified": True,
+                "verified_via": scheme,
+                "http_status": 200,
+                "final_url": attempt["final_url"],
+                "redirects": attempt["redirects"],
+                "reason": None,
+            })
+            break
+    if not evidence["verified"]:
+        errors = [a.get("error") for a in evidence["attempts"] if a.get("error")]
+        statuses = [a.get("status") for a in evidence["attempts"] if a.get("status") is not None]
+        if errors:
+            evidence["reason"] = "request failed: %s" % errors[-1]
+        elif statuses:
+            evidence["reason"] = "final HTTP status %s" % ", ".join(str(s) for s in statuses)
+        else:
+            evidence["reason"] = "no HTTP response"
+    return evidence
 
 
 def dedupe_hosts(hosts):
@@ -294,15 +458,37 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
     # host in the result carries a status.
     for host in sorted(all_subs):
         candidates.setdefault(host, {"host": host, "parent": domain, "kind": "discovered", "reason": "existing source"})
+    priority = priority_candidates(domain)
+    for item in priority:
+        if item["special"]:
+            continue
+        record = candidates.get(item["host"])
+        if record is None:
+            candidates[item["host"]] = {
+                "host": item["host"], "parent": domain,
+                "kind": item["kind"], "reason": item["reason"],
+                "order": item.get("order", 0),
+            }
+            continue
+        # A name seen in a source is still a priority candidate.
+        record["kind"] = item["kind"]
+        record["reason"] = item["reason"]
+        record["order"] = item.get("order", 0)
+    # The special ISP Ledger candidate is never an ordinary discovery result.
+    # It is kept as evidence only when a real source named it.
+    special_evidence = []
+    for item in priority:
+        if not item["special"]:
+            continue
+        record = candidates.pop(item["host"], None)
+        if record is not None:
+            special_evidence.append({"host": item["host"], "source": "discovery source"})
 
     results = await asyncio.gather(*(validate_candidate(h["host"], probe) for h in candidates.values()))
     for result in results:
         candidates[result["host"]].update(result)
 
-    ordered = sorted(
-        candidates.values(),
-        key=lambda c: (STATUSES.index(c["status"]), c["host"]),
-    )
+    ordered = sorted(candidates.values(), key=_candidate_sort_key)
     return {
         "domain": domain,
         "registrable_domain": registrable_domain(domain),
@@ -311,6 +497,7 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
         "dns_bruteforce": sorted(dnsbf),
         "all": sorted(all_subs),
         "candidates": ordered,
+        "special_candidates": special_evidence,
         "confirmed": [c["host"] for c in ordered if c["status"] == LIVE],
         "unverified": [c["host"] for c in ordered if c["status"] == UNVERIFIED],
         "unresolved": [c["host"] for c in ordered if c["status"] == UNRESOLVED],
@@ -330,6 +517,7 @@ async def discover_working_subdomains(domain, labels=None, probe=None):
     result = {
         "domain": domain,
         "candidates": [],
+        "special_candidates": [],
         "confirmed": [],
         "unverified": [],
         "unresolved": [],
@@ -337,11 +525,19 @@ async def discover_working_subdomains(domain, labels=None, probe=None):
     }
     if not domain or "." not in domain:
         return result
-    candidates = candidate_hostnames(
+    priority = priority_candidates(domain)
+    result["special_candidates"] = [item["host"] for item in priority if item["special"]]
+    candidates = {}
+    for item in priority:
+        if item["special"]:
+            continue
+        _add(candidates, item["host"], domain, item["kind"], item["reason"], item.get("order", 0))
+    for host, record in candidate_hostnames(
         domain,
         labels=labels if labels is not None else DEFAULT_LABELS,
         infra_labels=[],
-    )
+    ).items():
+        candidates.setdefault(host, record)
     # The submitted host itself is the scan target, not a discovery finding.
     candidates.pop(domain, None)
     if not candidates:
@@ -354,19 +550,13 @@ async def discover_working_subdomains(domain, labels=None, probe=None):
         candidate.setdefault("status", UNVERIFIED)
     for item in results:
         candidates[item["host"]].update(item)
-    result["candidates"] = sorted(
-        candidates.values(),
-        key=lambda c: (STATUSES.index(c.get("status", UNRESOLVED)), c["host"]),
-    )
+    result["candidates"] = sorted(candidates.values(), key=_candidate_sort_key)
     return _summarise(result)
 
 
 def _summarise(result):
     """Recompute the status lists of a discovery result after an update."""
-    ordered = sorted(
-        result["candidates"],
-        key=lambda c: (STATUSES.index(c["status"]), c["host"]),
-    )
+    ordered = sorted(result["candidates"], key=_candidate_sort_key)
     result["candidates"] = ordered
     result["confirmed"] = [c["host"] for c in ordered if c["status"] == LIVE]
     result["unverified"] = [c["host"] for c in ordered if c["status"] == UNVERIFIED]

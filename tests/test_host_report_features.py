@@ -197,8 +197,12 @@ async def test_scan_host_collects_ports_and_verified_subdomains(monkeypatch):
     monkeypatch.setattr(hs, "domain_registration", AsyncMock(return_value={}))
     monkeypatch.setattr("intelligence.ip_intelligence.ip_intel.ip_lookup_basic", fake_ip)
     monkeypatch.setattr("intelligence.ip_intelligence.ip_intel.rdap_lookup", AsyncMock(return_value={}))
+    async def fake_special(candidate):
+        return {"host": candidate, "verified": False}
+
     monkeypatch.setattr(ps, "scan_ports", fake_ports)
     monkeypatch.setattr(sd, "discover_working_subdomains", fake_subdomains)
+    monkeypatch.setattr(hs, "_isp_ledger_lookup", fake_special)
 
     scan = await scan_host(
         "example.com", options={"ports": True, "subdomains": True},

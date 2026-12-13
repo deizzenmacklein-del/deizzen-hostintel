@@ -14,8 +14,9 @@ Status legend: DONE / PARTIAL / NOT IMPLEMENTED.
 - Audit logging: DONE (basic)
 - Rate limiting: DONE (basic)
 - SSRF protection: DONE
-- Host Scanner: DONE (real DNS, HTTP/HTTPS, TLS/SNI, CDN, ports 80/443/22 and verified subdomains; timings, cookies, metadata)
-- Host Intelligence Report: DONE (bold heading, DNSSEC reason, TLS certificate validity/expiry, ASN/country formatting, honest unavailable states)
+- Host Scanner: DONE (real DNS, HTTP/HTTPS, TLS/SNI, CDN, ports 80/443/22 and verified subdomains; timings, cookies, metadata; priority `.co.ke`/`.com` candidates and verified ISP Ledger finding)
+- Host Intelligence Report: DONE (bold heading, DNSSEC reason, TLS certificate validity/expiry, ASN/country formatting, honest unavailable states, concise redirect intelligence)
+- Redirect intelligence: DONE (HTTP/HTTPS hop trace, 301/302/303/307/308, loops, limits, failures, sanitised destinations)
 - SNI Analyzer: DONE (real TLS; expanded cert parsing, ALPN, endpoints, controlled comparisons)
 - WebSocket Tester: DONE (real handshake)
 - Host Discovery: PARTIAL (page extraction, crt.sh, DNS, recursive; full investigation limited)

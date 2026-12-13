@@ -13,6 +13,12 @@ from config.settings import Config
 from intelligence.dns.dns_intel import dns_full, resolve_ptr
 from intelligence.ip_intelligence.ip_intel import ip_lookup_basic, rdap_lookup, classify_ip
 from intelligence.cdn_detection.cdn import detect_cdn, detect_server_tech
+from intelligence.redirect_intel.redirect_intel import (
+    build_redirect_intel,
+    count_redirects,
+    primary_redirect,
+    sanitize_url,
+)
 from intelligence.realtime import (
     assess_freshness,
     classify_dns_state,
@@ -70,6 +76,21 @@ def _is_ip_literal(host):
         return True
     except ValueError:
         return False
+
+
+def _status_text(code):
+    """A real HTTP status with its reason phrase, or a clear placeholder."""
+    if code is None:
+        return "no response"
+    try:
+        number = int(code)
+    except (TypeError, ValueError):
+        return str(code)
+    from http import HTTPStatus
+    try:
+        return f"{number} {HTTPStatus(number).phrase}"
+    except ValueError:
+        return str(number)
 
 
 def _cert_remaining_days(not_after):
@@ -232,8 +253,14 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
     subdomain_task = (
         asyncio.ensure_future(_subdomain_lookup(host)) if want_subdomains else None
     )
+    # The ISP Ledger candidate is mandated for every .com target, so it is
+    # checked even when the wider subdomain discovery is off.
+    isp_candidate = _isp_ledger_candidate(host) if host and not _is_ip_literal(host) else None
+    isp_task = (
+        asyncio.ensure_future(_isp_ledger_lookup(isp_candidate)) if isp_candidate else None
+    )
     pending = [
-        t for t in (dns_task, registration_task, http_task, subdomain_task)
+        t for t in (dns_task, registration_task, http_task, subdomain_task, isp_task)
         if t is not None
     ]
     stage_map = {
@@ -241,6 +268,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
         registration_task: (34, "domain registration complete"),
         http_task: (52, "HTTP and HTTPS probes complete"),
         subdomain_task: (66, "subdomain verification complete"),
+        isp_task: (64, "priority candidate checked"),
     }
     try:
         remaining = set(pending)
@@ -266,7 +294,10 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
     registration = registration_task.result() if registration_task is not None else None
     http_result = http_task.result()
     subdomains = subdomain_task.result() if subdomain_task is not None else None
+    isp_ledger = isp_task.result() if isp_task is not None else None
     result["subdomains"] = subdomains
+    if isp_ledger is not None:
+        result["isp_ledger"] = isp_ledger
     if isinstance(subdomains, dict) and subdomains.get("error"):
         result["errors"].append(f"Subdomains: {subdomains['error']}")
     if isinstance(dns_result, dict) and dns_result.get("error"):
@@ -494,6 +525,10 @@ SUBDOMAIN_LABELS = [
     "www", "mail", "api", "dev", "staging", "admin", "blog", "shop", "app", "cdn",
 ]
 
+# A mandated priority check may not hold a scan open; an unfinished check is
+# reported as unverified and never produces an alert.
+ISP_LEDGER_VERIFY_TIMEOUT = 20
+
 
 async def _probe_subdomain(host):
     """True only when a candidate answers on HTTPS or HTTP."""
@@ -536,6 +571,45 @@ async def _subdomain_lookup(host):
         raise
     except Exception as e:
         return {"domain": host, "candidates": [], "error": str(e)[:160]}
+
+
+def _isp_ledger_candidate(host):
+    """The special .com candidate, resolved without ever breaking a scan."""
+    try:
+        from discovery.subdomain_discovery.subdomain_discovery import (
+            isp_ledger_candidate,
+        )
+        return isp_ledger_candidate(host)
+    except Exception:
+        return None
+
+
+async def _isp_ledger_lookup(candidate):
+    """Verify the mandated ISP Ledger candidate; never fails the host scan."""
+    from discovery.subdomain_discovery.subdomain_discovery import (
+        verify_special_candidate,
+    )
+    try:
+        return await asyncio.wait_for(
+            verify_special_candidate(
+                candidate, timeout=min(Config.CONN_TIMEOUT, 5),
+            ),
+            timeout=ISP_LEDGER_VERIFY_TIMEOUT,
+        )
+    except asyncio.TimeoutError:
+        return {
+            "host": candidate,
+            "verified": False,
+            "reason": "verification timed out",
+        }
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        return {
+            "host": candidate,
+            "verified": False,
+            "reason": str(e)[:160],
+        }
 
 
 async def _dns_lookup(host, cancel_event):
@@ -615,6 +689,8 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
         "http_status": None,
         "https_status": None,
         "final_url": None,
+        "redirect": None,
+        "redirects": {},
         "redirect_chain": [],
         "redirect_statuses": [],
         "headers": {},
@@ -645,41 +721,66 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
     schemes_data = {}
 
     async def _fetch_scheme(scheme):
-        """Fetch one scheme. Returns (data, error)."""
+        """Fetch one scheme, keeping its real hop trace and its own error."""
         start_url = f"{scheme}://{host}{path}"
+        trace = []
         try:
             start = time.time()
             r, chain, err = await pinned_fetch(
                 start_url, timeout=Config.RESP_TIMEOUT,
-                max_redirects=Config.MAX_REDIRECTS,
+                max_redirects=Config.MAX_REDIRECTS, trace=trace,
             )
             elapsed = int((time.time() - start) * 1000)
             if err:
-                return None, f"{scheme}: {err}"
-            statuses = [r.status_code]  # pinned_fetch returns final only; chain has hops
+                return {
+                    "error": f"{scheme}: {err}",
+                    "failure": err,
+                    "trace": trace,
+                    "chain": chain or [start_url],
+                    "final_url": (chain or [start_url])[-1],
+                    "status": None,
+                }
             return {
                 "status": r.status_code,
                 "final_url": str(r.url),
                 "chain": chain,
-                "statuses": statuses,
+                "trace": trace,
                 "headers": dict(r.headers),
                 "content_type": r.headers.get("content-type"),
                 "content_length": r.headers.get("content-length"),
                 "elapsed": elapsed,
                 "server": r.headers.get("server"),
                 "text": r.text[:20000] if (r.headers.get("content-type", "").startswith("text")) else "",
-            }, None
+                "error": None,
+                "failure": None,
+            }
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            return None, f"{scheme}: {str(e)[:120]}"
+            return {
+                "error": f"{scheme}: {str(e)[:120]}",
+                "failure": str(e)[:120],
+                "trace": trace,
+                "chain": [start_url],
+                "final_url": start_url,
+                "status": None,
+            }
 
     # HTTPS and HTTP are separate endpoints.  Probe both at the same time
     # instead of waiting for one to finish before the other starts.
     fetched = await asyncio.gather(_fetch_scheme("https"), _fetch_scheme("http"))
-    for scheme, (data, err) in zip(("https", "http"), fetched):
-        if err:
-            result["errors"].append(err)
+    redirect_evidence = {}
+    for scheme, data in zip(("https", "http"), fetched):
+        start_url = f"{scheme}://{host}{path}"
+        redirect_evidence[scheme] = build_redirect_intel(
+            start_url,
+            trace=data.get("trace"),
+            final_url=data.get("final_url"),
+            final_status=data.get("status"),
+            error=data.get("failure"),
+        )
+        if data.get("error"):
+            result["errors"].append(data["error"])
             continue
         schemes_data[scheme] = data
         if scheme == "https":
@@ -688,9 +789,6 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
             result["http_status"] = data["status"]
         if result["final_url"] is None:
             result["final_url"] = data["final_url"]
-        if not result["redirect_chain"]:
-            result["redirect_chain"] = data["chain"]
-            result["redirect_statuses"] = data["statuses"]
         if not result["headers"]:
             result["headers"] = data["headers"]
         if result["content_type"] is None:
@@ -702,12 +800,28 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
         if result["server_header"] is None:
             result["server_header"] = data["server"]
 
-    # http->https redirect detection
+    result["redirects"] = redirect_evidence
+    result["redirect"] = primary_redirect(
+        redirect_evidence.get("http"), redirect_evidence.get("https"),
+    )
+    primary_intel = result["redirect"] or {}
+    # The chain fields describe the same chain the report presents.
+    if primary_intel:
+        result["redirect_chain"] = [
+            hop.get("url") for hop in primary_intel.get("hops") or []
+            if hop.get("url")
+        ]
+        result["redirect_statuses"] = [
+            hop.get("status") for hop in primary_intel.get("hops") or []
+            if hop.get("status") is not None
+        ]
+
+    # http->https redirect detection comes from the real HTTP hop trace.
     http_data = schemes_data.get("http")
     https_data = schemes_data.get("https")
-    if http_data and https_data:
-        if http_data.get("final_url", "").startswith("https://"):
-            result["http_to_https_redirect"] = True
+    http_intel = redirect_evidence.get("http") or {}
+    if http_intel.get("redirected") and str(http_intel.get("final_url") or "").startswith("https://"):
+        result["http_to_https_redirect"] = True
 
     # Use https headers for analysis if available else http
     primary = https_data or http_data
@@ -718,8 +832,6 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
         result["content_length"] = primary.get("content_length") or result["content_length"]
         result["server_header"] = primary.get("server") or result["server_header"]
         result["response_time_ms"] = primary.get("elapsed") or result["response_time_ms"]
-        result["redirect_chain"] = primary.get("chain") or result["redirect_chain"]
-        result["redirect_statuses"] = primary.get("statuses") or result["redirect_statuses"]
         result["protocol_version"] = primary.get("headers", {}).get("via")  # best-effort
         # body snippet
         text = primary.get("text") or ""
@@ -953,6 +1065,32 @@ def format_host_report(scan):
     lines.append(f"Final URL: {http.get('final_url')}")
     lines.append(f"Redirect chain: {http.get('redirect_chain')}")
     lines.append(f"Redirect statuses: {http.get('redirect_statuses')}")
+    redirect = http.get("redirect") or {}
+    if redirect:
+        lines.append(f"Redirect result: {redirect.get('completion')}")
+        if redirect.get("redirected"):
+            lines.append(f"Redirect original: {redirect.get('original_url')}")
+            lines.append(f"Redirect status: {_status_text(redirect.get('status'))}")
+            lines.append(f"Redirect destination: {redirect.get('destination')}")
+            lines.append(f"Redirect hops: {redirect.get('redirects')}")
+            if redirect.get("intermediate"):
+                lines.append(f"Redirect intermediate: {redirect.get('intermediate')}")
+            # Only a response that was actually read is a final state; a loop,
+            # hop limit or failed hop has none.
+            if redirect.get("final_status") is not None:
+                lines.append(f"Final destination: {redirect.get('final_url')}")
+                lines.append(f"Final status: {_status_text(redirect.get('final_status'))}")
+        if redirect.get("error"):
+            lines.append(f"Redirect error: {redirect.get('error')}")
+        for scheme in ("https", "http"):
+            detail = (http.get("redirects") or {}).get(scheme) or {}
+            if not detail:
+                continue
+            lines.append(
+                f"{scheme.upper()} redirect: {detail.get('completion')} "
+                f"({detail.get('redirects')} hop(s), "
+                f"final {_status_text(detail.get('final_status'))})"
+            )
     lines.append(f"Content type: {http.get('content_type')}  Length: {http.get('content_length')}")
     lines.append(f"Response time ms: {http.get('response_time_ms')}")
     lines.append(f"HTTP->HTTPS redirect: {http.get('http_to_https_redirect')}")
@@ -1016,6 +1154,15 @@ def format_host_report(scan):
             lines.append(f"No working subdomains verified ({checked} checked).")
     else:
         lines.append("Subdomain discovery was not part of this scan.")
+    finding = scan.get("isp_ledger") or {}
+    if finding.get("verified"):
+        lines.append("")
+        lines.append("Investigation finding: VERIFIED (HTTP 200)")
+        lines.append(f"Service host: {finding.get('host')}")
+        if finding.get("final_url"):
+            lines.append(f"Final URL: {sanitize_url(finding.get('final_url'))}")
+        lines.append(f"Redirect hops: {count_redirects(finding.get('redirects'))}")
+        lines.append("Note: special priority candidate, not an ordinary subdomain result.")
     lines.append("")
 
     # Part 10 Ports
