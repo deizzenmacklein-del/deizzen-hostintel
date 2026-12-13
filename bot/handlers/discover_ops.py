@@ -36,6 +36,7 @@ from discovery.subdomain_discovery.subdomain_discovery import (
 )
 from discovery.page_extractor.page_extractor import extract_hosts_from_text
 from discovery.response_intel.integration import augment_discovery
+from discovery.response_intel.engine_pipeline import augment_with_engines
 from discovery.response_intel.analytics import compare_discoveries, discovery_analytics
 from notifications.centre import notify_discovery_completed
 
@@ -729,6 +730,22 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
                 )
             cancelled = bool(cancel_event.is_set() or discovery.get("cancelled"))
         if not cancelled:
+            # Engine triage runs after response mining: it re-checks candidates
+            # that resolved but were not confirmed, using a second engine, and
+            # keeps the existing validator as the only classifier.
+            try:
+                discovery = await augment_with_engines(
+                    discovery, probe=_probe_subdomain,
+                    cancel_check=cancel_event.is_set,
+                    emit=lambda pct, stage: report(92 + int(pct * 0.03), stage),
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.exception("http engine stage failed")
+                discovery["http_engines_error"] = str(e)[:300]
+            cancelled = bool(cancel_event.is_set() or discovery.get("cancelled"))
+        if not cancelled:
             previous = await _load_previous_discovery(db, tg_id, host, job_id)
             if previous:
                 try:
@@ -736,7 +753,7 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
                 except Exception as e:
                     logger.error("discovery history comparison failed: %s", e)
         discovery.setdefault("analytics", discovery_analytics(discovery))
-        await report(92, "preparing the discovery report")
+        await report(95, "preparing the discovery report")
         payload = {
             "job_id": job_id,
             "domain": host,
@@ -955,9 +972,10 @@ def _intel_menu(job_id):
             InlineKeyboardButton("🛡️ Portal", callback_data=f"dscan:{job_id}:intel:portal"),
         ],
         [
+            InlineKeyboardButton("🧰 Engines", callback_data=f"dscan:{job_id}:intel:engines"),
             InlineKeyboardButton("🗂️ History", callback_data=f"dscan:{job_id}:intel:history"),
-            InlineKeyboardButton("📄 Full Report", callback_data=f"dscan:{job_id}:preview"),
         ],
+        [InlineKeyboardButton("📄 Full Report", callback_data=f"dscan:{job_id}:preview")],
         _nav_row(f"dscan:{job_id}:menu"),
     ])
 
@@ -1328,7 +1346,7 @@ async def handle_discovery_callback(q, context, tg_id, data):
         return
 
     if action == "intel":
-        section = arg if arg in ("overview", "resources", "relationships", "portal", "history") else "overview"
+        section = arg if arg in ("overview", "resources", "relationships", "portal", "history", "engines") else "overview"
         await _screen(
             q, discovery_view.network_intelligence_text(payload, section),
             _intel_menu(job_id),

@@ -385,4 +385,31 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE INDEX IF NOT EXISTS idx_notifications_owner ON notifications(owner_telegram_id, category, id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications(owner_telegram_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
 
+-- Measured HTTP engine benchmarks.  One row per engine per run, so a speed
+-- claim can always be traced to the commit, version, vantage and profile it
+-- was measured on.
+CREATE TABLE IF NOT EXISTS http_engine_benchmarks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    benchmark_id TEXT NOT NULL,
+    commit_sha TEXT,
+    engine TEXT NOT NULL,
+    engine_version TEXT,
+    vantage TEXT,
+    profile TEXT,
+    targets INTEGER,
+    trials INTEGER,
+    elapsed_s REAL,
+    requests INTEGER,
+    responses INTEGER,
+    failed INTEGER,
+    rps REAL,
+    p50_ms REAL,
+    p95_ms REAL,
+    p99_ms REAL,
+    bytes INTEGER,
+    detail TEXT,
+    observed_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_engine_benchmark ON http_engine_benchmarks(benchmark_id);
+
 """

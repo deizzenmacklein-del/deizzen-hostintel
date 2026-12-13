@@ -35,4 +35,5 @@ Status legend: DONE / PARTIAL / NOT IMPLEMENTED.
 - Provider health dashboard: PARTIAL (source health module + key status)
 - Delegated admin permission enforcement in all handlers: DONE
 - Bulk scan concurrency/queue: PARTIAL
+- HTTP engines: DONE (curl is the detailed engine, ProjectDiscovery httpx the batch engine when installed, the embedded async client the fallback; one scope gate, one evidence shape, measured benchmarks and recorded conflicts; see docs/HTTP_ENGINES.md)
 - Tests: DONE (pytest suite)

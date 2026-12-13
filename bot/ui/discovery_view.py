@@ -515,6 +515,50 @@ def _response_evidence_lines(candidate, limit=5):
     return lines
 
 
+def _engine_lines(candidate, limit=3):
+    """Which HTTP engine measured this candidate, and where they disagreed."""
+    rows = [item for item in (candidate or {}).get("engines") or []
+            if isinstance(item, dict)]
+    findings = [item for item in (candidate or {}).get("engine_disagreements") or []
+                if isinstance(item, dict)]
+    if not rows and not findings:
+        return []
+    lines = ["", design.category(G["tech"], "Investigation Engines")]
+    for item in rows[:limit]:
+        status = item.get("status")
+        state = f"HTTP {status}" if status is not None else (
+            item.get("reason") or "no response"
+        )
+        lines.append(design.bullet(
+            f"{item.get('engine')} {item.get('version') or ''} · "
+            f"{str(item.get('role') or '').replace('_', ' ')} · {state}"
+        ))
+        detail = []
+        if item.get("ip"):
+            detail.append(str(item.get("ip")))
+        if item.get("server"):
+            detail.append(str(item.get("server")))
+        if item.get("title"):
+            detail.append(safe_text(item.get("title"))[:80])
+        if item.get("duration_ms") is not None:
+            detail.append(f"{item.get('duration_ms')} ms")
+        if detail:
+            lines.append(design.note(" · ".join(detail)))
+    for finding in findings[:2]:
+        lines.append(design.warning(
+            safe_text(finding.get("detail"))[:200]
+        ))
+    if (candidate or {}).get("engine_note"):
+        lines.append(design.note(safe_text(candidate.get("engine_note"))))
+    return lines
+
+
+def _engines_enabled(payload):
+    result = discovery_result(payload)
+    data = result.get("http_engines")
+    return data if isinstance(data, dict) else {}
+
+
 def candidate_detail(payload, number):
     """One candidate's stored evidence, compact and without inventing checks.
 
@@ -625,6 +669,7 @@ def candidate_detail(payload, number):
             f"{G['coverage']} Evidence confidence",
             f"{item.get('confidence')}/100 · {item.get('confidence_label')}",
         ))
+    lines.extend(_engine_lines(item))
     lines.extend(_response_evidence_lines(item))
     lines.append("")
     lines.append(design.note(
@@ -766,6 +811,7 @@ def _candidate_report_lines(item, payload=None):
             f"{G['coverage']} Evidence confidence",
             f"{item.get('confidence')}/100 · {item.get('confidence_label')}",
         ))
+    lines.extend(_engine_lines(item))
     lines.extend(_response_evidence_lines(item))
     lines.append("")
     return lines
@@ -844,6 +890,48 @@ def network_intelligence_text(payload, section="overview"):
         lines.append(design.note(
             "Only the target and its known contextual paths were requested. "
             "Extracted URLs are evidence, not automatic requests."
+        ))
+        lines.append("")
+        lines.extend(design.footer())
+        return "\n".join(lines)
+
+    if section == "engines":
+        engines = _engines_enabled(payload)
+        lines.append(design.category(G["tech"], "Investigation Engines"))
+        for name, item in (engines.get("capabilities") or {}).items():
+            lines.append(design.field(
+                name,
+                f"{item.get('version') or 'version unknown'} · "
+                f"{'AVAILABLE' if item.get('available') else 'NOT INSTALLED'} "
+                f"· priority {item.get('priority')}",
+            ))
+        triage = engines.get("triage") or {}
+        lines.append(design.field("Batch engine", triage.get("engine") or "not used"))
+        lines.append(design.field("Triage targets", triage.get("targets", 0)))
+        lines.append(design.field("Batch responses", triage.get("responded", 0)))
+        lines.append(design.field("Confirmed by re-check", len(engines.get("verified") or [])))
+        lines.append(design.field("Detail records", len(engines.get("enriched") or [])))
+        lines.append(design.field("Requests measured", engines.get("requests", 0)))
+        lines.append(design.field("Measured duration", f"{engines.get('duration_ms', 0)} ms"))
+        if triage.get("error"):
+            lines.append(design.field(f"{G['warning']} Batch engine", triage["error"]))
+        if engines.get("verified"):
+            lines.append(design.bullet(
+                f"{G['verified']} Confirmed: " + ", ".join(engines["verified"][:8])
+            ))
+        if engines.get("disagreements"):
+            lines.append(design.category(G["security"], "Engine Disagreement"))
+            for finding in engines["disagreements"][:5]:
+                lines.append(design.bullet(
+                    f"{finding.get('host') or finding.get('target') or ''} · "
+                    f"{safe_text(finding.get('detail'))[:180]}"
+                ))
+        else:
+            lines.append(design.note("No engine disagreement was recorded for this session."))
+        lines.append(design.note(
+            "curl is the detailed engine, the batch engine triages candidates "
+            "and the embedded engine is the fallback. The candidate validator "
+            "remains the only classifier."
         ))
         lines.append("")
         lines.extend(design.footer())
@@ -1148,6 +1236,31 @@ def full_report(payload):
         if history.get("removed_hosts"):
             lines.append(design.field("Removed hosts", ", ".join(history["removed_hosts"][:12])))
         lines.append(design.note(history.get("note") or ""))
+        lines.append("")
+        next_section += 1
+
+    engines = _engines_enabled(payload)
+    if engines:
+        lines.append(design.category(G["tech"], f"{next_section}. Investigation Engines"))
+        triage = engines.get("triage") or {}
+        lines.append(design.field("Batch engine", triage.get("engine") or "not used"))
+        for name, item in (engines.get("capabilities") or {}).items():
+            lines.append(design.bullet(
+                f"{name} {item.get('version') or 'version unknown'} · "
+                f"{'available' if item.get('available') else 'not installed'}"
+            ))
+        lines.append(design.field("Triage targets", triage.get("targets", 0)))
+        lines.append(design.field("Batch responses", triage.get("responded", 0)))
+        lines.append(design.field("Confirmed by re-check", len(engines.get("verified") or [])))
+        lines.append(design.field("Requests measured", engines.get("requests", 0)))
+        for finding in (engines.get("disagreements") or [])[:4]:
+            lines.append(design.bullet(
+                f"{G['warning']} {safe_text(finding.get('detail'))[:180]}"
+            ))
+        lines.append(design.note(
+            "Classification stays with the candidate validator; engines add "
+            "evidence and disagreement, never a shortcut."
+        ))
         lines.append("")
         next_section += 1
 
