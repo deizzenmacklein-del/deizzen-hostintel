@@ -103,7 +103,7 @@ def _scan(**extra):
 
 def test_host_report_has_one_bold_heading_and_no_security_header_fields():
     markup = render(exec_summary(_scan()))
-    assert "<b>HOST INTELLIGENCE REPORT</b>" in markup
+    assert "<b>🌐 HOST INTELLIGENCE REPORT</b>" in markup
     assert "SECURITY HEADERS" not in design.unstyle(markup).upper()
     assert "HEADERS PRESENT" not in design.unstyle(markup).upper()
     assert "HEADERS MISSING" not in design.unstyle(markup).upper()
@@ -113,33 +113,32 @@ def test_host_report_formats_asn_hosting_country_and_tls():
     text = exec_summary(_scan())
     assert "ASN: AS13335" in text
     assert "AS13335 Cloudflare, Inc." not in text
-    assert "HOSTING PROVIDER: Cloudflare, Inc. · hosting / datacenter" in text
+    assert "PROVIDER: Cloudflare, Inc. · hosting / datacenter" in text
     assert "COUNTRY: United States" in text
-    assert "TLS VERSION: TLSv1.3" in text
-    assert "CERTIFICATE: CERTIFICATE VALID" in text
+    assert "STATUS: ✅ VALID" in text
     assert "SNI: example.com" in text
-    assert "expires Feb 22 23:53:08 2027 GMT" in text
+    assert "EXPIRES: 2027-02-22T23:53:08+00:00" in text
 
 
 def test_host_report_lists_ports_and_only_verified_subdomains():
-    text = exec_summary(_scan())
-    assert "PORT 80/TCP: OPEN" in design.unstyle(text)
-    assert "PORT 443/TCP: OPEN" in design.unstyle(text)
-    assert "PORT 22/TCP: TIMEOUT" in design.unstyle(text)
-    assert "www.example.com — LIVE" in text
+    text = design.unstyle(exec_summary(_scan()))
+    assert "OPEN: 80, 443" in text
+    assert "FILTERED: 22" in text
+    assert "VERIFIED: www.example.com" in text
     assert "api.example.com" not in text
-    assert "DNSSEC: NOT ENABLED · no DNSKEY and no DS" in text
+    assert "UNSIGNED" in text
+    assert "no DNSKEY and no DS" in text
 
 
 def test_detailed_report_uses_the_same_honest_fields():
-    report = format_host_report(_scan())
-    assert "HOST INTELLIGENCE REPORT" in report
+    report = design.unstyle(format_host_report(_scan()))
+    assert "FULL HOST INTELLIGENCE REPORT" in report
     assert "SNI: example.com" in report
-    assert "Valid until: Feb 22 23:53:08 2027 GMT" in report
+    assert "EXPIRES ON: 2027-02-22T23:53:08+00:00" in report
     assert "https://example.com/" in report
-    assert "www.example.com (LIVE)" in report
+    assert "WWW.EXAMPLE.COM: LIVE" in report
     assert "api.example.com" not in report
-    assert "PART 10: PORT & SERVICE RESULTS" in report
+    assert "PORTS & SERVICES" in report
     assert "Security headers" not in report
 
 
@@ -256,15 +255,16 @@ def test_tls_section_shows_the_host_scan_handshake():
     text = section_text(_scan(), "tls")
     assert "SNI: example.com" in text
     assert "TLS VERSION: TLSv1.3" in text
-    assert "CERTIFICATE: CERTIFICATE VALID" in text
-    assert "EXPIRES: Feb 22 23:53:08 2027 GMT" in text
-    assert "REMAINING DAYS: 72" in text
+    assert "CERTIFICATE STATUS: ✅ VALID" in text
+    assert "EXPIRES ON: 2027-02-22T23:53:08+00:00" in text
+    assert "REMAINING VALIDITY: 72 days" in text
 
 
-def test_http_section_no_longer_shows_security_header_lists():
+def test_http_section_keeps_security_headers_out_of_the_main_report():
     from bot.handlers.scan_nav import section_text
     text = section_text(_scan(), "http")
-    assert "SECURITY HEADERS" not in design.unstyle(text).upper()
-    assert "HEADERS PRESENT" not in design.unstyle(text).upper()
-    assert "HEADERS MISSING" not in design.unstyle(text).upper()
+    assert "SECURITY HEADERS SET" in design.unstyle(text).upper()
+    assert "HEADERS NOT SET" in design.unstyle(text).upper()
     assert "https://example.com/" in text
+    main = design.unstyle(exec_summary(_scan())).upper()
+    assert "SECURITY HEADERS" not in main

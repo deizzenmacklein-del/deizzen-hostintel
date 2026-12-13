@@ -273,11 +273,11 @@ def test_full_report_keeps_the_redirect_evidence():
         ("http://example.com", 301, "https://example.com/"),
         ("https://example.com/", 200, None),
     ), final_url="https://example.com/")
-    report = format_host_report(_scan(intel))
-    assert "Redirect result: COMPLETE" in report
-    assert "Redirect status: 301" in report
-    assert "Redirect destination: https://example.com/" in report
-    assert "Final status: 200" in report
+    report = design.unstyle(format_host_report(_scan(intel)))
+    assert "HTTPS REDIRECT: COMPLETE" in report or "HTTP REDIRECT: COMPLETE" in report
+    assert "301 Moved Permanently -> https://example.com/" in report
+    assert "final 200 OK · https://example.com/" in report
+    assert "HOP COUNT: 1" in report
 
 
 # --- Scanner integration ----------------------------------------------------------
@@ -392,7 +392,7 @@ def test_failed_chain_never_claims_a_final_destination_it_never_reached():
     assert "COMPLETION: FAILED" in visible
     assert "FINAL DESTINATION" not in visible
 
-    report = format_host_report(scan)
-    assert "Redirect result: FAILED" in report
-    assert "Redirect destination: https://blocked.test/" in report
-    assert "Final destination" not in report
+    report = design.unstyle(format_host_report(scan))
+    assert "HTTP REDIRECT: FAILED" in report or "HTTPS REDIRECT: FAILED" in report
+    assert "301 Moved Permanently -> https://blocked.test/" in report
+    assert "FINAL DESTINATION" not in report

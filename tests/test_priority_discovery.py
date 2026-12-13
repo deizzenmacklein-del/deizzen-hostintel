@@ -308,9 +308,10 @@ def _verified_finding():
 def test_finding_counts_redirects_not_every_response():
     from scanner.host_scanner.host_scanner import format_host_report
 
-    report = format_host_report({"isp_ledger": _verified_finding()})
+    from bot.ui import design
+    report = design.unstyle(format_host_report({"isp_ledger": _verified_finding()}))
     # The trace holds one 302 and the final 200: one redirect, not two.
-    assert "Redirect hops: 1" in report
+    assert "REDIRECT HOPS: 1" in report
 
 
 def test_detailed_view_shows_the_finding_with_the_real_hop_count():

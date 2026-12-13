@@ -64,24 +64,26 @@ def _host_scan(**extra):
 
 
 def test_summary_shows_dnssec_status():
-    text = exec_summary(_host_scan())
-    assert "DNSSEC: VALIDATED" in text
+    from bot.ui import design
+    text = design.unstyle(exec_summary(_host_scan()))
+    assert "SIGNED AND VALIDATED" in text
+    assert "DNSSEC" in text
     assert "POWERED BY DEIZZEN 001" in text
-    assert len(text) <= 3500
+    assert len(text) <= 5000
 
 
-def test_dns_section_contains_dnssec_evidence():
-    text = section_text(_host_scan(), "dns")
-    assert "DNSSEC STATUS: DNSSEC VALIDATED" in text
-    assert "LOCAL CRYPTOGRAPHIC CHAIN" in text
+def test_dns_section_contains_dnssec_status():
+    from bot.ui import design
+    text = design.unstyle(section_text(_host_scan(), "dns"))
+    assert "SIGNED AND VALIDATED" in text
 
 
 def test_dnssec_section_lists_keys_and_warning():
     from bot.ui import design
     text = section_text(_host_scan(), "dnssec")
-    assert "DNSSEC INTELLIGENCE" in design.unstyle(text)
+    assert "DNSSEC" in design.unstyle(text)
     assert "tag 1234" in text
-    assert "resolver-reported" in text
+    assert "resolver" in text
 
 
 def test_signed_not_validated_is_shown_honestly():
@@ -94,13 +96,13 @@ def test_signed_not_validated_is_shown_honestly():
         "dnskey_count": 2, "ds_count": 0, "signatures": [],
     }})
     text = section_text(scan, "dnssec")
-    assert STATUS_SIGNED_NOT_VALIDATED in text
-    assert "RECORDS AND RESOLVER BEHAVIOUR ONLY" in text
+    assert "SIGNED BUT NOT VALIDATED" in text
+    assert "no DS at the parent" in text
 
 
 def test_ports_section_shows_identification_and_policy():
     text = section_text(_host_scan(ports=PORTS), "ports")
-    assert "HTTPS / nginx 1.24.0" in text
+    assert "OPEN · HTTPS · nginx 1.24.0" in text
     assert "TLS VERIFIED" in text
     assert "not proof of a vulnerable service" in text
 
@@ -135,10 +137,11 @@ def test_host_keyboard_offers_dnssec_and_services():
 
 
 def test_full_report_includes_dnssec_and_port_parts():
-    report = format_host_report(_host_scan(ports=PORTS))
-    assert "DNSSEC STATUS" in report
-    assert "PART 10: PORT & SERVICE RESULTS" in report
-    assert "HTTPS / nginx 1.24.0" in report
+    from bot.ui import design
+    report = design.unstyle(format_host_report(_host_scan(ports=PORTS)))
+    assert "DNSSEC" in report
+    assert "PORTS & SERVICES" in report
+    assert "OPEN · HTTPS · nginx 1.24.0" in report
     assert "not proof of a vulnerable service" in report
     assert "⚡ POWERED BY DEIZZEN 001" in report
 

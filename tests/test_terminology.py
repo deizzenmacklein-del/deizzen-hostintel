@@ -91,5 +91,5 @@ def test_every_category_heading_carries_a_glyph():
 def test_subdomain_heading_uses_a_contextual_glyph():
     from bot.ui.subdomain_view import subdomain_section
     lines = subdomain_section({"candidates": [{"host": "www.example.com", "status": "LIVE"}]})
-    assert lines[0].startswith("🌐")
+    assert lines[0].startswith("🔍")
     assert "SUBDOMAIN DISCOVERY" in design.unstyle(lines[0])

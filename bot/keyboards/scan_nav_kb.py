@@ -13,7 +13,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False):
     if kind == "PORT_SCAN":
         rows = [
             [
-                InlineKeyboardButton("🔌 Ports & Services", callback_data=f"scanview:{job_id}:ports"),
+                InlineKeyboardButton("🚪 Ports & Services", callback_data=f"scanview:{job_id}:ports"),
                 InlineKeyboardButton("📊 Complete Report", callback_data=f"scanview:{job_id}:full"),
             ],
             [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
@@ -26,7 +26,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False):
     if kind == "SNI_SCAN":
         rows = [
             [
-                InlineKeyboardButton("🔒 Certificate", callback_data=f"scanview:{job_id}:tls"),
+                InlineKeyboardButton("🔐 Certificate", callback_data=f"scanview:{job_id}:tls"),
                 InlineKeyboardButton("📊 Complete Report", callback_data=f"scanview:{job_id}:full"),
             ],
             [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
@@ -47,29 +47,30 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False):
         return InlineKeyboardMarkup(rows)
     rows = [
         [
-            InlineKeyboardButton("📡 DNS & Domain", callback_data=f"scanview:{job_id}:dns"),
-            InlineKeyboardButton("📍 IP & Network", callback_data=f"scanview:{job_id}:ip"),
+            InlineKeyboardButton("🧭 DNS & Domain", callback_data=f"scanview:{job_id}:dns"),
+            InlineKeyboardButton("🌍 IP & Network", callback_data=f"scanview:{job_id}:ip"),
         ],
         [
             InlineKeyboardButton("🖥️ Server & Tech", callback_data=f"scanview:{job_id}:tech"),
-            InlineKeyboardButton("🚀 HTTP/HTTPS", callback_data=f"scanview:{job_id}:http"),
+            InlineKeyboardButton("🌐 HTTP/HTTPS", callback_data=f"scanview:{job_id}:http"),
         ],
         [
-            InlineKeyboardButton("🔒 TLS & Certificate", callback_data=f"scanview:{job_id}:tls"),
-            InlineKeyboardButton("🔏 DNSSEC", callback_data=f"scanview:{job_id}:dnssec"),
+            InlineKeyboardButton("🔐 TLS & Certificate", callback_data=f"scanview:{job_id}:tls"),
+            InlineKeyboardButton("🛡️ DNSSEC", callback_data=f"scanview:{job_id}:dnssec"),
         ],
         [
             InlineKeyboardButton("🛡️ Security", callback_data=f"scanview:{job_id}:security"),
-            InlineKeyboardButton("🔌 Ports & Services", callback_data=f"scanview:{job_id}:ports"),
+            InlineKeyboardButton("🚪 Ports & Services", callback_data=f"scanview:{job_id}:ports"),
         ],
         [
             InlineKeyboardButton("☁️ CDN & Hosting", callback_data=f"scanview:{job_id}:cdn"),
             InlineKeyboardButton("⚡ Performance", callback_data=f"scanview:{job_id}:perf"),
         ],
         [
-            InlineKeyboardButton("🌐 Subdomains", callback_data=f"scanview:{job_id}:related"),
-            InlineKeyboardButton("🔄 Rescan", callback_data=f"scanview:{job_id}:rescan"),
+            InlineKeyboardButton("🔍 Subdomains", callback_data=f"scanview:{job_id}:related"),
+            InlineKeyboardButton("🔗 Redirects", callback_data=f"scanview:{job_id}:redirect"),
         ],
+        [InlineKeyboardButton("🔄 Rescan", callback_data=f"scanview:{job_id}:rescan")],
         [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
         _file_rows(job_id),
         [InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")],

@@ -33,8 +33,8 @@ custom_selections = {}
 TAG_RE = re.compile(r"<[^>]+>")
 JOB_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 ALLOWED_SCAN_SECTIONS = {
-    "menu", "full", "rescan", "dns", "ip", "tech", "http", "tls", "dnssec",
-    "security", "ports", "cdn", "perf", "related",
+    "menu", "full", "rescan", "dns", "dnssec", "ip", "tech", "http", "tls",
+    "security", "ports", "cdn", "perf", "related", "redirect",
 }
 
 
@@ -165,13 +165,16 @@ async def send_export(q, tg_id, job_id, fmt):
             emoji=design.GLYPH["denied"],
         )
         return
-    text = "\n".join(section_pages(cached["result"], "full", cached))
+    scan_result = cached["result"]
+    if job_id and not scan_result.get("job_id"):
+        scan_result = {**scan_result, "job_id": job_id}
+    text = "\n".join(section_pages(scan_result, "full", cached))
     if fmt == "pdf":
         doc = None
         if cached.get("kind") == "HOST_SCAN":
             try:
                 from reports.pdf_report import host_scan_pdf
-                doc = host_scan_pdf(cached["result"], job_id=job_id)
+                doc = host_scan_pdf(scan_result, job_id=job_id)
             except Exception as e:
                 logger.error("host pdf build failed: %s", e)
         if doc is None:
@@ -519,6 +522,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
         scan = cached["result"]
+        if cached.get("job_id") and not scan.get("job_id"):
+            scan = {**scan, "job_id": cached["job_id"]}
         if cached.get("data_class") == "CACHED INTELLIGENCE":
             scan = {**scan, "view_data_class": "CACHED INTELLIGENCE"}
         from bot.handlers.scan_nav import section_pages, clamp_page, exec_summary

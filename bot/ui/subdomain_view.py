@@ -20,10 +20,10 @@ HOST_GLYPHS = (
 DEFAULT_HOST_GLYPH = "🖥️"
 
 STATUS_GLYPHS = {
-    "LIVE": "🟢",
-    "UNVERIFIED": "🟡",
-    "UNRESOLVED": "⚪",
-    "UNAVAILABLE": "🔴",
+    "LIVE": design.GLYPH["verified"],
+    "UNVERIFIED": design.GLYPH["warning"],
+    "UNRESOLVED": design.GLYPH["failed"],
+    "UNAVAILABLE": design.GLYPH["inconclusive"],
 }
 
 
@@ -79,7 +79,7 @@ def subdomain_section(result, limit=6, title="Subdomain Discovery", live_only=Fa
             if not checked:
                 return []
             return [
-                design.category("🌐", title),
+                design.category(design.GLYPH["discovery"], title),
                 design.note("%d checked · 0 verified working" % checked),
             ]
     if not rows:
@@ -96,7 +96,7 @@ def subdomain_section(result, limit=6, title="Subdomain Discovery", live_only=Fa
     order = {"LIVE": 0, "UNVERIFIED": 1, "UNRESOLVED": 2, "UNAVAILABLE": 3}
     ordered.sort(key=lambda row: (order.get(row[1], 4), row[0]))
 
-    lines = [design.category("🌐", title)]
+    lines = [design.category(design.GLYPH["discovery"], title)]
     for host, status in ordered[:limit]:
         lines.append("- %s %s — %s" % (host_glyph(host), host, status if status in STATUS_GLYPHS else "UNVERIFIED"))
     live = sum(1 for _h, s in ordered if s == "LIVE")

@@ -14,6 +14,7 @@ import json
 import re
 import socket
 import ssl
+import time
 import zlib
 from urllib.parse import urljoin, urlparse
 
@@ -341,13 +342,16 @@ async def _open_connection(ip, port, ssl=None, server_hostname=None):
     )
 
 
-async def _read_http_response(reader, max_bytes, max_header_bytes, method):
+async def _read_http_response(reader, max_bytes, max_header_bytes, method,
+                              first_byte=None):
     """Parse one HTTP/1.1 response. Returns (status, headers, body, error)."""
     data = bytearray()
     while b"\r\n\r\n" not in data:
         chunk = await reader.read(4096)
         if not chunk:
             break
+        if first_byte is not None and first_byte.get("at") is None:
+            first_byte["at"] = time.perf_counter()
         data.extend(chunk)
         if len(data) > max_header_bytes:
             return None, None, b"", "headers_too_large", False
@@ -405,12 +409,14 @@ async def _read_http_response(reader, max_bytes, max_header_bytes, method):
     return status_code, headers, raw, ("response_too_large" if too_large else None), (dtrunc or too_large)
 
 
-async def _read_http_response_checked(reader, max_bytes, method):
-    return await _read_http_response(reader, max_bytes, MAX_HEADER_BYTES, method)
+async def _read_http_response_checked(reader, max_bytes, method, first_byte=None):
+    return await _read_http_response(
+        reader, max_bytes, MAX_HEADER_BYTES, method, first_byte=first_byte,
+    )
 
 
 async def pinned_fetch(url, timeout=15, max_redirects=5, max_bytes=1_000_000,
-                       method="GET", dns_timeout=None, trace=None):
+                       method="GET", dns_timeout=None, trace=None, timings=None):
     """Fetch a URL with DNS validation and connection-level IP pinning.
 
     Returns ``(response, redirect_chain, error)``.  The connection always goes
@@ -421,6 +427,10 @@ async def pinned_fetch(url, timeout=15, max_redirects=5, max_bytes=1_000_000,
     When ``trace`` is a list, one entry per response read is appended to it:
     ``{"url", "status", "location"}``.  This is the real hop evidence used by
     redirect intelligence; it never changes which connection is opened.
+
+    When ``timings`` is a dict, the first response byte and the elapsed time to
+    that byte are recorded for the first hop.  These are measurements, not
+    estimates.
     """
     method = (method or "GET").upper()
     if method not in ("GET", "HEAD", "OPTIONS"):
@@ -461,12 +471,21 @@ async def pinned_fetch(url, timeout=15, max_redirects=5, max_bytes=1_000_000,
             f"\r\n"
         )
         try:
+            request_started = time.perf_counter()
+            first_byte = {}
             writer.write(req.encode("latin-1"))
             await writer.drain()
             status_code, headers, body, rerr, truncated = await asyncio.wait_for(
-                _read_http_response_checked(reader, max_bytes, method),
+                _read_http_response_checked(
+                    reader, max_bytes, method, first_byte=first_byte,
+                ),
                 timeout=timeout,
             )
+            if timings is not None:
+                if first_byte.get("at") is not None:
+                    timings.setdefault(
+                        "ttfb_ms", int((first_byte["at"] - request_started) * 1000)
+                    )
         except asyncio.CancelledError:
             raise
         except Exception as e:

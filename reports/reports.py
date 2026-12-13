@@ -1,7 +1,6 @@
 """Report generation (TXT, PDF, CSV)."""
 from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
-from reportlab.lib import colors
 import io
 import unicodedata
 
@@ -18,6 +17,13 @@ _PDF_SYMBOLS = {
     "👉": "", "👇": "", "🎯": "", "🆔": "", "🛑": "", "🔄": "", "✅": "[OK]",
     "🔀": "", "⛔": "[DENIED]", "━": "-", "▬": "-", "·": "-", "•": "*", "…": "...",
     "—": "-", "–": "-", "≤": "<=", "≥": ">=", "\u00a0": " ",
+    "🏛️": "",
+    "↪️": "->", "ℹ️": "i", "🍪": "", "🪪": "", "📧": "",
+    "🟠": "[FILTERED]", "❌": "[FAIL]",
+    "🚪": "", "📅": "", "🔑": "",
+    "↪": "->", "ℹ": "i", "⚙": "", "☁": "", "🛡": "", "🖥": "",
+    "🏛": "",
+    "\ufe0f": "", "\u200d": "",
 }
 
 

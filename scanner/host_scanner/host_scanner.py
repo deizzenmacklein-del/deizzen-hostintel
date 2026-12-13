@@ -8,27 +8,24 @@ import threading
 import time
 import re
 from datetime import datetime, timezone
-from urllib.parse import urlparse, urljoin
+from urllib.parse import urlparse
 from config.settings import Config
 from intelligence.dns.dns_intel import dns_full, resolve_ptr
 from intelligence.ip_intelligence.ip_intel import ip_lookup_basic, rdap_lookup, classify_ip
 from intelligence.cdn_detection.cdn import detect_cdn, detect_server_tech
 from intelligence.redirect_intel.redirect_intel import (
     build_redirect_intel,
-    count_redirects,
     primary_redirect,
-    sanitize_url,
 )
 from intelligence.realtime import (
     assess_freshness,
     classify_dns_state,
     domain_registration,
-    format_realtime_lines,
     summarize_providers,
     validate_target,
 )
 from security.ssrf import is_private_ip
-from database.db import get_db, now_iso
+from database.db import get_db
 from bot.services.cancel_service import is_scan_cancelled_async
 
 
@@ -193,6 +190,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
     started_at = _now()
     result = {
         "target": target,
+        "job_id": job_id,
         "timestamp": started_at,
         "started_at": started_at,
         "data_class": "LIVE RESULT",
@@ -531,22 +529,41 @@ ISP_LEDGER_VERIFY_TIMEOUT = 20
 
 
 async def _probe_subdomain(host):
-    """True only when a candidate answers on HTTPS or HTTP."""
+    """Verify one candidate on HTTPS or HTTP and keep the response evidence."""
     from security.ssrf import pinned_fetch
+    attempts = []
     for scheme in ("https", "http"):
+        url = f"{scheme}://{host}"
+        trace = []
         try:
-            response, _, error = await pinned_fetch(
-                f"{scheme}://{host}",
+            response, chain, error = await pinned_fetch(
+                url,
                 timeout=min(Config.CONN_TIMEOUT, 5),
                 max_redirects=3,
+                trace=trace,
             )
-            if response is not None and not error:
-                return True
         except asyncio.CancelledError:
             raise
-        except Exception:
-            continue
-    return False
+        except Exception as exc:
+            response, chain, error = None, [url], str(exc)[:160]
+        attempts.append({
+            "scheme": scheme,
+            "url": url,
+            "status": getattr(response, "status_code", None),
+            "final_url": (chain or [url])[-1],
+            "redirects": [dict(hop) for hop in trace],
+            "error": error,
+        })
+        if response is not None and not error:
+            return {
+                "ok": True,
+                "responded": True,
+                "scheme": scheme,
+                "status": getattr(response, "status_code", None),
+                "final_url": (chain or [url])[-1],
+                "attempts": attempts,
+            }
+    return {"ok": False, "responded": False, "attempts": attempts}
 
 
 async def _subdomain_lookup(host):
@@ -683,11 +700,52 @@ def _has_reputation_keys():
     return any([Config.IPINFO_TOKEN, Config.ABUSEIPDB_KEY, Config.SHODAN_KEY, Config.VIRUSTOTAL_KEY, Config.SECURITYTRAILS_KEY])
 
 
+def _parse_set_cookie(value):
+    """Parse a Set-Cookie header into the cookie attributes the report needs.
+
+    The transport combines repeated headers with ``", "``; an Expires date also
+    contains a comma.  Splitting only before a new ``name=`` token keeps the
+    date intact.
+    """
+    import re
+    cookies = []
+    if not value:
+        return cookies
+    segments = re.split(r",\s*(?=[^;,]+=)", str(value))
+    for segment in segments:
+        parts = [part.strip() for part in segment.split(";") if part.strip()]
+        if not parts or "=" not in parts[0]:
+            continue
+        name, cookie_value = parts[0].split("=", 1)
+        cookie = {
+            "name": name.strip(), "value": cookie_value.strip(),
+            "raw": segment.strip(), "secure": False, "httponly": False,
+            "samesite": None, "path": None, "domain": None,
+            "expires": None, "max_age": None,
+        }
+        for attribute in parts[1:]:
+            low = attribute.lower()
+            if low == "secure":
+                cookie["secure"] = True
+            elif low == "httponly":
+                cookie["httponly"] = True
+            elif "=" in attribute:
+                key, attr_value = attribute.split("=", 1)
+                key = key.strip().lower()
+                attr_value = attr_value.strip()
+                if key in ("expires", "max-age", "path", "domain", "samesite"):
+                    cookie["max_age" if key == "max-age" else key] = attr_value
+        cookies.append(cookie)
+    return cookies
+
+
 async def http_analyze(host, original_target, normalized_url, parsed=None):
     """HTTP/HTTPS analysis with redirect tracking, timings, cookies, security headers."""
     result = {
         "http_status": None,
         "https_status": None,
+        "tested_url": None,
+        "request_method": "GET",
         "final_url": None,
         "redirect": None,
         "redirects": {},
@@ -716,6 +774,8 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
     path = parsed.path if (parsed and parsed.path) else ""
     if not path:
         path = ""
+    result["tested_url"] = f"https://{host}{path}"
+    result["request_method"] = "GET"
 
     from security.ssrf import pinned_fetch
     schemes_data = {}
@@ -724,12 +784,21 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
         """Fetch one scheme, keeping its real hop trace and its own error."""
         start_url = f"{scheme}://{host}{path}"
         trace = []
+        fetch_timings = {}
         try:
             start = time.time()
-            r, chain, err = await pinned_fetch(
-                start_url, timeout=Config.RESP_TIMEOUT,
-                max_redirects=Config.MAX_REDIRECTS, trace=trace,
-            )
+            try:
+                supports_timings = "timings" in inspect.signature(pinned_fetch).parameters
+            except (TypeError, ValueError):
+                supports_timings = False
+            kwargs = {
+                "timeout": Config.RESP_TIMEOUT,
+                "max_redirects": Config.MAX_REDIRECTS,
+                "trace": trace,
+            }
+            if supports_timings:
+                kwargs["timings"] = fetch_timings
+            r, chain, err = await pinned_fetch(start_url, **kwargs)
             elapsed = int((time.time() - start) * 1000)
             if err:
                 return {
@@ -739,6 +808,7 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
                     "chain": chain or [start_url],
                     "final_url": (chain or [start_url])[-1],
                     "status": None,
+                    "timings": fetch_timings,
                 }
             return {
                 "status": r.status_code,
@@ -753,6 +823,7 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
                 "text": r.text[:20000] if (r.headers.get("content-type", "").startswith("text")) else "",
                 "error": None,
                 "failure": None,
+                "timings": fetch_timings,
             }
         except asyncio.CancelledError:
             raise
@@ -764,6 +835,7 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
                 "chain": [start_url],
                 "final_url": start_url,
                 "status": None,
+                "timings": fetch_timings,
             }
 
     # HTTPS and HTTP are separate endpoints.  Probe both at the same time
@@ -819,6 +891,9 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
     # http->https redirect detection comes from the real HTTP hop trace.
     http_data = schemes_data.get("http")
     https_data = schemes_data.get("https")
+    if http_data or https_data:
+        primary_scheme = "https" if https_data else "http"
+        result["tested_url"] = f"{primary_scheme}://{host}{path}"
     http_intel = redirect_evidence.get("http") or {}
     if http_intel.get("redirected") and str(http_intel.get("final_url") or "").startswith("https://"):
         result["http_to_https_redirect"] = True
@@ -858,38 +933,8 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
             else:
                 missing.append(sh)
         result["security_headers"] = {"present": present, "missing": missing}
-        # cookies
-        cookies = []
-        # httpx cookies from response not available here; parse Set-Cookie headers
-        set_cookie = h.get("set-cookie")
-        if set_cookie:
-            # may be combined; split carefully
-            parts = [p.strip() for p in set_cookie.split(",")]
-            # naive: treat each segment with '=' as a cookie start
-            current = None
-            for seg in parts:
-                if "=" in seg and not seg.lower().startswith(("path=", "domain=", "expires=", "max-age=", "secure", "httponly", "samesite=")):
-                    if current:
-                        cookies.append(current)
-                    current = {"name": seg.split("=", 1)[0].strip(), "raw": seg}
-                    current.update({"secure": False, "httponly": False, "samesite": None, "path": None, "domain": None})
-                else:
-                    if current is not None:
-                        low = seg.lower()
-                        if low == "secure":
-                            current["secure"] = True
-                        elif low == "httponly":
-                            current["httponly"] = True
-                        elif low.startswith("samesite="):
-                            current["samesite"] = seg.split("=", 1)[1]
-                        elif low.startswith("path="):
-                            current["path"] = seg.split("=", 1)[1]
-                        elif low.startswith("domain="):
-                            current["domain"] = seg.split("=", 1)[1]
-                        current["raw"] = current.get("raw", "") + "; " + seg
-            if current:
-                cookies.append(current)
-        result["cookies"] = cookies
+        # Parse Set-Cookie into the attributes the report presents.
+        result["cookies"] = _parse_set_cookie(h.get("set-cookie"))
 
         # OPTIONS and HEAD use the same pinned transport as GET.  Both probes
         # are independent, so they run together.
@@ -926,6 +971,9 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
     try:
         t = await asyncio.to_thread(_measure_connection, host, port, scheme_for_timing)
         result["timings"] = t
+        primary_timings = (https_data or http_data or {}).get("timings") or {}
+        if primary_timings.get("ttfb_ms") is not None:
+            result["timings"]["ttfb_ms"] = primary_timings["ttfb_ms"]
         for key in (
             "tls_version", "cipher", "certificate_status", "cert_issuer",
             "cert_not_after", "cert_not_before", "cert_subject", "cert_san",
@@ -944,291 +992,8 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
 def format_host_report(scan):
     """Detailed plain-text host intelligence report.
 
-    Values that were not observed remain ``None`` or say ``NOT TESTED``.
-    Security-header presence is intentionally not part of this report.
+    The Full Report is composed from the same section builders as the Telegram
+    submenus, so it never repeats raw placeholders or diverges from the views.
     """
-    from intelligence.ip_intelligence.ip_intel import (
-        format_country, format_hosting, split_asn,
-    )
-    scan = scan or {}
-    lines = []
-    lines.append("⚡ POWERED BY DEIZZEN 001")
-    lines.append("")
-    lines.append("HOST INTELLIGENCE REPORT")
-    lines.append(f"Target: {scan.get('target')}")
-    lines.append(f"Host: {scan.get('host')}")
-    lines.append(f"Timestamp: {scan.get('timestamp')}")
-    lines.extend(format_realtime_lines(scan))
-    lines.append("")
-    http = scan.get("http") or {}
-    ipi = scan.get("ip_intel") or {}
-    dns = scan.get("dns") or {}
-    cdn = scan.get("cdn") or {}
-    st = scan.get("server_tech") or {}
-    asn, asn_org = split_asn(ipi.get("asn"))
-
-    # Part 1 Executive Summary
-    lines.append("🎯 PART 1: EXECUTIVE SUMMARY")
-    lines.append(f"Overall status: {scan.get('status')}")
-    lines.append(f"Resolved IP: {scan.get('ip')}")
-    lines.append(f"HTTPS status: {http.get('https_status')}  HTTP status: {http.get('http_status')}")
-    lines.append(f"Server: {http.get('server_header')}")
-    provider = cdn.get("provider")
-    lines.append(
-        f"CDN/Proxy: {provider or 'Not detected'} ({cdn.get('classification') or 'UNKNOWN'})"
-    )
-    lines.append(f"Country: {format_country(ipi.get('country'))}  ISP: {ipi.get('isp')}")
-    lines.append(f"ASN: {asn}")
-    if asn_org and not ipi.get("org"):
-        lines.append(f"ASN organisation: {asn_org}")
-    lines.append(f"Hosting: {format_hosting(ipi)}")
-    lines.append(f"Technologies: {st.get('technologies')}")
-    registration = scan.get("registration") or {}
-    if registration:
-        lines.append(
-            f"Registration: {registration.get('status')}  "
-            f"registrar: {registration.get('registrar')}  "
-            f"registered: {registration.get('registered_at')}"
-        )
-    if scan.get("errors"):
-        lines.append("Critical warnings:")
-        for error in scan.get("errors", []):
-            lines.append(f"  - {error}")
-    lines.append("")
-
-    # Part 2 DNS
-    lines.append("📡 PART 2: DOMAIN & DNS INTELLIGENCE")
-    if _is_ip_literal(scan.get("host") or scan.get("target") or ""):
-        lines.append("DNS records: NOT APPLICABLE to an IP target.")
-    else:
-        for rtype in ("A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA", "PTR"):
-            record = dns.get(rtype) or {}
-            if rtype == "PTR":
-                lines.append(f"PTR: {record.get('values')}")
-            else:
-                lines.append(
-                    f"{rtype}: values={record.get('values')} ttl={record.get('ttl')} "
-                    f"err={record.get('error')}"
-                )
-    rc = dns.get("resolver_comparison")
-    if rc:
-        lines.append(f"Resolver comparison: consistent={rc.get('consistent')} status={rc.get('status')}")
-    if dns.get("dnssec"):
-        from intelligence.dns.dnssec import format_dnssec_lines
-        lines.append("")
-        lines.extend(format_dnssec_lines(dns["dnssec"]))
-    lines.append("")
-
-    # Part 3 IP/Network
-    lines.append("🌐 PART 3: IP, ASN & NETWORK INTELLIGENCE")
-    lines.append(f"IP: {scan.get('ip')}")
-    classification = ipi.get("classification") or {}
-    if isinstance(classification, dict):
-        public = classification.get("public")
-        scope = "public" if public is True else ("private/reserved" if public is False else "unknown")
-        version = classification.get("version")
-        lines.append(
-            f"Address scope: {scope}" + (f"  version: IPv{version}" if version else "")
-        )
-    else:
-        lines.append(f"Classification: {classification}")
-    lines.append(
-        f"Country: {format_country(ipi.get('country'))}  Region: {ipi.get('region')}  "
-        f"City: {ipi.get('city')}"
-    )
-    lines.append(f"ISP: {ipi.get('isp')}  Org: {ipi.get('org')}")
-    lines.append(f"ASN: {asn}")
-    reverse = scan.get("reverse_dns") or ipi.get("reverse_dns")
-    if not reverse:
-        error = str(scan.get("reverse_dns_error") or "").upper()
-        reverse = "Reverse lookup unavailable" if "FAILED" in error else "No PTR record found"
-    lines.append(f"Hosting: {format_hosting(ipi)}  Reverse DNS: {reverse}")
-    rdap = ipi.get("rdap") or {}
-    lines.append(f"RDAP name: {rdap.get('name')}  handle: {rdap.get('handle')}  type: {rdap.get('type')}")
-    lines.append(f"RDAP org: {rdap.get('org_name')}  abuse: {rdap.get('abuse_contact')}")
-    lines.append(
-        f"RDAP range: {rdap.get('startAddress')} - {rdap.get('endAddress')}  "
-        f"cidr: {rdap.get('cidr')}"
-    )
-    lines.append("")
-
-    # Part 4 Hosting/Geo
-    lines.append("☁️ PART 4: HOSTING & GEOLOCATION INTELLIGENCE")
-    lines.append(f"Lat: {ipi.get('lat')}  Lon: {ipi.get('lon')}  Timezone: {ipi.get('timezone')}")
-    lines.append(f"Mobile: {ipi.get('mobile')}  Proxy: {ipi.get('proxy')}")
-    lines.append("Note: geolocation is approximate, not exact physical server address.")
-    lines.append("")
-
-    # Part 5 HTTP/HTTPS
-    lines.append("🚀 PART 5: HTTP & HTTPS ANALYSIS")
-    lines.append(f"HTTP status: {http.get('http_status')}  HTTPS status: {http.get('https_status')}")
-    lines.append(f"Final URL: {http.get('final_url')}")
-    lines.append(f"Redirect chain: {http.get('redirect_chain')}")
-    lines.append(f"Redirect statuses: {http.get('redirect_statuses')}")
-    redirect = http.get("redirect") or {}
-    if redirect:
-        lines.append(f"Redirect result: {redirect.get('completion')}")
-        if redirect.get("redirected"):
-            lines.append(f"Redirect original: {redirect.get('original_url')}")
-            lines.append(f"Redirect status: {_status_text(redirect.get('status'))}")
-            lines.append(f"Redirect destination: {redirect.get('destination')}")
-            lines.append(f"Redirect hops: {redirect.get('redirects')}")
-            if redirect.get("intermediate"):
-                lines.append(f"Redirect intermediate: {redirect.get('intermediate')}")
-            # Only a response that was actually read is a final state; a loop,
-            # hop limit or failed hop has none.
-            if redirect.get("final_status") is not None:
-                lines.append(f"Final destination: {redirect.get('final_url')}")
-                lines.append(f"Final status: {_status_text(redirect.get('final_status'))}")
-        if redirect.get("error"):
-            lines.append(f"Redirect error: {redirect.get('error')}")
-        for scheme in ("https", "http"):
-            detail = (http.get("redirects") or {}).get(scheme) or {}
-            if not detail:
-                continue
-            lines.append(
-                f"{scheme.upper()} redirect: {detail.get('completion')} "
-                f"({detail.get('redirects')} hop(s), "
-                f"final {_status_text(detail.get('final_status'))})"
-            )
-    lines.append(f"Content type: {http.get('content_type')}  Length: {http.get('content_length')}")
-    lines.append(f"Response time ms: {http.get('response_time_ms')}")
-    lines.append(f"HTTP->HTTPS redirect: {http.get('http_to_https_redirect')}")
-    lines.append(f"Protocol version hint: {http.get('protocol_version')}")
-    lines.append(f"Compression: {http.get('compression')}")
-    lines.append(f"Cache headers: {http.get('cache_headers')}")
-    lines.append(f"Cookies: {http.get('cookies')}")
-    lines.append(f"Supported methods: {http.get('supported_methods')}")
-    lines.append(f"Page title: {http.get('page_title')}")
-    lines.append(f"Canonical: {http.get('canonical')}")
-    lines.append(f"Timings: {http.get('timings')}")
-    lines.append("")
-
-    # Part 6 Server/Tech
-    lines.append("🧠 PART 6: SERVER & TECHNOLOGY FINGERPRINTING")
-    lines.append(f"Technologies: {st.get('technologies')}")
-    lines.append(f"Confidence: {st.get('confidence')}")
-    lines.append(f"Evidence: {st.get('evidence')}")
-    lines.append(f"OS indicator: {scan.get('os_indicator')}")
-    lines.append("")
-
-    # Part 7 TLS & SNI
-    lines.append("🔒 PART 7: TLS, CERTIFICATE & SNI ANALYSIS")
-    if scan.get("tls_version") or scan.get("certificate_status"):
-        lines.append(f"SNI: {scan.get('sni') or 'Not sent'}")
-        lines.append(f"TLS version: {scan.get('tls_version')}")
-        lines.append(f"Cipher: {scan.get('cipher')}")
-        lines.append(f"Certificate: {scan.get('certificate_status')}")
-        lines.append(f"Issuer: {scan.get('cert_issuer')}")
-        lines.append(f"Subject: {scan.get('cert_subject')}")
-        lines.append(f"Valid from: {scan.get('cert_not_before')}")
-        lines.append(f"Valid until: {scan.get('cert_not_after')}")
-        lines.append(f"Remaining days: {scan.get('cert_remaining_days')}")
-        sans = scan.get("cert_san")
-        if sans:
-            lines.append(f"SANs: {', '.join(str(s) for s in sans)}")
-        lines.append("Note: certificate validity comes from the verified TLS handshake.")
-    else:
-        lines.append("TLS: NOT TESTED in this scan. Use /sni for a dedicated inspection.")
-    lines.append("")
-
-    # Part 8 CDN
-    lines.append("☁️ PART 8: CDN, PROXY & INFRASTRUCTURE")
-    lines.append(f"Provider: {provider or 'Not detected'}")
-    lines.append(f"Evidence: {cdn.get('evidence')}")
-    lines.append(f"Origin uncertainty: {cdn.get('origin_uncertainty')}")
-    lines.append("")
-
-    # Part 9 Subdomains
-    lines.append("🗂️ PART 9: VERIFIED SUBDOMAINS")
-    subdomains = scan.get("subdomains")
-    if isinstance(subdomains, dict):
-        working = subdomains.get("confirmed") or []
-        checked = len(subdomains.get("candidates") or [])
-        if working:
-            for host in working:
-                lines.append(f"- {host} (LIVE)")
-        elif subdomains.get("error"):
-            lines.append(f"Subdomain discovery: unavailable ({subdomains.get('error')})")
-        else:
-            lines.append(f"No working subdomains verified ({checked} checked).")
-    else:
-        lines.append("Subdomain discovery was not part of this scan.")
-    finding = scan.get("isp_ledger") or {}
-    if finding.get("verified"):
-        lines.append("")
-        lines.append("Investigation finding: VERIFIED (HTTP 200)")
-        lines.append(f"Service host: {finding.get('host')}")
-        if finding.get("final_url"):
-            lines.append(f"Final URL: {sanitize_url(finding.get('final_url'))}")
-        lines.append(f"Redirect hops: {count_redirects(finding.get('redirects'))}")
-        lines.append("Note: special priority candidate, not an ordinary subdomain result.")
-    lines.append("")
-
-    # Part 10 Ports
-    lines.append("🔌 PART 10: PORT & SERVICE RESULTS")
-    ports = scan.get("ports")
-    if isinstance(ports, list) and ports:
-        from scanner.port_scanner.port_scanner import (
-            format_port_lines, summarize_port_results,
-        )
-        psum = summarize_port_results(ports)
-        lines.append(
-            f"Ports tested: {psum['tested']}  Open: {psum['open']}  "
-            f"Identified: {psum['identified']}"
-        )
-        lines.append(f"Open ports: {psum['open_ports']}")
-        lines.append(f"Open but not identified: {psum['not_identified_open']}")
-        lines.extend(format_port_lines(ports))
-        lines.append("Note: an open port is not proof of a vulnerable service.")
-    elif isinstance(ports, dict) and ports.get("error"):
-        lines.append(f"Port diagnostics failed: {ports.get('error')}")
-    else:
-        lines.append("Port scanning not performed in this scan. Use /ports.")
-    lines.append("")
-
-    # Part 11 Security/Reputation
-    lines.append("🛡️ PART 11: SECURITY & REPUTATION")
-    lines.append(
-        f"SSRF protection: active. Private IP blocked: "
-        f"{bool(scan.get('ip') and is_private_ip(scan.get('ip')))}"
-    )
-    lines.append(f"Reputation providers available: {_has_reputation_keys()}")
-    prov = scan.get("providers")
-    if prov:
-        lines.append(f"Provider results: {prov}")
-    lines.append("")
-
-    # Part 12 Performance
-    lines.append("⚡ PART 12: PERFORMANCE & AVAILABILITY")
-    lines.append(f"Response time ms: {http.get('response_time_ms')}")
-    lines.append(f"Timings: {http.get('timings')}")
-    lines.append("")
-
-    # Part 13 Sources/Coverage
-    lines.append("🧾 PART 13: SOURCES, EVIDENCE & LIMITATIONS")
-    lines.append(f"Coverage: {scan.get('coverage')}")
-    provider_summary = scan.get("provider_summary") or {}
-    if provider_summary:
-        lines.append(
-            f"Provider status: {provider_summary.get('source_status')} "
-            f"(completed={provider_summary.get('completed')}, "
-            f"unavailable={provider_summary.get('unavailable')})"
-        )
-        for row in provider_summary.get("providers", [])[:8]:
-            lines.append(
-                f"  - {row.get('provider')}: {row.get('status')} "
-                f"observed={row.get('observed_at')} error={row.get('error')}"
-            )
-        lines.append(provider_summary.get("note"))
-    lines.append("Sources: DNS (dnspython), ip-api.com, RDAP (rdap.org), direct HTTP/TLS.")
-    lines.append("DNSSEC: local chain check from the IANA root trust anchors; AD flag is resolver-reported.")
-    lines.append("Ports: allowlisted ports only; read-only banner and HTTP HEAD identification.")
-    lines.append("Limitations: approximate geolocation; origin IP uncertainty behind CDN.")
-    lines.append("")
-    lines.append("⚡ POWERED BY DEIZZEN 001")
-    lines.append("")
-    lines.append("⚠️ ERRORS")
-    for error in (scan.get("errors") or []) + (http.get("errors") or []):
-        lines.append(f"- {error}")
-    return "\n".join(lines)
+    from bot.ui.host_report import full_report_text
+    return full_report_text(scan or {})

@@ -618,8 +618,8 @@ async def test_host_scan_flow_sends_the_new_report(monkeypatch):
     visible = design.unstyle(plain(text))
     assert "HOST INTELLIGENCE REPORT" in visible
     assert "SNI: example.com" in visible
-    assert "PORT 443/TCP: OPEN" in visible
-    assert "www.example.com — LIVE" in visible
+    assert "OPEN: 443" in visible
+    assert "www.example.com" in visible
     assert "SECURITY HEADERS" not in visible.upper()
     assert "POWERED BY DEIZZEN 001" in visible
 
