@@ -169,7 +169,7 @@ async def test_dns_timeout_is_inconclusive_not_a_rejection(monkeypatch):
         "job_id": "SCAN-slow", "discovery": result,
     }))
     assert "REJECTED / NOT WORKING: 0" in dashboard
-    assert "UNVERIFIED / INCONCLUSIVE: " in dashboard
+    assert "INCONCLUSIVE: " in dashboard
 
 
 def test_start_message_has_generic_examples_and_no_command_instruction():
@@ -276,8 +276,9 @@ async def test_run_host_scanner_button_hands_off_the_selected_host(monkeypatch):
     async def load_scan(job_id):
         return cached
 
-    async def fake_scan(update, context, target, mode, cats, job_id=None):
-        calls.append((target, mode, list(cats)))
+    async def fake_scan(update, context, target, mode, cats, job_id=None,
+                        discovery_origin=None):
+        calls.append((target, mode, list(cats), discovery_origin))
         return {"status": "SUCCESS", "job_id": "SCAN-host"}
 
     monkeypatch.setattr("bot.scan_cache.get_scan", lambda job_id: cached)
@@ -287,8 +288,12 @@ async def test_run_host_scanner_button_hands_off_the_selected_host(monkeypatch):
     await discover_ops.handle_discovery_callback(
         q, None, 1001, "dscan:SCAN-boundary:scan:1",
     )
-    assert calls == [("www.wattex.com", "custom", ["ports"])]
-    assert len(q.message.sent) == 2
+    assert calls[0][0:3] == ("www.wattex.com", "custom", ["ports"])
+    origin = calls[0][3]
+    assert origin["discovery_ref"] == "SCAN-boundary"
+    assert origin["host"] == "www.wattex.com"
+    assert origin["back_callback"].startswith("dscan:SCAN-boundary:")
+    assert len(q.message.sent) == 1
     assert "www.wattex.com" in design.unstyle(q.message.sent[0][0])
     assert payload["handoffs"] == [{
         "host": "www.wattex.com", "job_id": "SCAN-host",
@@ -364,9 +369,9 @@ def test_candidate_actions_include_full_report_pdf_txt_and_two_navs():
     markup = discover_ops._detail_menu(payload, 1, "verified", 1)
     labels = [button.text for row in markup.inline_keyboard for button in row]
     callbacks = [button.callback_data for row in markup.inline_keyboard for button in row]
-    assert "🔬 Run Host Scan" in labels
-    assert "📜 View Full Report" in labels
-    assert "📄 PDF" in labels
+    assert "🔍 Run Host Scan" in labels
+    assert "📄 View Full Report" in labels
+    assert "📕 PDF" in labels
     assert "📝 TXT" in labels
     assert "◀️ Back to Section" in labels
     assert "🏠 Back to Main Dashboard" in labels

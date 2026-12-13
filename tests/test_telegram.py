@@ -83,7 +83,11 @@ async def test_callback_unauthorized_admin():
     ctx = FakeContext()
     await callback_router(upd, ctx)
     from bot.ui import design
-    assert any("unauthorized" in design.unstyle(e).lower() for e in upd.callback_query.edits)
+    assert any(
+        "administrators only" in design.unstyle(e).lower()
+        or "administrator only" in design.unstyle(e).lower()
+        for e in upd.callback_query.edits
+    )
 
 
 async def test_callback_direct_scan_auto_unauthorized():
@@ -103,7 +107,11 @@ async def test_callback_direct_admin_action_unauthorized():
     ctx = FakeContext()
     await callback_router(upd, ctx)
     from bot.ui import design
-    assert any("unauthorized" in design.unstyle(e).lower() for e in upd.callback_query.edits)
+    assert any(
+        "administrators only" in design.unstyle(e).lower()
+        or "administrator only" in design.unstyle(e).lower()
+        for e in upd.callback_query.edits
+    )
 
 
 async def _store_test_scan(job_id="JOBVIEW", owner=1001):

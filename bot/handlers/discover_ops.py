@@ -18,7 +18,7 @@ from security.auth import check_scan_access, is_admin
 from security.lockdown import is_lockdown_active
 from database.db import get_db, now_iso
 from config.settings import Config
-from bot.ui import design
+from bot.ui import design, screens
 from bot.ui.formatting import render, render_pages
 from bot.ui.replies import denied
 from bot.ui.host_report import discovery_overview_text
@@ -107,15 +107,20 @@ def _dashboard_menu(payload):
     ])
     rows.append([
         InlineKeyboardButton(
+            f"🟦 Working · Limited ({counts['limited']})",
+            callback_data=f"dscan:{job_id}:cat:{discovery_view.LIMITED}:1",
+        ),
+        InlineKeyboardButton(
+            f"🟠 Inconclusive ({counts['inconclusive']})",
+            callback_data=f"dscan:{job_id}:cat:{discovery_view.INCONCLUSIVE}:1",
+        ),
+    ])
+    rows.append([
+        InlineKeyboardButton(
             f"{design.GLYPH['failed']} Rejected ({counts['rejected']})",
             callback_data=f"dscan:{job_id}:cat:{discovery_view.REJECTED}:1",
         ),
     ])
-    if counts["inconclusive"]:
-        rows[-1].append(InlineKeyboardButton(
-            f"{design.GLYPH['inconclusive']} Unverified ({counts['inconclusive']})",
-            callback_data=f"dscan:{job_id}:cat:{discovery_view.INCONCLUSIVE}:1",
-        ))
     rows.append([InlineKeyboardButton(
         "📋 All Candidates", callback_data=f"dscan:{job_id}:list:1",
     )])
@@ -194,22 +199,24 @@ def _nav_row(parent):
 
 def _detail_menu(payload, number, category=None, page=1):
     job_id = (payload or {}).get("job_id") or ""
-    back = (
-        f"dscan:{job_id}:cat:{category}:{page}" if category
-        else f"dscan:{job_id}:menu"
-    )
+    if category == "list":
+        back = f"dscan:{job_id}:list:{page}"
+    elif category:
+        back = f"dscan:{job_id}:cat:{category}:{page}"
+    else:
+        back = f"dscan:{job_id}:menu"
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(
-            "🔬 Run Host Scan",
+            "🔍 Run Host Scan",
             callback_data=f"dscan:{job_id}:scan:{number}",
         )],
         [InlineKeyboardButton(
-            "📜 View Full Report",
+            "📄 View Full Report",
             callback_data=f"dscan:{job_id}:inspectfull:{number}",
         )],
         [
             InlineKeyboardButton(
-                "📄 PDF", callback_data=f"dscan:{job_id}:inspectexport:{number}:pdf",
+                "📕 PDF", callback_data=f"dscan:{job_id}:inspectexport:{number}:pdf",
             ),
             InlineKeyboardButton(
                 "📝 TXT", callback_data=f"dscan:{job_id}:inspectexport:{number}:txt",
@@ -244,7 +251,7 @@ def _menu(job_id, rows, page=1, payload=None):
             host = str(item.get("host") or "")
             pair.append(InlineKeyboardButton(
                 f"{number}. {host[:28]}",
-                callback_data=f"dscan:{job_id}:inspect:{number}",
+                callback_data=f"dscan:{job_id}:inspect:{number}:list:{page}",
             ))
         buttons.append(pair)
     if total_pages > 1:
@@ -320,6 +327,33 @@ def _discovery_progress_text(host, job_id, percent, stage):
     ])
 
 
+def discovery_cancelled_text(host, job_id):
+    """The clean end screen for a cancelled discovery."""
+    return "\n".join([
+        design.category(design.GLYPH["cancel"], "Subdomain Discovery Cancelled"),
+        "",
+        design.field("Domain", host),
+        design.field("Session", job_id),
+        design.field("Status", "CANCELLED"),
+        "",
+        "The operation was cancelled successfully.",
+        "No completed discovery report was generated.",
+        "",
+        "You can submit another domain or return to the dashboard.",
+    ])
+
+
+def discovery_cancelled_markup():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(
+            "🔄 Try Another Domain", callback_data="user:discovery",
+        )],
+        [InlineKeyboardButton(
+            "🏠 Back to Main Dashboard", callback_data="user:menu",
+        )],
+    ])
+
+
 async def _mark_discovery_cancelled(db, job_id, msg, host, overview=None, tg_id=None):
     """Close one cancelled discovery without pretending it completed."""
     now = now_iso()
@@ -367,26 +401,24 @@ async def _mark_discovery_cancelled(db, job_id, msg, host, overview=None, tg_id=
         except Exception:
             pass
     lines = [
-        design.category(design.GLYPH["cancel"], "Discovery Cancelled"), "",
-        design.field("Domain", host),
-        design.field("Session", job_id),
-        design.field("Cancelled at", now),
-        design.note("Completed evidence was kept; unfinished checks are not verified results."),
+        discovery_cancelled_text(host, job_id),
+        "",
+        design.note(
+            "Completed evidence was kept; unfinished checks are not verified results."
+        ),
     ]
-    if stored_overview:
-        lines.append(design.field("Initial overview", "completed and preserved"))
-    markup = None
-    if stored_overview:
-        markup = InlineKeyboardMarkup([
-            [InlineKeyboardButton(
-                "📄 Partial Report", callback_data=f"dscan:{job_id}:preview"
-            )],
-            _nav_row(f"dscan:{job_id}:menu"),
-        ])
+    markup = discovery_cancelled_markup()
     try:
         await msg.edit_text(render("\n".join(lines)), parse_mode="HTML", reply_markup=markup)
-    except Exception:
-        pass
+    except Exception as e:
+        if "not modified" in str(e).lower():
+            return
+        try:
+            await msg.reply_text(
+                render("\n".join(lines)), parse_mode="HTML", reply_markup=markup,
+            )
+        except Exception:
+            pass
 
 
 async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, target):
@@ -433,6 +465,11 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
     async def report(percent, stage):
         """Edit the running message with the stage that actually ran."""
         import time as _time
+        # Once the user cancels, the clean cancellation screen must not be
+        # overwritten by a late progress stage (which would also restore the
+        # Cancel button).
+        if await is_scan_cancelled_async(db, job_id):
+            return
         state["percent"] = max(state["percent"], int(percent))
         state["stage"] = stage
         now = _time.monotonic()
@@ -698,26 +735,29 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
             except Exception as e:
                 logger.error("ISP Ledger alert check failed: %s", e)
 
-        rows = discovery_view.numbered_candidates(payload)
         if cancelled:
             counts = discovery.get("counts") or {}
-            await msg.edit_text(
-                render("\n".join([
-                    design.category(design.GLYPH["cancel"], "Discovery Cancelled"), "",
-                    design.field("Domain", host),
-                    design.field("Session", job_id),
-                    design.field("Candidates collected", counts.get("candidates", 0)),
-                    design.field("Verified before cancellation", counts.get("verified", 0)),
-                    design.note("Partial evidence is preserved in the report below."),
-                ])),
-                parse_mode="HTML",
-            )
-            if rows:
-                await _reply(
-                    q=type("DiscoveryMessage", (), {"message": message})(),
-                    text=discovery_view.dashboard(payload),
-                    markup=_dashboard_menu(payload),
+            lines = [
+                discovery_cancelled_text(host, job_id),
+                "",
+                design.field("Candidates collected", counts.get("candidates", 0)),
+                design.field("Verified before cancellation", counts.get("verified", 0)),
+                design.note(
+                    "Partial evidence is kept in discovery history; it is not "
+                    "presented as a completed report."
+                ),
+            ]
+            try:
+                await msg.edit_text(
+                    render("\n".join(lines)), parse_mode="HTML",
+                    reply_markup=discovery_cancelled_markup(),
                 )
+            except Exception as e:
+                if "not modified" not in str(e).lower():
+                    await message.reply_text(
+                        render("\n".join(lines)), parse_mode="HTML",
+                        reply_markup=discovery_cancelled_markup(),
+                    )
             return
 
         # The compact overview is discovery context only.  The full technical
@@ -795,36 +835,49 @@ async def _screen(q, text, markup=None):
     """Replace the current discovery screen, falling back to a new message."""
     pages = render_pages(text)
     first, rest = pages[0], pages[1:]
+    message = None
     edited = False
-    for target in (q, getattr(q, "message", None)):
-        method = getattr(target, "edit_message_text", None)
-        if method is None:
-            continue
-        try:
-            await method(
-                first, parse_mode="HTML",
-                reply_markup=markup if not rest else None,
-                disable_web_page_preview=True,
-            )
-            edited = True
-            break
-        except Exception as e:
-            if "not modified" in str(e).lower():
-                return
+    if screens.is_stale(q) or screens.keeps_report(q):
+        # A tap on an older screen or a report opens the new screen at the
+        # current interaction point instead of rewriting history.
+        await _clear_keyboard(q)
+        message = await q.message.reply_text(
+            first, parse_mode="HTML",
+            reply_markup=markup if not rest else None,
+            disable_web_page_preview=True,
+        )
+    else:
+        for target in (q, getattr(q, "message", None)):
+            method = getattr(target, "edit_message_text", None)
+            if method is None:
+                continue
+            try:
+                message = await method(
+                    first, parse_mode="HTML",
+                    reply_markup=markup if not rest else None,
+                    disable_web_page_preview=True,
+                )
+                edited = True
+                break
+            except Exception as e:
+                if "not modified" in str(e).lower():
+                    screens.remember(q, q.message, "screen")
+                    return
     if not edited:
         await _clear_keyboard(q)
-        await q.message.reply_text(
+        message = await q.message.reply_text(
             first, parse_mode="HTML",
             reply_markup=markup if not rest else None,
             disable_web_page_preview=True,
         )
     for index, page in enumerate(rest):
         last = index == len(rest) - 1
-        await q.message.reply_text(
+        message = await q.message.reply_text(
             page, parse_mode="HTML",
             reply_markup=markup if last else None,
             disable_web_page_preview=True,
         )
+    screens.remember(q, message, "screen")
 
 
 async def _clear_keyboard(q):
@@ -933,8 +986,17 @@ async def handle_discovery_callback(q, context, tg_id, data):
                     lines.append(design.warning(discovery_view.safe_text(str(row.get("error")))[:300]))
                 lines.append(design.note("No discovery report was stored."))
             elif status == "CANCELLED":
-                title, emoji = "Discovery Cancelled", design.GLYPH["cancel"]
-                lines.append(design.note("This discovery stopped before a report was stored."))
+                title, emoji = "Subdomain Discovery Cancelled", design.GLYPH["cancel"]
+                lines = [
+                    design.field("Domain", row.get("target")),
+                    design.field("Discovery reference", job_id),
+                    "",
+                    "The operation was cancelled successfully.",
+                    "No completed discovery report was generated.",
+                    "",
+                    "You can submit another domain or return to the dashboard.",
+                ]
+                markup = discovery_cancelled_markup()
             elif status == "INTERRUPTED":
                 title, emoji = "Discovery Interrupted", design.GLYPH["warning"]
                 lines.append(design.note(
@@ -1008,7 +1070,10 @@ async def handle_discovery_callback(q, context, tg_id, data):
             number = int(arg)
         except (TypeError, ValueError):
             number = 0
-        category = arg2 if arg2 in discovery_view.CATEGORY_TITLES else None
+        category = (
+            arg2 if arg2 in discovery_view.CATEGORY_TITLES or arg2 == "list"
+            else None
+        )
         try:
             page_number = int(arg3) if arg3 else 1
         except (TypeError, ValueError):
@@ -1087,6 +1152,14 @@ async def handle_discovery_callback(q, context, tg_id, data):
         await _clear_keyboard(q)
         from bot.handlers.scan_run import run_single_scan
         host = str(match.get("host") or "")
+        if category == "list":
+            back_callback = f"dscan:{job_id}:list:{page_number}"
+        elif category:
+            back_callback = (
+                f"dscan:{job_id}:inspect:{number}:{category}:{page_number}"
+            )
+        else:
+            back_callback = f"dscan:{job_id}:menu"
         await q.message.reply_text(
             render("\n".join([
                 design.category(design.GLYPH["scan"], "Inspecting Candidate"), "",
@@ -1105,6 +1178,11 @@ async def handle_discovery_callback(q, context, tg_id, data):
                 "effective_message": q.message,
             })(),
             context, host, "custom", ["ports"],
+            discovery_origin={
+                "discovery_ref": job_id,
+                "host": host,
+                "back_callback": back_callback,
+            },
         )
         if isinstance(scan_result, dict) and scan_result.get("job_id"):
             payload.setdefault("handoffs", []).append({
@@ -1114,18 +1192,8 @@ async def handle_discovery_callback(q, context, tg_id, data):
                 "at": now_iso(),
             })
             await _persist_discovery_payload(job_id, payload, tg_id)
-        await q.message.reply_text(
-            render("\n".join([
-                design.category(design.GLYPH["discovery"], "Discovery Session"),
-                "",
-                design.note("The inspection above is stored in scan history."),
-                design.note(
-                    "Discovery evidence was not replaced by the Host Scanner result."
-                ),
-            ])),
-            parse_mode="HTML",
-            reply_markup=_back_markup(job_id),
-        )
+        # The completed host report carries its own six actions, including
+        # Back to Discovery Session.  No extra session menu is appended.
         return
 
     if action == "all":
@@ -1166,6 +1234,11 @@ async def handle_discovery_callback(q, context, tg_id, data):
                     "effective_message": q.message,
                 })(),
                 context, host, "custom", ["ports"],
+                discovery_origin={
+                    "discovery_ref": job_id,
+                    "host": host,
+                    "back_callback": f"dscan:{job_id}:menu",
+                },
             )
             if not scan:
                 records.append({"host": host, "state": "FAILED", "job_id": None})

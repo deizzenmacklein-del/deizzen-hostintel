@@ -95,12 +95,36 @@ def custom_scan_categories_kb(selected=None):
 
 
 def main_panel_kb(admin=False, approved=False):
-    """Top-level dashboard: two main buttons side by side."""
+    """Top-level dashboard: two main buttons side by side.
+
+    Only an administrator receives the Admin Panel button.  An ordinary user
+    sees the User Panel and the non-administrative full menu.
+    """
     row = [InlineKeyboardButton("👤 User Panel", callback_data="user:menu")]
     if admin:
-        row.append(InlineKeyboardButton("👑 Admin Panel", callback_data="admin:menu"))
+        row.append(InlineKeyboardButton("🛡️ Admin Panel", callback_data="admin:menu"))
     elif approved:
-        row.append(InlineKeyboardButton("📂 Full Menu", callback_data="user:usermenu"))
+        row.append(InlineKeyboardButton("📂 Full User Menu", callback_data="user:usermenu"))
     else:
         row.append(InlineKeyboardButton("🔐 Request Access", callback_data="access:request"))
     return InlineKeyboardMarkup([row])
+
+
+def handoff_report_kb(job_id, back_callback="user:usermenu",
+                      back_label="◀️ Back to Discovery Session"):
+    """The only actions offered after a Discovery-originated host scan.
+
+    The normal Host Scanner technical submenu is deliberately absent: the
+    report is a handoff result, and its detailed evidence is available through
+    Full Report and the downloadable files.
+    """
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔄 Rescan", callback_data=f"scanview:{job_id}:rescan")],
+        [InlineKeyboardButton("📄 Full Report", callback_data=f"scanview:{job_id}:full")],
+        [
+            InlineKeyboardButton("📕 PDF", callback_data=f"export:{job_id}:pdf"),
+            InlineKeyboardButton("📝 TXT", callback_data=f"export:{job_id}:txt"),
+        ],
+        [InlineKeyboardButton(back_label, callback_data=back_callback)],
+        [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
+    ])

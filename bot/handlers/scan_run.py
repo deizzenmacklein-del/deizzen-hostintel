@@ -1,7 +1,7 @@
 """Running a host scan."""
 import logging
 import time
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 from database.db import get_db, now_iso
 from bot.ui import design
@@ -74,7 +74,22 @@ def scan_options(mode, cats):
     }
 
 
-async def run_single_scan(update, context, target, mode, cats, job_id=None):
+def _discovery_back_markup(origin):
+    """Failure/cancel navigation for a Discovery-originated scan."""
+    rows = []
+    if origin:
+        rows.append([InlineKeyboardButton(
+            "◀️ Back to Discovery Session",
+            callback_data=origin.get("back_callback") or "user:usermenu",
+        )])
+    rows.append([InlineKeyboardButton(
+        "🏠 Back to Main Dashboard", callback_data="user:menu",
+    )])
+    return InlineKeyboardMarkup(rows)
+
+
+async def run_single_scan(update, context, target, mode, cats, job_id=None,
+                          discovery_origin=None):
     tg_id = update.effective_user.id
     message = getattr(update, "effective_message", None) or update.message
     job_id = job_id or _job_id()
@@ -155,7 +170,10 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None):
                         design.note("No report was stored for this scan."),
                     ])),
                     parse_mode="HTML",
-                    reply_markup=back_to_user_menu(),
+                    reply_markup=(
+                        _discovery_back_markup(discovery_origin)
+                        if discovery_origin else back_to_user_menu()
+                    ),
                 )
             except Exception as e:
                 logger.error("failed-scan message update failed: %s", e)
@@ -174,9 +192,16 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None):
                     design.note("The scan stopped and its reference is closed."),
                 ])),
                 parse_mode="HTML",
-                reply_markup=back_to_user_menu(),
+                reply_markup=(
+                    _discovery_back_markup(discovery_origin)
+                    if discovery_origin else back_to_user_menu()
+                ),
             )
             return {"status": "CANCELLED", "job_id": job_id}
+        if discovery_origin:
+            # Persisted with the scan so Rescan and Full Report keep the
+            # Discovery parent after a restart.
+            scan["discovery_origin"] = dict(discovery_origin)
         report = format_host_report(scan)
         http = scan.get("http") or {}
         ipi = scan.get("ip_intel") or {}
@@ -242,21 +267,38 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None):
             await msg.edit_text(render("\n".join(done)), parse_mode="HTML")
         except Exception as e:
             logger.error("progress message update failed: %s", e)
-        try:
-            await message.reply_text(scan_completion_summary(scan))
-        except Exception as e:
-            logger.error("completion summary send failed: %s", e)
-        summary = exec_summary(scan)
-        if registry_note:
-            summary += f"\n{design.note(registry_note.strip())}"
-        pages = render_pages(summary)
-        for i, page in enumerate(pages):
-            last = i == len(pages) - 1
-            await message.reply_text(
-                page,
-                parse_mode="HTML",
-                reply_markup=scan_result_menu(job_id) if last else None,
-            )
+        if discovery_origin:
+            # A Discovery handoff shows the host report and the six agreed
+            # actions only.  It never presents the Host Scanner section menu.
+            summary = exec_summary(scan)
+            pages = render_pages(summary)
+            for i, page in enumerate(pages):
+                last = i == len(pages) - 1
+                await message.reply_text(
+                    page,
+                    parse_mode="HTML",
+                    reply_markup=(
+                        scan_result_menu(job_id, discovery=discovery_origin)
+                        if last else None
+                    ),
+                    disable_web_page_preview=True,
+                )
+        else:
+            try:
+                await message.reply_text(scan_completion_summary(scan))
+            except Exception as e:
+                logger.error("completion summary send failed: %s", e)
+            summary = exec_summary(scan)
+            if registry_note:
+                summary += f"\n{design.note(registry_note.strip())}"
+            pages = render_pages(summary)
+            for i, page in enumerate(pages):
+                last = i == len(pages) - 1
+                await message.reply_text(
+                    page,
+                    parse_mode="HTML",
+                    reply_markup=scan_result_menu(job_id) if last else None,
+                )
         await _send_isp_ledger_alert(update, tg_id, scan)
         return scan
     except Exception as e:

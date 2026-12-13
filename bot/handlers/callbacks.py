@@ -10,7 +10,7 @@ from bot.keyboards.user_kb import (
     user_main_menu, full_user_menu, back_to_user_menu, scan_mode_kb, scan_input_kb,
     custom_scan_categories_kb,
 )
-from bot.ui import design
+from bot.ui import design, screens
 from bot.ui.formatting import esc, render, render_pages
 from bot.keyboards.scan_nav_kb import scan_result_menu, section_nav
 from bot.services.cancel_service import (
@@ -51,22 +51,33 @@ def _deny(q, title, message):
 
 
 async def replace_screen(q, text, markup=None):
-    """Replace the message that owns the tapped keyboard.
+    """Replace the message that owns the current screen.
 
-    Menus behave like screens: tapping a menu updates the current screen
-    instead of stacking a second keyboard below it.  When the callback cannot
-    edit (old message, fake client), it falls back to sending a new message.
+    A callback from an older message or from a report must not rewrite that
+    message: the new screen is sent at the current interaction point instead.
+    This keeps old menus from moving the user backwards through the chat and
+    keeps completed reports visible.
     """
+    if screens.is_stale(q) or screens.keeps_report(q):
+        await clear_keyboard(q)
+        message = await say(q, text, markup)
+        screens.remember(q, message, "screen")
+        return message
     try:
-        return await q.edit_message_text(
+        message = await q.edit_message_text(
             text, reply_markup=markup, parse_mode="HTML",
             disable_web_page_preview=True,
         )
+        screens.remember(q, message or q.message, "screen")
+        return message
     except Exception as e:
         if "not modified" in str(e).lower():
+            screens.remember(q, q.message, "screen")
             return None
         await clear_keyboard(q)
-        return await say(q, text, markup)
+        message = await say(q, text, markup)
+        screens.remember(q, message, "screen")
+        return message
 
 
 async def clear_keyboard(q):
@@ -85,30 +96,35 @@ async def clear_keyboard(q):
 async def replace_report(q, text, markup=None):
     """Replace a menu with the first page of a report, then append the rest."""
     pages = render_pages(text)
-    await replace_screen(q, pages[0], markup if len(pages) == 1 else None)
+    message = await replace_screen(q, pages[0], markup if len(pages) == 1 else None)
     for index, page in enumerate(pages[1:], start=1):
         last = index == len(pages) - 1
-        await q.message.reply_text(
+        message = await q.message.reply_text(
             page, reply_markup=markup if last else None, parse_mode="HTML",
             disable_web_page_preview=True,
         )
+    # The report owns the newest keyboard, but it is not a replaceable menu.
+    screens.remember(q, message, "report")
 
 
 async def say(q, text, markup=None):
     """Send a new message so earlier results stay in the chat."""
     try:
-        return await q.message.reply_text(
+        message = await q.message.reply_text(
             text, reply_markup=markup, parse_mode="HTML", disable_web_page_preview=True,
         )
     except Exception as e:
         logger.error("html send failed, falling back to edit: %s", e)
         try:
-            return await q.edit_message_text(
+            message = await q.edit_message_text(
                 text, reply_markup=markup, parse_mode="HTML",
             )
         except Exception:
             logger.error("edit failed, falling back to plain text: %s", e)
-            return await q.message.reply_text(TAG_RE.sub("", text), reply_markup=markup)
+            message = await q.message.reply_text(TAG_RE.sub("", text), reply_markup=markup)
+    if markup is not None:
+        screens.remember(q, message, "screen")
+    return message
 
 
 async def say_report(q, text, markup=None):
@@ -123,6 +139,8 @@ async def say_report(q, text, markup=None):
             parse_mode="HTML",
             disable_web_page_preview=True,
         )
+    if msg is not None:
+        screens.remember(q, msg, "report")
     return msg
 
 
@@ -134,18 +152,32 @@ async def page_message(q, title, lines=None, markup=None, emoji=None):
     await say(q, render("\n".join(body)), markup=markup)
 
 
-async def show_panel(q, context, admin):
-    """Show the dashboard in the tapped screen.
+async def show_panel(q, context, admin, panel="user"):
+    """Show the User Panel or the Admin Panel in the tapped screen.
 
-    The dashboard is a screen, not a message appended to the chat.  Editing
-    the message the user tapped keeps the panel in view; editing a remembered
-    older message could clear the current keyboard while changing a panel far
-    above the conversation.
+    The two panels are separate destinations.  An administrator can use both,
+    but the User Panel never displays administrator controls and the Admin
+    Panel is only reachable after the server-side administrator check.
     """
     from bot.handlers.start import panel_text
-    title = panel_text(admin, admin_username=getattr(q, "from_user", None) and q.from_user.username)
-    markup = admin_main_menu() if admin else user_main_menu()
+    if panel == "admin" and not admin:
+        await _admin_only(q)
+        return
+    title = panel_text(
+        admin and panel == "admin",
+        admin_username=getattr(q, "from_user", None) and q.from_user.username,
+    )
+    markup = admin_main_menu() if panel == "admin" else user_main_menu()
     await replace_screen(q, title, markup=markup)
+
+
+async def _admin_only(q):
+    """The one response for an administrator-only screen."""
+    await page_message(
+        q, "Administrator Only",
+        [design.warning("🔒 This section is available to administrators only.")],
+        markup=back_to_user_menu(), emoji=design.GLYPH["denied"],
+    )
 
 
 async def show_full_menu(q, context, tg_id):
@@ -411,16 +443,14 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data in ("user:menu", "admin:menu"):
         admin = await is_admin(tg_id)
         if data == "admin:menu" and not admin:
-            await page_message(
-                q, "Unauthorized",
-                [design.warning("Admin access is not available for this account.")],
-                markup=back_to_user_menu(), emoji=design.GLYPH["denied"],
-            )
+            await _admin_only(q)
             return
-        # The dashboard may live in an older message; drop the keyboard on the
-        # message that was just tapped so no stale screen stays interactive.
-        await clear_keyboard(q)
-        await show_panel(q, context, admin)
+        # Show the panel that was actually selected.  An administrator keeps
+        # both panels, but User Panel is the user dashboard, not the control
+        # panel.
+        await show_panel(
+            q, context, admin, panel="admin" if data == "admin:menu" else "user",
+        )
         return
 
     # Full menu: admins also get the admin sections here.
@@ -471,11 +501,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Admin actions require admin
     if data.startswith("admin:"):
         if not await is_admin(tg_id):
-            await page_message(
-                q, "Unauthorized",
-                [design.warning("Administrator access is required.")],
-                markup=back_to_user_menu(), emoji=design.GLYPH["denied"],
-            )
+            await _admin_only(q)
             return
         perm_map = {
             "admin:users": "user_management",
@@ -693,13 +719,20 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             scan = {**scan, "job_id": cached["job_id"]}
         if cached.get("data_class") == "CACHED INTELLIGENCE":
             scan = {**scan, "view_data_class": "CACHED INTELLIGENCE"}
+        # A scan launched from a Discovery candidate keeps its parent workflow.
+        # Every screen it produces returns there, never to Host Scanner's
+        # Automatic/Custom menu.
+        discovery = scan.get("discovery_origin") or None
         from bot.handlers.scan_nav import section_pages, clamp_page, exec_summary
         from bot.keyboards.scan_nav_kb import section_nav
         if section == "menu":
             cancellable = cached.get("kind") in ("HOST_SCAN", "PORT_SCAN") and cached.get("result", {}).get("status") in ("RUNNING", "PENDING", "STARTED")
             await replace_report(
                 q, exec_summary(scan),
-                markup=scan_result_menu(job_id, cached.get("kind"), cancellable=cancellable),
+                markup=scan_result_menu(
+                    job_id, cached.get("kind"), cancellable=cancellable,
+                    discovery=discovery,
+                ),
             )
             return
         if section == "rescan":
@@ -720,7 +753,18 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     "effective_user": q.from_user,
                     "effective_message": q.message,
                 })(),
-                context, str(target), "auto", [],
+                context, str(target), "auto", [], discovery_origin=discovery,
+            )
+            return
+        if section == "full" and discovery:
+            # The handoff report has no section navigation, so the complete
+            # report is delivered as consecutive pages instead of hiding all
+            # but the first behind a pagination control that is not offered.
+            await replace_report(
+                q, "\n".join(section_pages(scan, "full", cached)),
+                markup=scan_result_menu(
+                    job_id, cached.get("kind"), discovery=discovery,
+                ),
             )
             return
         pages = section_pages(scan, section, cached)
@@ -731,14 +775,19 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             txt = "No data was recorded for this section."
         await clear_keyboard(q)
         chunks = render_pages(txt, page_size=2600)
+        message = None
         for index, chunk in enumerate(chunks):
             last = index == len(chunks) - 1
-            await q.message.reply_text(
+            message = await q.message.reply_text(
                 chunk,
-                reply_markup=section_nav(job_id, section, page, total) if last else None,
+                reply_markup=section_nav(
+                    job_id, section, page, total, discovery=discovery,
+                ) if last else None,
                 parse_mode="HTML",
                 disable_web_page_preview=True,
             )
+        if message is not None:
+            screens.remember(q, message, "report")
 
     # Admin
     elif data == "admin:overview":
@@ -920,6 +969,53 @@ async def handle_scan_cancel(q, tg_id, data):
         return
 
     outcome = await request_scan_cancel(job_id, tg_id, action)
+    job = outcome.get("job") or {}
+    if kind == "discovery":
+        # Discovery owns one clean cancellation screen: no report, no DNS
+        # intelligence, and an immediate way to enter another domain.  A
+        # repeated cancel edits that same screen instead of adding a second
+        # cancellation message.
+        from bot.handlers.discover_ops import (
+            discovery_cancelled_markup, discovery_cancelled_text,
+        )
+        already_stopping = (
+            str(job.get("status") or "").upper() == "CANCELLED"
+            or bool(job.get("cancel_flag"))
+        )
+        if not outcome["ok"] and not already_stopping:
+            await page_message(
+                q, "Cannot Cancel",
+                [design.warning(str(outcome["reason"])), design.note(f"Scan ID {job_id}.")],
+                emoji=design.GLYPH["warning"],
+            )
+            return
+        # The cancel button lives on the discovery progress message.  Replace
+        # that message in place (never send a second cancellation screen); the
+        # running discovery updates the same message when it actually stops.
+        text = render(discovery_cancelled_text(job.get("target") or "", job_id))
+        markup = discovery_cancelled_markup()
+        message = None
+        for target in (q, getattr(q, "message", None)):
+            method = getattr(target, "edit_message_text", None)
+            if method is None:
+                continue
+            try:
+                message = await method(
+                    text, reply_markup=markup, parse_mode="HTML",
+                    disable_web_page_preview=True,
+                ) or q.message
+                break
+            except Exception as e:
+                if "not modified" in str(e).lower():
+                    message = q.message
+                    break
+        if message is None:
+            message = await q.message.reply_text(
+                text, reply_markup=markup, parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+        screens.remember(q, message, "screen")
+        return
     if not outcome["ok"]:
         await page_message(
             q, "Cannot Cancel",
@@ -928,7 +1024,6 @@ async def handle_scan_cancel(q, tg_id, data):
         )
         return
 
-    job = outcome["job"]
     lines = [
         design.category(design.GLYPH["cancel"], "Scan Cancelled"), "",
         design.field("Scan ID", job["job_id"]),

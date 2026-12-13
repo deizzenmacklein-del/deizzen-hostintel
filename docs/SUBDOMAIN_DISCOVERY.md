@@ -13,18 +13,28 @@ assessment is an explicit handoff.
    expiry, and redirect behaviour. Fields without real evidence are omitted.
 4. Discovery collects certificate transparency, DNS-label and page-reference
    candidates, validates them, and stores the result as one discovery session.
-5. The dashboard shows counts only. Candidate lists live in four category
-   views: verified, qualified priority, rejected / not working, and unverified /
-   inconclusive.
-6. Selecting a verified, priority or unverified candidate opens one compact
-   discovery screen. It never starts a scan automatically. The screen offers
-   **Run Host Scan**, **View Full Report**, PDF and TXT, plus the two
-   navigation options: **Back to Section** and **Back to Main Dashboard**.
+5. The dashboard shows counts only. Candidate lists live in five category
+   views: verified, qualified priority, working with limited evidence,
+   inconclusive, and rejected / not working.
+6. Selecting a verified, priority, limited-evidence or inconclusive candidate
+   opens one compact discovery screen. It never starts a scan automatically.
+   The screen offers **Run Host Scan**, **View Full Report**, PDF and TXT, plus
+   the two navigation options: **Back to Section** and **Back to Main
+   Dashboard**.
 7. **Run Host Scan** performs the explicit handoff to the existing Host
-   Scanner with a new scan reference and the selected hostname.
+   Scanner with a new scan reference and the selected hostname. The completed
+   host report offers only six actions: Rescan, Full Report, PDF, TXT, Back to
+   Discovery Session and Back to Main Dashboard. The normal Host Scanner
+   section menu is deliberately absent. The discovery reference, category,
+   candidate and page are stored with the scan, so Back to Discovery Session
+   restores the previous discovery context after navigation or a restart.
 8. Rejected names are evidence only. They are listed in their category but
    have no selection button, and a stale or manipulated callback is rejected
    again on the server before any scan can start.
+9. Cancel Scan stops the discovery, stores `CANCELLED`, removes the cancel
+   button and shows one clean end screen with **Try Another Domain** and
+   **Back to Main Dashboard**. No discovery dashboard or DNS report is sent
+   from a cancelled run, and a repeated cancel does not send a second message.
 
 ## Acceptance rules
 
@@ -38,10 +48,11 @@ not used as proof.
 
 | Status | Meaning | Category |
 | --- | --- | --- |
-| `LIVE` | DNS resolved and a real HTTP or HTTPS response was observed. | Verified |
-| `UNVERIFIED` | DNS resolved but no response was confirmed, the wildcard default was not attributable, or the check did not finish. | Unverified / inconclusive |
+| `LIVE` | DNS resolved and a real HTTP or HTTPS response was observed. | Verified (and qualified priority when the priority rule is met) |
+| `UNVERIFIED` with an HTTP response | The host answered, but the response was the wildcard default or was not attributable enough for full verification. | Working — limited evidence |
+| `UNVERIFIED` without a response | DNS resolved but no HTTP/HTTPS response was confirmed, or the check did not finish. | Inconclusive |
 | `UNRESOLVED` | A real DNS negative answer (`NXDOMAIN`). | Rejected / not working |
-| `UNAVAILABLE` | The DNS lookup failed, timed out or returned `SERVFAIL`. This is not proof that the name does not exist. | Unverified / inconclusive |
+| `UNAVAILABLE` | The DNS lookup failed, timed out or returned `SERVFAIL`. This is not proof that the name does not exist. | Inconclusive |
 
 A candidate is **priority** only when it is `LIVE`, has a real address, and its
 HTTP evidence contains a real response status. DNS resolution or a generated
@@ -81,8 +92,19 @@ reports.
 `tests/test_discovery_boundaries.py` covers wildcard-default versus distinct
 vhosts, HTTP-only hosts, TLS failures that are not domain inexistence, DNS
 timeouts as inconclusive, compact overview boundaries, the no-auto-scan
-candidate view, the explicit Host Scanner handoff and the three primary
-categories. `tests/test_subdomain_dashboard.py`,
-`tests/test_priority_discovery.py`, `tests/test_related_discovery.py` and
-`tests/test_corrective_controls.py` cover provenance, priority rules, root
-exclusion and the wider discovery workflow.
+candidate view and the explicit Host Scanner handoff.
+`tests/test_discovery_navigation_handoff.py` covers the two role panels,
+discovery cancellation, hostname-first candidate lists, the six-action handoff,
+Back to Discovery Session, Rescan, stale callbacks and report retention.
+`tests/test_subdomain_dashboard.py`, `tests/test_priority_discovery.py`,
+`tests/test_related_discovery.py` and `tests/test_corrective_controls.py`
+cover provenance, priority rules, root exclusion and the wider discovery
+workflow.
+
+## Navigation and message lifecycle
+
+Screens replace the message that owns the current screen. A callback from an
+older message, or from a completed report, is not allowed to rewrite that
+message: the new screen is sent at the current interaction point and the old
+keyboard is removed. Reports stay readable, and each Telegram user/chat has an
+independent navigation state.
