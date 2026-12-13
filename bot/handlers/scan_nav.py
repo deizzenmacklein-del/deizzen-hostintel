@@ -115,7 +115,9 @@ def scan_completion_summary(scan):
     final_url = final_url or "—"
     server = http.get("server_header") or "—"
     return "\n".join([
-        f"{GLYPH['done']} DEIZZEN SCAN COMPLETE",
+        f"{GLYPH['done']} SCAN COMPLETED SUCCESSFULLY",
+        "",
+        "Your scan information is ready. Save it as PDF or TXT below.",
         "",
         f"Status: {host_state_line(scan)}",
         f"{GLYPH['ip']} IP: {ip_text}",

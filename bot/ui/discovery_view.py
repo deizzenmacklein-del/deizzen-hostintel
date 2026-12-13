@@ -2,9 +2,12 @@
 
 The dashboard and reports read the stored discovery payload, so every count,
 hostname, source and status comes from the same validated candidate records as
-the scanner.  A required priority candidate is shown as a check, while the
-``PRIORITY`` label is reserved for a host that resolved and returned a real
-HTTP response.
+the scanner.  Discovery owns discovery only: its views are compact, and the
+full technical assessment is an explicit Host Scanner handoff.
+
+Three primary categories are presented: verified subdomains, qualified
+priority hosts and rejected / not-working names.  Inconclusive or unverifiable
+names keep their own category and are never forced into either verdict.
 """
 from __future__ import annotations
 
@@ -15,6 +18,18 @@ from bot.ui import design
 G = design.GLYPH
 
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+
+VERIFIED = "verified"
+PRIORITY = "priority"
+REJECTED = "rejected"
+INCONCLUSIVE = "inconclusive"
+
+CATEGORY_TITLES = {
+    VERIFIED: ("✅", "Verified Subdomains"),
+    PRIORITY: ("🎯", "Qualified Priority"),
+    REJECTED: ("❌", "Rejected / Not Working"),
+    INCONCLUSIVE: ("❔", "Unverified / Inconclusive"),
+}
 
 
 def safe_url(value):
@@ -42,9 +57,9 @@ STATUS_MARKS = {
 
 STATUS_WORDS = {
     "LIVE": "verified working",
-    "UNVERIFIED": "DNS only, not verified",
-    "UNRESOLVED": "no DNS record",
-    "UNAVAILABLE": "lookup unavailable",
+    "UNVERIFIED": "unverified · DNS only",
+    "UNRESOLVED": "not working · no DNS record",
+    "UNAVAILABLE": "unable to verify · DNS lookup failed",
 }
 
 CHECK_LABELS = {
@@ -95,10 +110,13 @@ def is_priority(candidate):
     """Explicit priority, or the same strict evidence rule for older payloads."""
     if not isinstance(candidate, dict):
         return False
+    verified = str(candidate.get("status") or "").upper() == "LIVE"
     if "priority" in candidate:
-        return bool(candidate.get("priority"))
+        # Priority is an additional classification on top of verification; a
+        # stale or malformed record can never make an unverified name priority.
+        return bool(candidate.get("priority")) and verified
     return (
-        str(candidate.get("status") or "").upper() == "LIVE"
+        verified
         and bool(candidate.get("addresses"))
         and _last_http_status(candidate) is not None
     )
@@ -106,17 +124,70 @@ def is_priority(candidate):
 
 def candidate_label(candidate):
     if (candidate or {}).get("wildcard"):
-        return "wildcard DNS, not attributed"
+        if (candidate or {}).get("wildcard_distinct"):
+            return "verified working · distinct from wildcard default"
+        return "wildcard default · not attributed"
     if "not tested: discovery cancelled" in str((candidate or {}).get("error") or "").lower():
         return "NOT TESTED · discovery cancelled"
     status = str((candidate or {}).get("status") or "UNVERIFIED").upper()
-    return "PRIORITY" if is_priority(candidate) else status_word(status)
+    if is_priority(candidate):
+        return "PRIORITY · verified working"
+    return status_word(status)
+
+
+def candidate_category(candidate):
+    """The one primary category a candidate is counted under."""
+    status = str((candidate or {}).get("status") or "UNVERIFIED").upper()
+    if status == "LIVE":
+        return PRIORITY if is_priority(candidate) else VERIFIED
+    if status == "UNRESOLVED":
+        return REJECTED
+    return INCONCLUSIVE
+
+
+def category_name(candidate):
+    """The candidate's primary classification, for detail screens."""
+    category = candidate_category(candidate)
+    return {
+        VERIFIED: "Verified working",
+        PRIORITY: "Qualified priority",
+        REJECTED: "Rejected / not working",
+        INCONCLUSIVE: "Unverified / inconclusive",
+    }.get(category, "Unverified / inconclusive")
 
 
 def candidate_line(number, candidate):
     status = str(candidate.get("status") or "UNVERIFIED").upper()
     mark = status_mark(status)
     return f"{number}. {mark} {candidate.get('host')} — {candidate_label(candidate)}"
+
+
+def _http_status_text(candidate):
+    status = _last_http_status(candidate)
+    if status is None:
+        return None
+    from http import HTTPStatus
+    try:
+        return f"{status} {HTTPStatus(int(status)).phrase}"
+    except Exception:
+        return str(status)
+
+
+def candidate_summary(candidate):
+    """Compact evidence for a category list: status, IP and HTTP only."""
+    bits = [candidate_label(candidate)]
+    addresses = candidate.get("addresses") or []
+    if addresses:
+        bits.append(", ".join(str(value) for value in addresses[:2]))
+    status = _http_status_text(candidate)
+    if status:
+        suffix = (
+            " (wildcard default)"
+            if candidate.get("wildcard") and not candidate.get("wildcard_distinct")
+            else ""
+        )
+        bits.append("HTTP " + status + suffix)
+    return " · ".join(bits)
 
 
 def numbered_candidates(payload):
@@ -133,6 +204,21 @@ def numbered_candidates(payload):
     return list(enumerate(ordered, start=1))
 
 
+def category_rows(payload, category):
+    """Numbered rows for one primary category, in stable display order."""
+    rows = numbered_candidates(payload)
+    if category == VERIFIED:
+        return [(n, item) for n, item in rows
+                if str(item.get("status") or "").upper() == "LIVE"]
+    if category == PRIORITY:
+        return [(n, item) for n, item in rows if is_priority(item)]
+    if category == REJECTED:
+        return [(n, item) for n, item in rows
+                if candidate_category(item) == REJECTED]
+    return [(n, item) for n, item in rows
+            if candidate_category(item) == INCONCLUSIVE]
+
+
 def priority_candidates(payload):
     return [item for _n, item in numbered_candidates(payload)
             if str(item.get("kind") or "") in ("priority", "isp_ledger")]
@@ -141,42 +227,33 @@ def priority_candidates(payload):
 def verified_candidates(payload):
     return [item for item in candidates(payload)
             if str(item.get("status") or "").upper() == "LIVE"
-            and not item.get("wildcard")]
+            and not (item.get("wildcard") and not item.get("wildcard_distinct"))]
 
 
 def _counts(payload):
     result = discovery_result(payload)
-    counts = result.get("counts") or {}
     rows = candidates(payload)
-    priority = [item for item in rows if is_priority(item)]
     verified = [item for item in rows if str(item.get("status") or "").upper() == "LIVE"]
-    unverified = [item for item in rows if str(item.get("status") or "").upper() == "UNVERIFIED"]
-    failed = [item for item in rows if str(item.get("status") or "").upper() in ("UNRESOLVED", "UNAVAILABLE")]
+    priority = [item for item in rows if is_priority(item)]
+    rejected = [item for item in rows if candidate_category(item) == REJECTED]
+    inconclusive = [item for item in rows if candidate_category(item) == INCONCLUSIVE]
     return {
-        "candidates": counts.get("candidates", len(rows)),
+        "candidates": len(rows),
         "priority_checks": len(priority_candidates(payload)),
-        "priority": counts.get("priority", len(priority)),
-        "verified": counts.get("verified", len(verified)),
-        "unverified": counts.get("unverified", len(unverified)),
-        "failed": counts.get("failed", len(failed)),
-        "rejected": counts.get("rejected", len(result.get("rejected") or [])),
+        "priority": len(priority),
+        "verified": len(verified),
+        "rejected": len(rejected),
+        "inconclusive": len(inconclusive),
+        "rejected_records": len(result.get("rejected") or []),
     }
 
 
-def _group_lines(title, emoji, rows, payload, limit=12):
-    if not rows:
-        return []
-    numbers = {id(item): number for number, item in numbered_candidates(payload)}
-    lines = [design.category(emoji, title)]
-    for item in rows[:limit]:
-        lines.append(design.bullet(candidate_line(numbers.get(id(item), 0), item)))
-    if len(rows) > limit:
-        lines.append(design.note(f"…and {len(rows) - limit} more in the full report"))
-    return lines
+def dashboard(payload):
+    """The discovery dashboard: real counts and category navigation only.
 
-
-def dashboard(payload, page=1, per_page=8):
-    """The discovery dashboard: real counts, grouped candidates, next actions."""
+    Candidate lists live in their own category views.  This page deliberately
+    does not repeat the target overview or print a second candidate report.
+    """
     payload = _payload(payload)
     result = discovery_result(payload)
     domain = result.get("domain") or _payload(payload).get("domain")
@@ -184,133 +261,166 @@ def dashboard(payload, page=1, per_page=8):
     meta = f"TARGET {domain}"
     if job_id:
         meta += f" · SESSION {job_id}"
-    lines = [*design.signature("Subdomain Discovery", meta=meta), ""]
+    lines = [
+        design.BRAND,
+        design.RULE,
+        design.category(G["discovery"], "Subdomain Discovery"),
+        design.note(meta),
+        "",
+    ]
 
-    if _payload(payload).get("status") == "CANCELLED" or result.get("cancelled"):
-        lines.append(design.field(f"{G['cancel']} Discovery state", "CANCELLED · partial evidence"))
-        lines.append(design.note("Checks that did not finish are not verified results."))
-        lines.append("")
-
+    cancelled = (
+        _payload(payload).get("status") == "CANCELLED" or result.get("cancelled")
+    )
     counts = _counts(payload)
     lines.append(design.category("📊", "Discovery Dashboard"))
+    lines.append(design.field(f"{G['host']} Root domain", domain))
+    if job_id:
+        lines.append(design.field(f"{G['reference']} Discovery reference", job_id))
     lines.append(design.field("Candidates", counts["candidates"]))
-    lines.append(design.field("Priority checks", counts["priority_checks"]))
-    lines.append(design.field("Qualified priority", counts["priority"]))
     lines.append(design.field(f"{G['verified']} Verified working", counts["verified"]))
-    lines.append(design.field(f"{G['warning']} DNS only", counts["unverified"]))
-    lines.append(design.field(f"{G['failed']} Failed or unresolved", counts["failed"]))
-    lines.append(design.field(f"{G['inconclusive']} Rejected records", counts["rejected"]))
-    total_candidates = counts["candidates"]
-    if total_candidates > per_page:
-        pages = max(1, (total_candidates + per_page - 1) // per_page)
-        lines.append(design.field(
-            f"{G['info']} Candidate buttons", f"page {page} of {pages}"
-        ))
-    if counts["verified"]:
-        lines.append(design.field(
-            f"{G['info']} Inspect-all batch",
-            f"first {min(20, counts['verified'])} of {counts['verified']} verified hosts (limit 20)",
-        ))
+    lines.append(design.field(f"{G['candidates']} Qualified priority", counts["priority"]))
+    lines.append(design.field(f"{G['failed']} Rejected / not working", counts["rejected"]))
+    lines.append(design.field(f"{G['inconclusive']} Unverified / inconclusive", counts["inconclusive"]))
+    lines.append(design.field(f"{G['candidates']} Priority checks run", counts["priority_checks"]))
+    lines.append(design.field(f"{G['warning']} Rejected records", counts["rejected_records"]))
+    lines.append(design.field(
+        f"{G['status']} Discovery status",
+        "CANCELLED · partial evidence" if cancelled else "COMPLETED",
+    ))
+    if cancelled:
         lines.append(design.note(
-            "Hosts outside a batch remain individually selectable on the candidate pages."
+            "Checks that did not finish are not verified results."
         ))
     lines.append("")
-
-    rows = candidates(payload)
-    priority_rows = [item for item in rows if is_priority(item)]
-    priority_checks = priority_candidates(payload)
-    working = [item for item in rows
-               if str(item.get("status") or "").upper() == "LIVE"
-               and not is_priority(item)]
-    unverified = [item for item in rows
-                  if str(item.get("status") or "").upper() == "UNVERIFIED"]
-    failed = [item for item in rows
-              if str(item.get("status") or "").upper() in ("UNRESOLVED", "UNAVAILABLE")]
-
-    if priority_checks:
-        lines.append(design.category(f"{G['candidates']}", "Required Priority Checks"))
-        numbers = {id(item): number for number, item in numbered_candidates(payload)}
-        for item in priority_checks:
-            mark = status_mark(item.get("status"))
-            lines.append(design.bullet(
-                f"{numbers.get(id(item), 0)}. {mark} {item.get('host')} — "
-                f"{candidate_label(item)}"
-            ))
-        lines.append(design.note(
-            "A priority label requires DNS plus a real HTTP response."
-        ))
-        lines.append("")
-
-    lines.extend(_group_lines("Qualified Priority Hosts", G["verified"], priority_rows, payload))
-    if priority_rows:
-        lines.append("")
-    lines.extend(_group_lines("Verified Working Subdomains", G["verified"], working, payload))
-    if working:
-        lines.append("")
-    lines.extend(_group_lines("DNS Only / Unverified", G["warning"], unverified, payload))
-    if unverified:
-        lines.append("")
-    lines.extend(_group_lines("Failed / Unresolved", G["failed"], failed, payload))
-    if failed:
-        lines.append("")
-
-    rejected = result.get("rejected") or []
-    if rejected:
-        lines.append(design.category(f"{G['inconclusive']}", "Rejected"))
-        for item in rejected[:6]:
-            lines.append(design.bullet(f"{item.get('host')} — {item.get('reason')}"))
-        if len(rejected) > 6:
-            lines.append(design.note(f"…and {len(rejected) - 6} more"))
-        lines.append("")
-
-    if not rows:
-        lines.append(design.note("No candidates were discovered. Try another hostname."))
-        lines.append("")
-
     lines.append(design.category("ℹ️", "Next Actions"))
-    lines.append(design.note("Open a numbered finding for its DNS and HTTP evidence."))
-    lines.append(design.note("Inspect all verified hosts, or open the full report."))
+    lines.append(design.note(
+        "Verified and priority are classifications, not a full host assessment."
+    ))
+    lines.append(design.note(
+        "A priority host has a real HTTP response; a wildcard default does not qualify."
+    ))
+    lines.append(design.note(
+        "Verified and qualified priority hosts are selectable. Rejected names "
+        "are listed as evidence and cannot be scanned."
+    ))
     lines.append("")
     lines.extend(design.footer())
     return "\n".join(lines)
 
 
+def category_text(payload, category, page=1, per_page=8):
+    """One primary category: numbered verified, priority, rejected or uncertain rows."""
+    payload = _payload(payload)
+    result = discovery_result(payload)
+    emoji, title = CATEGORY_TITLES.get(category, CATEGORY_TITLES[VERIFIED])
+    rows = category_rows(payload, category)
+    total_pages = max(1, (len(rows) + per_page - 1) // per_page)
+    try:
+        page = int(page)
+    except (TypeError, ValueError):
+        page = 1
+    page = min(max(1, page), total_pages)
+    start = (page - 1) * per_page
+    shown = rows[start:start + per_page]
+    lines = [
+        design.BRAND,
+        design.RULE,
+        design.category(G["discovery"], "Subdomain Discovery"),
+        design.note(f"TARGET {result.get('domain') or _payload(payload).get('domain')}"),
+        "",
+        design.category(emoji, title),
+        design.field("Total", len(rows)),
+    ]
+    if category == PRIORITY:
+        lines.append(design.note(
+            "Priority hosts are also verified; each hostname is counted once overall."
+        ))
+    if category == REJECTED:
+        lines.append(design.note(
+            "Rejected means a real DNS negative answer, not a timeout or a failed optional check."
+        ))
+        lines.append(design.note(
+            "Rejected names are evidence only and cannot be selected as working hosts."
+        ))
+    if category == INCONCLUSIVE:
+        lines.append(design.note(
+            "These names are unverified or inconclusive, not proven absent. "
+            "Retry later or inspect them individually."
+        ))
+    lines.append("")
+    if not shown:
+        lines.append(design.note("No candidates in this category."))
+    for number, item in shown:
+        lines.append(design.bullet(
+            f"{number}. {status_mark(item.get('status'))} {item.get('host')} — "
+            f"{candidate_summary(item)}"
+        ))
+    lines.append("")
+    if total_pages > 1:
+        lines.append(design.field(f"{G['info']} Page", f"{page} of {total_pages}"))
+        lines.append("")
+    lines.extend(design.footer())
+    return "\n".join(lines)
+
+
 def candidate_detail(payload, number):
-    """One candidate's stored evidence, without inventing unavailable checks."""
+    """One candidate's stored evidence, compact and without inventing checks.
+
+    Opening this view never starts a scan.  The Host Scanner handoff is a
+    separate, explicit button in the discovery handler.
+    """
     rows = numbered_candidates(payload)
     matches = [(n, item) for n, item in rows if n == number]
     if not matches:
         return None
     _number, item = matches[0]
     status = str(item.get("status") or "UNVERIFIED").upper()
+    http = item.get("http") or {}
+    attempts = [a for a in (http.get("attempts") or []) if isinstance(a, dict)]
     lines = [
-        *design.signature("Subdomain Finding", meta=f"TARGET {item.get('host')}"),
+        design.BRAND,
+        design.RULE,
+        design.category(G["domain"], "Subdomain Result"),
+        design.note(f"TARGET {item.get('host')}"),
         "",
         design.category("🌐", "Host"),
         design.field("Hostname", item.get("host")),
         design.field("Status", f"{status_mark(status)} {status_word(status)}"),
+        design.field("Classification", category_name(item)),
         design.field("Priority", "YES" if is_priority(item) else "NO"),
-        design.field("Wildcard DNS", "YES — response not attributed" if item.get("wildcard") else "NO"),
-        design.field("Kind", CHECK_LABELS.get(str(item.get("kind")), item.get("kind"))),
-        design.field("Source", item.get("source")),
-        design.field("Sources", item.get("sources")),
-        design.field("Discovery level", item.get("level")),
-        design.field("Discovered at", item.get("discovered_at")),
+        design.field(
+            "Wildcard DNS",
+            (
+                "YES — distinct response" if item.get("wildcard_distinct")
+                else "YES — response not attributable" if item.get("wildcard")
+                else "NO"
+            ),
+        ),
         "",
-        design.category("🧭", "DNS Evidence"),
+        design.category("🌍", "Network"),
     ]
     addresses = item.get("addresses") or []
-    if addresses:
-        lines.append(design.field("Addresses", addresses))
-    else:
-        lines.append(design.field("Addresses", "No record"))
-    error = item.get("error")
-    if error:
-        lines.append(design.field("Resolver result", str(error).upper()))
+    lines.append(design.field("IP", ", ".join(str(value) for value in addresses) or "No record"))
+    if item.get("ptr"):
+        lines.append(design.field("🔄 Reverse DNS", item.get("ptr")))
+    if item.get("provider"):
+        lines.append(design.field(f"{G['provider']} Provider", item.get("provider")))
+    if item.get("asn"):
+        lines.append(design.field(f"{G['job']} ASN", item.get("asn")))
+    if item.get("org"):
+        lines.append(design.field(f"{G['provider']} Organization", item.get("org")))
+    if item.get("hosting"):
+        lines.append(design.field(f"{G['provider']} Hosting", item.get("hosting")))
+    if item.get("country"):
+        lines.append(design.field(f"{G['location']} Country", item.get("country")))
+    server = http.get("server") or item.get("server")
+    if server:
+        lines.append(design.field(f"{G['server']} Server", server))
+    if item.get("error"):
+        lines.append(design.field("Resolver result", safe_text(item.get("error")).upper()))
     lines.append("")
-    lines.append(design.category("🌐", "HTTP / HTTPS Evidence"))
-    http = item.get("http") or {}
-    attempts = [a for a in (http.get("attempts") or []) if isinstance(a, dict)]
+    lines.append(design.category("🌐", "HTTP / HTTPS"))
     if attempts:
         for attempt in attempts:
             scheme = str(attempt.get("scheme") or "http").upper()
@@ -322,6 +432,12 @@ def candidate_detail(payload, number):
             if attempt.get("final_url"):
                 lines.append(design.field(f"{G['destination']} {scheme} final URL",
                                           safe_url(attempt.get("final_url"))))
+            if attempt.get("content_type"):
+                lines.append(design.field(f"{G['info']} {scheme} content type",
+                                          attempt.get("content_type")))
+            if attempt.get("title"):
+                lines.append(design.field(f"{G['info']} {scheme} page title",
+                                          safe_text(attempt.get("title"))))
             if attempt.get("error"):
                 lines.append(design.field(f"{G['failed']} {scheme} error",
                                           safe_text(attempt.get("error"))))
@@ -329,6 +445,98 @@ def candidate_detail(payload, number):
         lines.append(design.field("Response", "A response was observed"))
     else:
         lines.append(design.field("Response", "Not tested or no response"))
+    if item.get("sni"):
+        lines.append(design.field(f"{G['tls']} SNI", item.get("sni")))
+    if item.get("cert_expiry"):
+        lines.append(design.field(f"{G['expiry']} Certificate expiry", item.get("cert_expiry")))
+    if item.get("redirect"):
+        lines.append(design.field(
+            f"{G['redirect']} Redirect", safe_url(item.get("redirect")),
+        ))
+    lines.append("")
+    lines.append(design.category("ℹ️", "Discovery Provenance"))
+    lines.append(design.field("Kind", CHECK_LABELS.get(str(item.get("kind")), item.get("kind"))))
+    lines.append(design.field("Source", item.get("source")))
+    lines.append(design.field("Sources", item.get("sources")))
+    lines.append(design.field("Discovery level", item.get("level")))
+    lines.append(design.field("Discovered at", item.get("discovered_at")))
+    if item.get("priority_evidence"):
+        lines.append(design.field("Priority evidence",
+                                  item["priority_evidence"].get("reason")))
+    lines.append("")
+    lines.append(design.note(
+        "Reverse DNS, provider and country appear when they were already "
+        "collected. Open Run Host Scanner for the full technical report."
+    ))
+    lines.append("")
+    lines.extend(design.footer())
+    return "\n".join(lines)
+
+
+def candidate_full_report(payload, number):
+    """The full evidence report for one discovered hostname.
+
+    This is still a discovery report: it explains how the name was found and
+    verified, and never impersonates the Host Scanner's technical submenus.
+    """
+    rows = numbered_candidates(payload)
+    matches = [(n, item) for n, item in rows if n == number]
+    if not matches:
+        return None
+    _number, item = matches[0]
+    host = item.get("host")
+    lines = [
+        design.BRAND,
+        design.RULE,
+        f"{G['discovery']} SUBDOMAIN FULL REPORT",
+        design.note(f"TARGET {host}"),
+        "",
+    ]
+    lines.extend(_candidate_report_lines(item))
+    lines.append(design.category("ℹ️", "Classification"))
+    lines.append(design.field("Category", category_name(item)))
+    lines.append(design.field(
+        "Verification rule",
+        "A candidate is verified only by a real HTTP/HTTPS response; DNS alone "
+        "is not enough. A wildcard default stays unverified.",
+    ))
+    if is_priority(item):
+        lines.append(design.field(
+            "Priority rule",
+            "Verified and returned Host Scanner-level HTTP evidence.",
+        ))
+    elif str(item.get("status") or "").upper() == "LIVE":
+        lines.append(design.field(
+            "Priority rule",
+            "Verified, but no separate priority evidence was recorded.",
+        ))
+    else:
+        lines.append(design.field(
+            "Priority rule",
+            "Priority requires a verified live HTTP response.",
+        ))
+    attempts = ((item.get("http") or {}).get("attempts") or [])
+    if attempts:
+        lines.append("")
+        lines.append(design.category(G["redirect"], "HTTP Attempts"))
+        for attempt in attempts:
+            scheme = str(attempt.get("scheme") or "http").upper()
+            status = attempt.get("status")
+            lines.append(design.bullet(
+                f"{scheme} {status if status is not None else 'no status'} · "
+                f"{safe_url(attempt.get('final_url')) or safe_url(attempt.get('url')) or 'no URL'}"
+            ))
+            for hop in attempt.get("redirects") or []:
+                if not isinstance(hop, dict):
+                    continue
+                lines.append(design.bullet(
+                    f"hop {hop.get('status') or '?'} -> "
+                    f"{safe_url(hop.get('location')) or 'no destination'}"
+                ))
+    lines.append("")
+    lines.append(design.note(
+        "Run Host Scan for the full technical assessment of this hostname."
+    ))
     lines.append("")
     lines.extend(design.footer())
     return "\n".join(lines)
@@ -348,8 +556,16 @@ def _candidate_report_lines(item):
         design.category(status_mark(status), item.get("host")),
         design.field("Hostname", item.get("host")),
         design.field("Status", f"{status_mark(status)} {status_word(status)}"),
+        design.field("Classification", category_name(item)),
         design.field("Priority", "YES" if is_priority(item) else "NO"),
-        design.field("Wildcard DNS", "YES — response not attributed" if item.get("wildcard") else "NO"),
+        design.field(
+            "Wildcard DNS",
+            (
+                "YES — distinct response" if item.get("wildcard_distinct")
+                else "YES — response not attributable" if item.get("wildcard")
+                else "NO"
+            ),
+        ),
         design.field("Kind", CHECK_LABELS.get(str(item.get("kind")), item.get("kind"))),
         design.field("Source", item.get("source")),
         design.field("Sources", item.get("sources")),
@@ -359,7 +575,7 @@ def _candidate_report_lines(item):
     addresses = item.get("addresses") or []
     lines.append(design.field("Addresses", addresses or "No record"))
     if item.get("error"):
-        lines.append(design.field("Resolver result", str(item.get("error")).upper()))
+        lines.append(design.field("Resolver result", safe_text(item.get("error")).upper()))
     http = item.get("http") or {}
     attempts = [a for a in (http.get("attempts") or []) if isinstance(a, dict)]
     for attempt in attempts:
@@ -405,9 +621,9 @@ def full_report(payload):
     lines.append(design.field("Candidates", counts["candidates"]))
     lines.append(design.field("Qualified priority", counts["priority"]))
     lines.append(design.field("Verified working", counts["verified"]))
-    lines.append(design.field("Unverified", counts["unverified"]))
-    lines.append(design.field("Failed or unresolved", counts["failed"]))
-    lines.append(design.field("Rejected", counts["rejected"]))
+    lines.append(design.field("Rejected / not working", counts["rejected"]))
+    lines.append(design.field("Unverified / inconclusive", counts["inconclusive"]))
+    lines.append(design.field("Rejected records", counts["rejected_records"]))
     lines.append("")
 
     lines.append(design.category("🎯", "2. Source Coverage"))
@@ -428,26 +644,40 @@ def full_report(payload):
         lines.append(design.note("No priority rule applies to this target."))
     lines.append("")
 
+    # Required priority checks are already listed above; do not repeat the
+    # same hostnames in the qualified group.  Other discovered hosts that
+    # qualify are still shown here.
+    required_hosts = {
+        item.get("host") for item in priority_candidates(payload)
+    }
     groups = (
-        ("4. Qualified Priority Hosts", [item for item in candidates(payload) if is_priority(item)]),
+        ("4. Qualified Priority Hosts", [
+            item for item in candidates(payload)
+            if is_priority(item) and item.get("host") not in required_hosts
+        ]),
         ("5. Verified Working Subdomains", [
             item for item in candidates(payload)
             if str(item.get("status") or "").upper() == "LIVE" and not is_priority(item)
         ]),
-        ("6. DNS Only / Unverified", [
+        ("6. Unverified / Inconclusive", [
             item for item in candidates(payload)
-            if str(item.get("status") or "").upper() == "UNVERIFIED"
+            if candidate_category(item) == INCONCLUSIVE
         ]),
-        ("7. Failed / Unresolved", [
+        ("7. Rejected / Not Working", [
             item for item in candidates(payload)
-            if str(item.get("status") or "").upper() in ("UNRESOLVED", "UNAVAILABLE")
+            if candidate_category(item) == REJECTED
         ]),
         ("8. Rejected", result.get("rejected") or []),
     )
     for title, rows in groups:
         lines.append(design.category(G["discovery"], title))
         if not rows:
-            lines.append(design.note("None recorded."))
+            if title.startswith("4.") and required_hosts:
+                lines.append(design.note(
+                    "Priority-rule hosts are listed with their status in section 3."
+                ))
+            else:
+                lines.append(design.note("None recorded."))
         for item in rows:
             if title.startswith("8."):
                 lines.append(design.bullet(
@@ -464,9 +694,23 @@ def full_report(payload):
     for item in candidates(payload):
         lines.extend(_candidate_report_lines(item))
 
+    handoffs = payload.get("handoffs") or []
+    if handoffs:
+        lines.append(design.category("🔬", "10. Host Scanner Handoffs"))
+        for item in handoffs:
+            lines.append(design.bullet(
+                f"{item.get('host')} — host scan {item.get('job_id')} "
+                f"(discovery {item.get('discovery_ref') or payload.get('job_id')})"
+            ))
+        lines.append(design.note(
+            "The handoff starts the existing Host Scanner with a new reference; "
+            "the discovery result is not replaced."
+        ))
+        lines.append("")
+
     special = result.get("special_candidates") or []
     if special:
-        lines.append(design.category("⚠️", "10. Investigation Evidence"))
+        lines.append(design.category("⚠️", "11. Investigation Evidence"))
         for item in special:
             lines.append(design.bullet(
                 f"{item.get('host')} — {item.get('source') or 'discovery source'}"

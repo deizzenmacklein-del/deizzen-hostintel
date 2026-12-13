@@ -197,14 +197,14 @@ def test_discovery_page_keeps_later_candidates_selectable():
         button.callback_data
         for row in markup.inline_keyboard for button in row
     ]
-    assert "dscan:SCAN-page:menu:2" in callbacks
+    assert "dscan:SCAN-page:list:2" in callbacks
     page_two = __import__("bot.handlers.discover_ops", fromlist=["_menu"])._menu(
         "SCAN-page", rows, 2,
     )
     page_two_callbacks = [
         button.callback_data for row in page_two.inline_keyboard for button in row
     ]
-    assert "dscan:SCAN-page:menu:3" in page_two_callbacks
+    assert "dscan:SCAN-page:list:3" in page_two_callbacks
     assert any(callback == "dscan:SCAN-page:inspect:9" for callback in page_two_callbacks)
 
 

@@ -109,7 +109,8 @@ def test_ports_section_shows_identification_and_policy():
 
 def test_ports_section_without_data_is_clear():
     text = section_text(_host_scan(), "ports")
-    assert "No port data" in text
+    assert "NOT TESTED" in text
+    assert "no port scan was performed" in text
 
 
 def test_port_scan_summary_and_pages():

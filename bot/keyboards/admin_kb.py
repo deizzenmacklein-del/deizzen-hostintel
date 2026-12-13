@@ -1,6 +1,8 @@
 """Admin dashboard keyboards."""
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot.keyboards.user_kb import BACK_SECTION, MAIN_DASHBOARD
+
 
 def admin_main_menu():
     """Admin control panel: four intelligence tools plus the full menu."""
@@ -51,9 +53,15 @@ def admin_full_menu():
             InlineKeyboardButton("🔌 Provider Health", callback_data="admin:providers"),
         ],
         [InlineKeyboardButton("⚙️ System Settings", callback_data="admin:settings")],
-        [InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="admin:menu")],
+        [
+            InlineKeyboardButton(BACK_SECTION, callback_data="admin:menu"),
+            InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu"),
+        ],
     ])
 
 
-def back_to_admin_menu():
-    return InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="admin:menu")]])
+def back_to_admin_menu(parent_callback="admin:menu", parent_label=BACK_SECTION):
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton(parent_label, callback_data=parent_callback),
+        InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu"),
+    ]])

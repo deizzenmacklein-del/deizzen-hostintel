@@ -1,6 +1,17 @@
 """User dashboard keyboards."""
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+BACK_SECTION = "◀️ Back to Section"
+MAIN_DASHBOARD = "🏠 Back to Main Dashboard"
+
+
+def nav_row(parent_callback, parent_label=BACK_SECTION):
+    """The two navigation options every submenu and detail screen carries."""
+    return [
+        InlineKeyboardButton(parent_label, callback_data=parent_callback),
+        InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu"),
+    ]
+
 
 def user_main_menu():
     """User panel: four intelligence tools in a two-column grid."""
@@ -31,12 +42,12 @@ def full_user_menu():
         [InlineKeyboardButton("🔔 Notifications Centre", callback_data="notif:MENU")],
         [InlineKeyboardButton("❓ Help & Commands", callback_data="user:help")],
         [InlineKeyboardButton("📝 Send Request", callback_data="request:send")],
-        [InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")],
+        [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
     ])
 
 
-def back_to_user_menu():
-    return InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")]])
+def back_to_user_menu(parent_callback="user:usermenu", parent_label=BACK_SECTION):
+    return InlineKeyboardMarkup([nav_row(parent_callback, parent_label)])
 
 
 def scan_mode_kb():
@@ -46,15 +57,12 @@ def scan_mode_kb():
             InlineKeyboardButton("🎛️ Custom Scan", callback_data="scan:custom"),
         ],
         [InlineKeyboardButton("📦 Bulk Scan", callback_data="scan:bulk")],
-        [InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")],
+        [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
     ])
 
 
 def scan_input_kb():
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("⬅️ Back to Scanner", callback_data="user:host_scanner")],
-        [InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")],
-    ])
+    return InlineKeyboardMarkup([nav_row("user:host_scanner")])
 
 
 def scan_running_kb(job_id, kind="host"):
@@ -82,7 +90,7 @@ def custom_scan_categories_kb(selected=None):
             row.append(InlineKeyboardButton(f"{mark}{label}", callback_data=f"scan:cat:{key}"))
         rows.append(row)
     rows.append([InlineKeyboardButton("🔄 Run Custom Scan", callback_data="scan:custom:run")])
-    rows.append([InlineKeyboardButton("⬅️ Back to Scanner", callback_data="user:host_scanner")])
+    rows.append(nav_row("user:host_scanner"))
     return InlineKeyboardMarkup(rows)
 
 

@@ -821,7 +821,12 @@ ISP_LEDGER_VERIFY_TIMEOUT = 20
 
 
 async def _probe_subdomain(host):
-    """Verify one candidate on HTTPS or HTTP and keep the response evidence."""
+    """Verify one candidate on HTTPS or HTTP and keep the response evidence.
+
+    The evidence includes the response identity (status, content type, server,
+    title) so a wildcard answer can be attributed to a real virtual host when
+    the candidate does not serve the wildcard default.
+    """
     from security.ssrf import pinned_fetch
     attempts = []
     for scheme in ("https", "http"):
@@ -830,7 +835,7 @@ async def _probe_subdomain(host):
         try:
             response, chain, error = await pinned_fetch(
                 url,
-                timeout=min(Config.CONN_TIMEOUT, 5),
+                timeout=max(5, min(Config.RESP_TIMEOUT, 10)),
                 max_redirects=3,
                 trace=trace,
             )
@@ -838,6 +843,17 @@ async def _probe_subdomain(host):
             raise
         except Exception as exc:
             response, chain, error = None, [url], str(exc)[:160]
+        headers = {}
+        if response is not None:
+            headers = {
+                str(key).lower(): value
+                for key, value in (response.headers or {}).items()
+            }
+        title = None
+        if response is not None and str(headers.get("content-type") or "").startswith("text"):
+            match = re.search(r"<title[^>]*>(.*?)</title>", response.text or "", re.I | re.S)
+            if match:
+                title = match.group(1).strip()[:160]
         attempts.append({
             "scheme": scheme,
             "url": url,
@@ -845,6 +861,10 @@ async def _probe_subdomain(host):
             "final_url": (chain or [url])[-1],
             "redirects": [dict(hop) for hop in trace],
             "error": error,
+            "server": headers.get("server"),
+            "content_type": headers.get("content-type"),
+            "content_length": headers.get("content-length"),
+            "title": title,
         })
         if response is not None and not error:
             return {
@@ -853,6 +873,10 @@ async def _probe_subdomain(host):
                 "scheme": scheme,
                 "status": getattr(response, "status_code", None),
                 "final_url": (chain or [url])[-1],
+                "server": headers.get("server"),
+                "content_type": headers.get("content-type"),
+                "content_length": headers.get("content-length"),
+                "title": title,
                 "attempts": attempts,
             }
     return {"ok": False, "responded": False, "attempts": attempts}
