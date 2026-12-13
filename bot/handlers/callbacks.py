@@ -135,25 +135,17 @@ async def page_message(q, title, lines=None, markup=None, emoji=None):
 
 
 async def show_panel(q, context, admin):
-    """Show the dashboard by reusing its message, so it does not pile up."""
+    """Show the dashboard in the tapped screen.
+
+    The dashboard is a screen, not a message appended to the chat.  Editing
+    the message the user tapped keeps the panel in view; editing a remembered
+    older message could clear the current keyboard while changing a panel far
+    above the conversation.
+    """
     from bot.handlers.start import panel_text
     title = panel_text(admin, admin_username=getattr(q, "from_user", None) and q.from_user.username)
     markup = admin_main_menu() if admin else user_main_menu()
-    old = None
-    if context is not None and getattr(context, "user_data", None) is not None:
-        old = context.user_data.get("panel_msg_id")
-    if old:
-        try:
-            await context.bot.edit_message_text(
-                chat_id=q.message.chat_id, message_id=old, text=title,
-                reply_markup=markup, parse_mode="HTML",
-            )
-            return
-        except Exception:
-            pass
-    msg = await say(q, title, markup=markup)
-    if context is not None and getattr(context, "user_data", None) is not None:
-        context.user_data["panel_msg_id"] = msg.message_id
+    await replace_screen(q, title, markup=markup)
 
 
 async def show_full_menu(q, context, tg_id):
@@ -239,6 +231,84 @@ async def send_export(q, tg_id, job_id, fmt):
     await q.message.reply_document(document=doc, filename=f"{job_id}.{fmt}")
 
 
+async def show_scan_state(q, tg_id, job_id):
+    """Explain a scan that has no stored report yet, instead of "expired".
+
+    A running scan is still alive even though its result_json is written only
+    when it finishes.  A failed or interrupted job must say so rather than
+    pretending its report expired.
+    """
+    from database.db import get_db
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
+    db = await get_db()
+    row = await db.fetchone(
+        "SELECT job_id, user_telegram_id, scan_type, target, status, error "
+        "FROM scan_jobs WHERE job_id=?",
+        (job_id,),
+    )
+    if not row:
+        await page_message(
+            q, "Scan Not Found",
+            [design.warning("The result expired or does not exist. Run the scan again.")],
+            markup=back_to_user_menu(), emoji=design.GLYPH["bad"],
+        )
+        return
+    owner = row.get("user_telegram_id")
+    if owner is not None and owner != tg_id and not await is_admin(tg_id):
+        await page_message(
+            q, "Unauthorized",
+            [design.warning("This scan belongs to another user.")],
+            markup=back_to_user_menu(), emoji=design.GLYPH["denied"],
+        )
+        return
+    status = str(row.get("status") or "").upper()
+    kind = str(row.get("scan_type") or "").upper()
+    lines = [
+        design.field("Target", row.get("target")),
+        design.field("Scan reference", job_id),
+        design.field("Scan type", kind),
+        design.status_field("Status", status),
+    ]
+    rows = []
+    if status in ("RUNNING", "PENDING", "STARTED"):
+        title, emoji = "Scan In Progress", design.GLYPH["scan"]
+        lines.append(design.note(
+            "The scan is still running in the background. Its live progress "
+            "message stays active in this chat."
+        ))
+        cancel_kind = {"HOST_SCAN": "host", "PORT_SCAN": "port"}.get(kind)
+        if cancel_kind:
+            rows.append([InlineKeyboardButton(
+                "❌ Cancel Scan",
+                callback_data=f"scan_cancel:{job_id}:{cancel_kind}",
+            )])
+    elif status in ("FAILED", "ERROR"):
+        title, emoji = "Scan Failed", design.GLYPH["bad"]
+        if row.get("error"):
+            lines.append(design.warning(str(row.get("error"))[:300]))
+        lines.append(design.note("No report was stored for this scan."))
+    elif status == "CANCELLED":
+        title, emoji = "Scan Cancelled", design.GLYPH["cancel"]
+        lines.append(design.note("The scan stopped and no report was stored."))
+    elif status == "INTERRUPTED":
+        title, emoji = "Scan Interrupted", design.GLYPH["warning"]
+        lines.append(design.note(
+            "The service restarted before this scan finished, so no report "
+            "was stored. Run the scan again to collect fresh evidence."
+        ))
+    else:
+        title, emoji = "Report Data Unavailable", design.GLYPH["warning"]
+        lines.append(design.note(
+            "This scan finished, but no stored report data is available."
+        ))
+    rows.extend(back_to_user_menu().inline_keyboard)
+    await replace_screen(
+        q, render("\n".join([design.category(emoji, title), "", *lines])),
+        markup=InlineKeyboardMarkup(rows),
+    )
+
+
 async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     try:
@@ -248,8 +318,15 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     data = q.data
     tg_id = q.from_user.id
     if context is not None and getattr(context, "user_data", None) is not None:
+        state = context.user_data
         if data != "user:discovery" and not str(data or "").startswith("dscan:"):
-            context.user_data.pop("discovery_mode", None)
+            state.pop("discovery_mode", None)
+        # A scan mode is only armed while the scan flow is active.  Leaving
+        # Host Scanner must not turn the next unrelated chat message into a
+        # scan target.
+        if not str(data or "").startswith("scan:"):
+            state.pop("scan_mode", None)
+            state.pop("scan_cats", None)
     logger.info(
         "callback: data=%s tg_id=%s chat=%s",
         data, tg_id, getattr(getattr(q, "message", None), "chat_id", None),
@@ -498,14 +575,15 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             page_number = 1
         await show_user_reports(q, tg_id, page_number)
     elif data == "user:image":
-        await page_message(
-            q, "Image Scanner",
-            [
+        await replace_screen(
+            q,
+            render("\n".join([
+                design.category("🖼️", "Image Scanner"), "",
                 design.field("Status", "UNVERIFIED"),
                 design.note("This planned module has no scanner implementation yet."),
                 design.note("Use Host Scanner or Subdomain Discovery for live checks."),
-            ],
-            markup=back_to_user_menu(), emoji="🖼️",
+            ])),
+            markup=back_to_user_menu(),
         )
     elif data == "user:account":
         await show_account(q, tg_id)
@@ -591,11 +669,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         cached = get_scan(job_id) or await load_scan(job_id)
         if not cached or not isinstance(cached.get("result"), dict):
-            await page_message(
-                q, "Scan Not Found",
-                [design.warning("The result expired or does not exist. Run the scan again.")],
-                markup=back_to_user_menu(), emoji=design.GLYPH["bad"],
-            )
+            await show_scan_state(q, tg_id, job_id)
             return
         # authorization: owner isolation; unknown owner is not public.
         owner = cached.get("user_id")
@@ -637,6 +711,9 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     markup=back_to_user_menu(), emoji=design.GLYPH["warning"],
                 )
                 return
+            # Drop the old menu before a second scan starts, so a double tap
+            # cannot launch two scans against the same target.
+            await clear_keyboard(q)
             from bot.handlers.scan_run import run_single_scan
             await run_single_scan(
                 type("RescanUpdate", (), {

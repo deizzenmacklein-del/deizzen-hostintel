@@ -131,6 +131,35 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None):
             target, mode=mode, options=scan_options(mode, cats),
             job_id=job_id, progress=report,
         )
+        if str(scan.get("status") or "").upper() == "ERROR":
+            # A rejected target or a blocked private address is not a
+            # completed report.  Store the failed state and do not create a
+            # host result row, registry entry or completion notice.
+            error_text = "; ".join(
+                str(item) for item in (scan.get("errors") or [])
+                if str(item).strip()
+            ) or "The target could not be scanned."
+            await db.update(
+                "scan_jobs",
+                {"status": "FAILED", "finished_at": now_iso(), "error": error_text[:500]},
+                "job_id=?", (job_id,),
+            )
+            try:
+                await msg.edit_text(
+                    render("\n".join([
+                        design.category(design.GLYPH["bad"], "Scan Failed"), "",
+                        design.field("Target", target),
+                        design.field("Scan ID", job_id),
+                        design.warning(error_text[:300]),
+                        "",
+                        design.note("No report was stored for this scan."),
+                    ])),
+                    parse_mode="HTML",
+                    reply_markup=back_to_user_menu(),
+                )
+            except Exception as e:
+                logger.error("failed-scan message update failed: %s", e)
+            return scan
         if scan.get("status") == "CANCELLED":
             await db.update(
                 "scan_jobs",

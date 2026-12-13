@@ -114,8 +114,16 @@ def scan_completion_summary(scan):
             final_url = None
     final_url = final_url or "—"
     server = http.get("server_header") or "—"
+    status = str(scan.get("status") or "").upper()
+    # A partial scan produced evidence but not the complete picture.  It must
+    # not be announced as a fully successful completion.
+    heading = (
+        f"{GLYPH['done']} SCAN COMPLETED · PARTIAL EVIDENCE"
+        if status == "PARTIAL"
+        else f"{GLYPH['done']} SCAN COMPLETED SUCCESSFULLY"
+    )
     return "\n".join([
-        f"{GLYPH['done']} SCAN COMPLETED SUCCESSFULLY",
+        heading,
         "",
         "Your scan information is ready. Save it as PDF or TXT below.",
         "",
