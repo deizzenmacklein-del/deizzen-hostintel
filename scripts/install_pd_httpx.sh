@@ -72,7 +72,9 @@ if [ -x "$TARGET" ]; then
 fi
 
 mv -f "$staged" "$TARGET"
-installed_version="$("$TARGET" -version 2>&1 | head -n 1 || true)"
+# The version banner spans several lines; checking only the first line would
+# reject a perfectly good release.  Match the whole output, then present one.
+installed_version="$("$TARGET" -version 2>&1 || true)"
 if ! printf '%s' "$installed_version" | grep -Eqi 'projectdiscovery|current version|httpx[[:space:]]+v?[0-9]+'; then
     if [ -x "$PREVIOUS" ]; then
         mv -f "$PREVIOUS" "$TARGET"
@@ -83,5 +85,5 @@ if ! printf '%s' "$installed_version" | grep -Eqi 'projectdiscovery|current vers
 fi
 
 echo "Installed $TARGET"
-echo "Version: ${VERSION_LABEL:-$installed_version}"
+echo "Version: ${VERSION_LABEL:-$(printf '%s' "$installed_version" | grep -Eio 'v?[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)}"
 echo "Rollback: cp -p $PREVIOUS $TARGET"

@@ -56,7 +56,7 @@ async def _benchmark(args):
     payload = await engine_manager().benchmark_engines(
         args.targets, trials=args.trials, concurrency=args.concurrency,
         timeout=args.timeout, profile=args.profile,
-        persist=not args.no_history,
+        persist=not args.no_history, measure_oha=True,
     )
     if not args.no_history:
         payload.pop("targets", None)

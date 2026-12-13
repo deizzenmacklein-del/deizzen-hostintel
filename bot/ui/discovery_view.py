@@ -898,19 +898,46 @@ def network_intelligence_text(payload, section="overview"):
     if section == "engines":
         engines = _engines_enabled(payload)
         lines.append(design.category(G["tech"], "Investigation Engines"))
-        for name, item in (engines.get("capabilities") or {}).items():
-            lines.append(design.field(
-                name,
-                f"{item.get('version') or 'version unknown'} · "
-                f"{'AVAILABLE' if item.get('available') else 'NOT INSTALLED'} "
-                f"· priority {item.get('priority')}",
-            ))
+        snapshot = (engines.get("health") or {}).get("engines") or []
+        capabilities = engines.get("capabilities") or {}
+        for item in snapshot:
+            name = item.get("engine")
+            capability = capabilities.get(name) or {}
+            state = (
+                "OPERATIONAL" if item.get("operational")
+                else "VERSION PROBE FAILED" if item.get("installed")
+                else "NOT INSTALLED"
+            )
+            parts = [
+                f"{item.get('version') or 'version unknown'}",
+                state,
+                f"role {str(item.get('role') or 'unknown').replace('_', ' ')}",
+                f"priority {item.get('priority') or capability.get('priority')}",
+            ]
+            if item.get("pinned") is True:
+                parts.append(
+                    "pinned" + (f" ({item['pin_method']})" if item.get("pin_method") else " connection")
+                )
+            elif item.get("pinned") is False:
+                parts.append("peer address not asserted")
+            lines.append(design.field(name, " · ".join(parts)))
+        if not snapshot:
+            for name, item in capabilities.items():
+                lines.append(design.field(
+                    name,
+                    f"{item.get('version') or 'version unknown'} · "
+                    f"{'AVAILABLE' if item.get('available') else 'NOT INSTALLED'} "
+                    f"· priority {item.get('priority')}",
+                ))
         triage = engines.get("triage") or {}
+        lines.append("")
+        lines.append(design.category(G["request"], "This Session"))
         lines.append(design.field("Batch engine", triage.get("engine") or "not used"))
         lines.append(design.field("Triage targets", triage.get("targets", 0)))
         lines.append(design.field("Batch responses", triage.get("responded", 0)))
         lines.append(design.field("Confirmed by re-check", len(engines.get("verified") or [])))
         lines.append(design.field("Detail records", len(engines.get("enriched") or [])))
+        lines.append(design.field("API inspections", len(engines.get("api") or [])))
         lines.append(design.field("Requests measured", engines.get("requests", 0)))
         lines.append(design.field("Measured duration", f"{engines.get('duration_ms', 0)} ms"))
         if triage.get("error"):
@@ -929,9 +956,11 @@ def network_intelligence_text(payload, section="overview"):
         else:
             lines.append(design.note("No engine disagreement was recorded for this session."))
         lines.append(design.note(
-            "curl is the detailed engine, the batch engine triages candidates "
-            "and the embedded engine is the fallback. The candidate validator "
-            "remains the only classifier."
+            "Engines are chosen by role: curl for detailed requests, the batch "
+            "engine for triage, HTTPie for JSON/API evidence, Wget2 for public "
+            "resources, reqwest or aiohttp for asynchronous work and oha for "
+            "administrator benchmarks. The candidate validator remains the only "
+            "classifier."
         ))
         lines.append("")
         lines.extend(design.footer())

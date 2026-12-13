@@ -111,7 +111,10 @@ from bot.handlers.scan_ops import sni_command  # noqa: F401
 from bot.handlers.ws_ops import ws_command  # noqa: F401
 from bot.handlers.discover_ops import discover_command  # noqa: F401
 from bot.handlers.ports_ops import ports_command  # noqa: F401
-from bot.handlers.basic_ops import history_command, account_command, help_command  # noqa: F401
+from bot.handlers.basic_ops import (  # noqa: F401
+    history_command, account_command, help_command, engines_command,
+    benchmark_command,
+)
 from bot.handlers.user_ops import fetch_command, compare_command  # noqa: F401
 from bot.handlers.admin_ops import (  # noqa: F401
     admin_command, approve_command, reject_command, block_command,
@@ -126,6 +129,7 @@ __all__ = [
     "scan_command", "scan_targets", "run_single_scan", "run_bulk_scan",
     "sni_command", "ws_command", "discover_command", "ports_command",
     "fetch_command", "history_command", "account_command", "help_command",
+    "engines_command", "benchmark_command",
     "compare_command", "admin_command", "approve_command", "reject_command",
     "block_command", "suspend_command", "restore_command", "backup_command",
     "appoint_admin_command", "remove_admin_command", "lockdown_command",

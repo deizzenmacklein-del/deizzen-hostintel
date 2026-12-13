@@ -25,19 +25,27 @@ def child_env():
     return env
 
 
-async def run_process(args, timeout, *, cwd=None, max_stdout=8_000_000):
+async def run_process(args, timeout, *, cwd=None, max_stdout=8_000_000,
+                      env_extra=None):
     """Run one process.  Returns ``(stdout, stderr, exit_code, timed_out)``.
 
     ``exit_code`` is ``124`` when the deadline expired, matching the shell
     convention so callers can treat a timeout as a real outcome.  The process
     is killed on timeout and on cancellation.
+
+    ``env_extra`` is merged *after* the safe environment is built, so an
+    adapter can add a private configuration directory without ever inheriting
+    a proxy or credential variable from the parent process.
     """
+    env = child_env()
+    for key, value in (env_extra or {}).items():
+        env[str(key)] = str(value)
     proc = await asyncio.create_subprocess_exec(
         *args,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        env=child_env(),
+        env=env,
         cwd=cwd,
     )
     try:

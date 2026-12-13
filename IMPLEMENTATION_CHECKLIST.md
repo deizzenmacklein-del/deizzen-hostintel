@@ -35,5 +35,5 @@ Status legend: DONE / PARTIAL / NOT IMPLEMENTED.
 - Provider health dashboard: PARTIAL (source health module + key status)
 - Delegated admin permission enforcement in all handlers: DONE
 - Bulk scan concurrency/queue: PARTIAL
-- HTTP engines: DONE (curl is the detailed engine, ProjectDiscovery httpx the batch engine when installed, the embedded async client the fallback; one scope gate, one evidence shape, measured benchmarks and recorded conflicts; see docs/HTTP_ENGINES.md)
+- HTTP engines: DONE (curl is the detailed Host Scanner engine; ProjectDiscovery httpx is batch triage; HTTPie is the JSON/API engine; GNU Wget2 is the resource engine; the persistent Rust reqwest worker and aiohttp are asynchronous engines; oha is administrator-only performance measurement. One scope gate, one evidence shape, measured benchmarks, recorded conflicts and health checks; see docs/HTTP_ENGINES.md)
 - Tests: DONE (pytest suite)

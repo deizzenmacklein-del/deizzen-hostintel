@@ -198,12 +198,67 @@ def _overview_homepage(host, overview):
     }
 
 
+class _EngineResponse:
+    """The small response surface the miner reads from an engine record."""
+
+    def __init__(self, result):
+        self.status_code = result.status
+        self.headers = dict(result.headers or {})
+        self.content = bytes(result.body_sample or b"")
+        self.text = self.content.decode("utf-8", "replace")
+        self.url = result.final_url or result.url
+        self.engine = result.engine
+        self.engine_version = result.engine_version
+
+
 async def _default_fetch(url, trace=None):
-    from security.ssrf import pinned_fetch
-    return await pinned_fetch(
-        url, timeout=RESOURCE_TIMEOUT, max_redirects=MAX_REDIRECTS,
-        max_bytes=MAX_BYTES, trace=trace, dns_timeout=5,
-    )
+    """Fetch one resource through the shared engine manager.
+
+    Wget2 is preferred for a single public resource; a redirecting resource is
+    fetched by curl so every hop is validated and recorded.  If the engine
+    manager cannot run, the existing pinned transport is the fallback.
+    """
+    try:
+        from intelligence.http_engines import engine_manager
+        from urllib.parse import urlsplit
+        manager = engine_manager()
+        # ``fetch_resource`` takes a host and a resource path separately.  Pass
+        # the exact path and query, otherwise a resource such as
+        # ``/prices.json`` would be requested as ``/prices.json/``.
+        parts = urlsplit(url)
+        resource = parts.path or "/"
+        if parts.query:
+            resource += "?" + parts.query
+        result = await manager.fetch_resource(
+            "%s://%s" % (parts.scheme, parts.netloc),
+            resource=resource, follow_redirects=True,
+            timeout=RESOURCE_TIMEOUT,
+        )
+        if result.reason == "engine_unavailable":
+            raise RuntimeError("no engine available")
+        if trace is not None:
+            trace.extend([
+                {
+                    "url": hop.get("url"),
+                    "status": hop.get("status"),
+                    "location": hop.get("location"),
+                }
+                for hop in (result.redirects or [])
+                if isinstance(hop, dict)
+            ])
+        chain = list(dict.fromkeys(
+            list(result.requested_urls or [url]) + [result.final_url or url]
+        ))
+        return _EngineResponse(result), chain, (
+            None if result.status is not None
+            else (result.reason or "no_response")
+        )
+    except Exception:
+        from security.ssrf import pinned_fetch
+        return await pinned_fetch(
+            url, timeout=RESOURCE_TIMEOUT, max_redirects=MAX_REDIRECTS,
+            max_bytes=MAX_BYTES, trace=trace, dns_timeout=5,
+        )
 
 
 async def _fetch_one(url, fetch, expected_status=None, cancel_check=None):
@@ -220,6 +275,9 @@ async def _fetch_one(url, fetch, expected_status=None, cancel_check=None):
     if cancel_check is not None and cancel_check():
         return None
     resource = _resource_from_response(url, response, chain, error, trace)
+    if response is not None and getattr(response, "engine", None):
+        resource["engine"] = response.engine
+        resource["engine_version"] = getattr(response, "engine_version", None)
     resource["expected_status"] = expected_status
     resource["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
     if expected_status == 204 and resource.get("status") is not None:

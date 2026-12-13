@@ -151,6 +151,8 @@ class PDHttpxEngine:
                 meta["error"] = (last[0] if last else "batch probe failed")[:200]
                 return [], rejected, meta
             results, skipped = _map_output(text, allowed, validated)
+            for item in results:
+                item.engine_version = self.version
             rejected.extend(skipped)
             meta["rejected"] = len(rejected)
             meta["records"] = len(results)

@@ -1010,6 +1010,29 @@ def http_rows(scan, include_security_headers=True, include_redirect_detail=True,
     head_status = http.get("head_status")
     if head_status is not None:
         rows.append(("field", f"{G['request']} HEAD status", status_text(head_status)))
+    for record in (http.get("engines") or [])[:4]:
+        if not isinstance(record, dict):
+            continue
+        state = (
+            f"HTTP {record.get('status')}" if record.get("status") is not None
+            else str(record.get("reason") or "no response").replace("_", " ")
+        )
+        parts = [
+            str(record.get("engine") or "engine"),
+            str(record.get("version") or "version unknown"),
+            str(record.get("role") or "request").replace("_", " "),
+            state,
+        ]
+        if record.get("peer_verified") is False:
+            parts.append("peer address not asserted")
+        rows.append(("field", f"{G['tech']} Engine", " · ".join(parts)))
+    api_engine = http.get("api_engine") or {}
+    if api_engine.get("engine"):
+        rows.append(("field", f"{G['request']} API engine", (
+            f"{api_engine.get('engine')} {api_engine.get('version') or ''} · "
+            f"HTTP {api_engine.get('status')} · "
+            f"{'JSON' if api_engine.get('content_type') else 'no content type'}"
+        ).strip()))
     if include_redirect_detail:
         rows.extend(redirect_detail(scan))
     errors = [str(item) for item in (http.get("errors") or []) if present(item)]

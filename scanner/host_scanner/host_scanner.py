@@ -1134,72 +1134,38 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
     result["tested_url"] = f"https://{host}{path}"
     result["request_method"] = "GET"
 
-    from security.ssrf import pinned_fetch
+    from intelligence.http_engines.host_adapter import (
+        fetch_scheme as engine_fetch_scheme,
+        probe_api as engine_probe_api,
+        probe_method as engine_probe_method,
+    )
     schemes_data = {}
+    engine_rows = []
 
     async def _fetch_scheme(scheme):
-        """Fetch one scheme, keeping its real hop trace and its own error."""
+        """Fetch one scheme with curl, keeping its real hop trace and error."""
         start_url = f"{scheme}://{host}{path}"
-        trace = []
-        fetch_timings = {}
         try:
-            start = time.time()
-            try:
-                supports_timings = "timings" in inspect.signature(pinned_fetch).parameters
-            except (TypeError, ValueError):
-                supports_timings = False
-            kwargs = {
-                "timeout": Config.RESP_TIMEOUT,
-                "max_redirects": Config.MAX_REDIRECTS,
-                "trace": trace,
-            }
-            if supports_timings:
-                kwargs["timings"] = fetch_timings
-            r, chain, err = await pinned_fetch(start_url, **kwargs)
-            elapsed = int((time.time() - start) * 1000)
-            if err:
-                return {
-                    "error": f"{scheme}: {err}",
-                    "failure": err,
-                    "trace": trace,
-                    "chain": chain or [start_url],
-                    "final_url": (chain or [start_url])[-1],
-                    "status": None,
-                    "timings": fetch_timings,
-                }
-            return {
-                "status": r.status_code,
-                "final_url": str(r.url),
-                "chain": chain,
-                "trace": trace,
-                "headers": dict(r.headers),
-                "content_type": r.headers.get("content-type"),
-                "content_length": r.headers.get("content-length"),
-                "bytes": len(
-                    getattr(r, "content", None)
-                    or (getattr(r, "text", "") or "").encode(
-                        "utf-8", errors="replace"
-                    )
-                ),
-                "elapsed": elapsed,
-                "server": r.headers.get("server"),
-                "text": r.text[:20000] if (r.headers.get("content-type", "").startswith("text")) else "",
-                "error": None,
-                "failure": None,
-                "timings": fetch_timings,
-            }
+            data = await engine_fetch_scheme(
+                scheme, host, path,
+                timeout=Config.RESP_TIMEOUT,
+                max_redirects=Config.MAX_REDIRECTS,
+            )
         except asyncio.CancelledError:
             raise
         except Exception as e:
             return {
                 "error": f"{scheme}: {str(e)[:120]}",
                 "failure": str(e)[:120],
-                "trace": trace,
+                "trace": [],
                 "chain": [start_url],
                 "final_url": start_url,
                 "status": None,
-                "timings": fetch_timings,
+                "timings": {},
             }
+        if data.get("engine_record"):
+            engine_rows.append(data["engine_record"])
+        return data
 
     # HTTPS and HTTP are separate endpoints.  Probe both at the same time
     # instead of waiting for one to finish before the other starts.
@@ -1271,7 +1237,7 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
         result["content_bytes"] = primary.get("bytes")
         result["server_header"] = primary.get("server") or result["server_header"]
         result["response_time_ms"] = primary.get("elapsed") or result["response_time_ms"]
-        result["protocol_version"] = primary.get("headers", {}).get("via")  # best-effort
+        result["protocol_version"] = primary.get("http_version")
         # body snippet
         text = primary.get("text") or ""
         # Keep a bounded body sample large enough to mine references without
@@ -1299,8 +1265,11 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
             else:
                 missing.append(sh)
         result["security_headers"] = {"present": present, "missing": missing}
-        # Parse Set-Cookie into the attributes the report presents.
-        result["cookies"] = _parse_set_cookie(h.get("set-cookie"))
+        # Parse Set-Cookie into the attributes the report presents.  curl
+        # keeps only the attributes, never the cookie value.
+        result["cookies"] = (
+            primary.get("cookies") or _parse_set_cookie(h.get("set-cookie"))
+        )
 
         # OPTIONS and HEAD use the same pinned transport as GET.  Both probes
         # are independent, so they run together.
@@ -1308,28 +1277,52 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
 
         async def _probe(method):
             try:
-                resp, _, perr = await pinned_fetch(
-                    f"{primary_scheme}://{host}{path}",
+                return await engine_probe_method(
+                    f"{primary_scheme}://{host}{path}", method,
                     timeout=Config.CONN_TIMEOUT,
-                    max_redirects=Config.MAX_REDIRECTS,
-                    method=method,
                 )
-                return resp, perr
             except asyncio.CancelledError:
                 raise
             except Exception:
-                return None, "probe_failed"
+                return {"status": None, "allowed": None, "engine_record": None}
 
         options_probe, head_probe = await asyncio.gather(
             _probe("OPTIONS"), _probe("HEAD")
         )
-        ro, oerr = options_probe
-        if not oerr and ro:
-            allow = ro.headers.get("allow")
-            if allow:
-                result["supported_methods"] = [m.strip() for m in allow.split(",")]
-        rh, herr = head_probe
-        result["head_status"] = rh.status_code if (rh and not herr) else None
+        if options_probe.get("engine_record"):
+            engine_rows.append(options_probe["engine_record"])
+        if head_probe.get("engine_record"):
+            engine_rows.append(head_probe["engine_record"])
+        allow = options_probe.get("allowed")
+        if allow:
+            result["supported_methods"] = [m.strip() for m in allow.split(",")]
+        result["head_status"] = head_probe.get("status")
+
+        # A JSON endpoint is the one case where HTTPie adds real evidence
+        # (API structure and a second engine's status).  It is recorded as
+        # corroboration and never replaces the curl response.
+        content_type = str(result.get("content_type") or "").lower()
+        if "json" in content_type or path.rstrip("/").endswith(("/api", "/graphql")):
+            try:
+                api_result, api_record = await engine_probe_api(
+                    f"{primary_scheme}://{host}{path}",
+                    timeout=Config.RESP_TIMEOUT,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                api_result, api_record = None, None
+            if api_record:
+                engine_rows.append(api_record)
+            if api_result is not None and api_result.status is not None:
+                result["api_engine"] = {
+                    "engine": api_result.engine,
+                    "version": api_result.engine_version,
+                    "status": api_result.status,
+                    "content_type": api_result.content_type,
+                    "body_sha256": api_result.body_sha256,
+                    "peer_verified": (api_result.extra or {}).get("peer_verified", False),
+                }
 
     # Timings come from the endpoint that actually answered.  TLS facts are
     # collected separately when HTTPS failed, so an expired or mismatched
@@ -1364,6 +1357,15 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
     except Exception as e:
         result["timings"] = {"error": str(e)}
 
+    # Keep one provenance row per request the scan actually made.  A record
+    # names the engine and version, so a report never claims an engine that
+    # was not used.
+    result["engines"] = engine_rows
+    result["transport"] = (
+        "curl (pinned)" if any(
+            row.get("engine") == "curl" for row in engine_rows
+        ) else "not established"
+    )
     # body snippet already set; ensure server tech gets it
     result["observed_at"] = _now()
     return result
