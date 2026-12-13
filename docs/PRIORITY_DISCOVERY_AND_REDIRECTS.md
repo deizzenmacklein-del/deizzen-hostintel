@@ -11,12 +11,13 @@ priority list for every scanned host:
 
 | Target | Priority candidates (in order) |
 | --- | --- |
-| `.co.ke` | `www.<root>`, `captive.<root>` |
+| `.co.ke` | `www.<root>`, `login.<root>`, `captive.<root>` |
 | `.com` | `www.<root>`, `<brand>.ispledger.com` (special), `proxybackup.ispledger.com` |
 
 `<root>` is the registrable domain, so `login.skytrix.co.ke` yields
-`www.skytrix.co.ke` and `captive.skytrix.co.ke`, never a candidate built from
-the full submitted hostname. The full label list still runs after the priority
+`www.skytrix.co.ke`, `login.skytrix.co.ke` is skipped because it is the
+submitted target, and `captive.skytrix.co.ke` is still checked. A candidate is
+never built from the full submitted hostname. The full label list still runs after the priority
 names, and duplicates are removed.
 
 The scanner checks the special `<brand>.ispledger.com` candidate for every

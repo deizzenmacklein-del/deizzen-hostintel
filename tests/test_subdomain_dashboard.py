@@ -61,28 +61,40 @@ def _payload():
     }
 
 
-def test_discovery_dashboard_groups_real_counts_and_priority_evidence():
-    text = design.unstyle(discovery_view.dashboard(_payload()))
-    assert "SUBDOMAIN DISCOVERY" in text
-    assert "CANDIDATES: 5" in text
-    assert "PRIORITY CHECKS: 3" in text
-    assert "QUALIFIED PRIORITY: 1" in text
-    assert "VERIFIED WORKING: 1" in text
-    assert "REQUIRED PRIORITY CHECKS" in text
-    assert "www.skytrix.co.ke" in text
-    assert "login.skytrix.co.ke" in text
-    assert "captive.skytrix.co.ke" in text
-    assert "QUALIFIED PRIORITY HOSTS" in text
-    assert "VERIFIED WORKING: 1" in text
-    assert "DNS ONLY / UNVERIFIED" in text
-    assert "FAILED / UNRESOLVED" in text
-    assert "REJECTED" in text
-    assert "wildcard certificate entry" in text
+def test_discovery_dashboard_summarises_counts_without_a_candidate_report():
+    dashboard = design.unstyle(discovery_view.dashboard(_payload()))
+    assert "SUBDOMAIN DISCOVERY" in dashboard
+    assert "CANDIDATES: 5" in dashboard
+    assert "PRIORITY CHECKS RUN: 3" in dashboard
+    assert "QUALIFIED PRIORITY: 2" in dashboard
+    assert "VERIFIED WORKING: 2" in dashboard
+    assert "REJECTED / NOT WORKING: 2" in dashboard
+    assert "UNVERIFIED / INCONCLUSIVE: 1" in dashboard
+    assert "REJECTED RECORDS: 1" in dashboard
+    # The dashboard is a summary: candidate lists live in category views.
+    assert "www.skytrix.co.ke" not in dashboard
+    assert "REQUIRED PRIORITY CHECKS" not in dashboard
+
+    verified = design.unstyle(discovery_view.category_text(_payload(), "verified"))
+    assert "VERIFIED SUBDOMAINS" in verified
+    assert "www.skytrix.co.ke" in verified
+    priority = design.unstyle(discovery_view.category_text(_payload(), "priority"))
+    assert "QUALIFIED PRIORITY" in priority
+    assert "www.skytrix.co.ke" in priority
+    rejected = design.unstyle(discovery_view.category_text(_payload(), "rejected"))
+    assert "REJECTED / NOT WORKING" in rejected
+    assert "login.skytrix.co.ke" in rejected
+    assert "old.skytrix.co.ke" in rejected
+    inconclusive = design.unstyle(discovery_view.category_text(_payload(), "inconclusive"))
+    assert "UNVERIFIED / INCONCLUSIVE" in inconclusive
+    assert "captive.skytrix.co.ke" in inconclusive
+    report = design.unstyle(discovery_view.full_report(_payload()))
+    assert "wildcard certificate entry" in report
 
 
 def test_candidate_detail_keeps_source_level_and_http_evidence():
     text = design.unstyle(discovery_view.candidate_detail(_payload(), 1))
-    assert "SUBDOMAIN FINDING" in text
+    assert "SUBDOMAIN RESULT" in text
     assert "SOURCE: priority rule" in text
     assert "DISCOVERY LEVEL: 1" in text
     assert "HTTPS STATUS: 200 OK" in text
@@ -97,8 +109,8 @@ def test_full_report_contains_every_group_and_candidate_evidence():
     assert "3. REQUIRED PRIORITY CHECKS" in text
     assert "4. QUALIFIED PRIORITY HOSTS" in text
     assert "5. VERIFIED WORKING SUBDOMAINS" in text
-    assert "6. DNS ONLY / UNVERIFIED" in text
-    assert "7. FAILED / UNRESOLVED" in text
+    assert "6. UNVERIFIED / INCONCLUSIVE" in text
+    assert "7. REJECTED / NOT WORKING" in text
     assert "8. REJECTED" in text
     assert "9. CANDIDATE EVIDENCE" in text
     assert "POWERED BY DEIZZEN 001" in text
@@ -267,10 +279,15 @@ async def test_wildcard_dns_is_not_reported_as_a_verified_subdomain(monkeypatch)
     assert www["wildcard"] is True
     assert www["status"] == sd.UNVERIFIED
     assert www["priority"] is False
-    text = design.unstyle(discovery_view.dashboard({
+    text = design.unstyle(discovery_view.category_text(
+        {"job_id": "SCAN-wild", "discovery": result}, "inconclusive",
+    ))
+    assert "wildcard default · not attributed" in text
+    dashboard = design.unstyle(discovery_view.dashboard({
         "job_id": "SCAN-wild", "discovery": result,
     }))
-    assert "wildcard DNS, not attributed" in text
+    assert "VERIFIED WORKING: 0" in dashboard
+    assert "UNVERIFIED / INCONCLUSIVE: 1" in dashboard
 
 
 class _FakeMessage:
@@ -345,10 +362,12 @@ async def test_run_discovery_stores_one_session_and_sends_overview_then_dashboar
 
     message = update.effective_message
     assert message.edits
-    assert any("HOST INTELLIGENCE REPORT" in text for text, _kw in message.edits)
+    assert any("SUBDOMAIN DISCOVERY OVERVIEW" in design.unstyle(text)
+               for text, _kw in message.edits)
     dashboard = design.unstyle(plain("\n".join(text for text, _kw in message.sent)))
     assert "DISCOVERY DASHBOARD" in dashboard
-    assert "www.skytrix.co.ke" in dashboard
+    assert "www.skytrix.co.ke" not in dashboard
+    assert "CANDIDATES: 1" in dashboard
     jobs = list(list_scans())
     loaded = await load_scan(jobs[-1])
     assert loaded["kind"] == "DISCOVERY"

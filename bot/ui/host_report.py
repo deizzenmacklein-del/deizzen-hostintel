@@ -1641,6 +1641,88 @@ def dns_overview_rows(scan):
     return rows
 
 
+def discovery_overview_text(scan):
+    """The compact target overview shown before the discovery dashboard.
+
+    Subdomain Discovery owns discovery, not host intelligence.  This overview
+    is deliberately smaller than the Host Intelligence Report: hostname, IP,
+    reverse DNS, provider, country, server/technology, HTTP status, SNI and
+    certificate expiry, and redirect behaviour.  A field without real evidence
+    is omitted instead of being filled with a placeholder.
+    """
+    scan = scan or {}
+    http = scan.get("http") or {}
+    ipi = scan.get("ip_intel") or {}
+    st = scan.get("server_tech") or {}
+    host = host_name(scan)
+    lines = [design.BRAND, design.RULE, f"{G['discovery']} SUBDOMAIN DISCOVERY OVERVIEW"]
+    if present(host):
+        lines.append(design.note(f"TARGET {host}"))
+    lines.append("")
+    rows = []
+    if present(host):
+        rows.append(("field", f"{G['host']} Hostname", host))
+    addresses = _addresses(scan)
+    if addresses:
+        rows.append(("field", f"{G['ip']} IP address", ", ".join(addresses)))
+    if present(scan.get("reverse_dns")):
+        rows.append(("field", "🔄 Reverse DNS", scan.get("reverse_dns")))
+    if present(_format_hosting(ipi)):
+        rows.append(("field", f"{G['provider']} Provider", _format_hosting(ipi)))
+    if present(_format_country(ipi.get("country"))):
+        rows.append(("field", f"{G['location']} Country", _format_country(ipi.get("country"))))
+    server_parts = [
+        http.get("server_header"),
+        st.get("server_header"),
+        text_value(st.get("technologies")),
+    ]
+    server = " · ".join(dict.fromkeys(
+        str(value) for value in server_parts if present(value)
+    ))
+    if server:
+        rows.append(("field", f"{G['server']} Server / technology", server))
+    statuses = []
+    if http.get("http_status") is not None:
+        statuses.append(f"HTTP {status_text(http.get('http_status'))}")
+    if http.get("https_status") is not None:
+        statuses.append(f"HTTPS {status_text(http.get('https_status'))}")
+    if statuses:
+        rows.append(("field", f"{G['status']} HTTP status", " · ".join(statuses)))
+    state = certificate_state(scan)
+    if state["state"] != CERT_UNAVAILABLE:
+        if present(scan.get("sni")):
+            rows.append(("field", f"{G['tls']} SNI", scan.get("sni")))
+        if state["not_after"] is not None:
+            expiry = state["not_after"].isoformat()
+            if state["remaining"] is not None and state["state"] != CERT_EXPIRED:
+                expiry += f" · {state['remaining']} days remaining"
+            elif state["state"] == CERT_EXPIRED and state["overdue"] is not None:
+                expiry += f" · expired {state['overdue']} days ago"
+            rows.append(("field", f"{G['expiry']} Certificate expiry", expiry))
+    intel = http.get("redirect") or {}
+    if intel:
+        if intel.get("redirected"):
+            summary = (
+                f"{status_text(intel.get('status'))} → "
+                f"{safe_url(intel.get('destination'))}"
+            )
+            hops = intel.get("redirects")
+            if hops is not None:
+                summary += f" · {hops} redirect{'s' if hops != 1 else ''}"
+            if intel.get("final_status") is not None:
+                summary += f" · final {status_text(intel.get('final_status'))}"
+        elif str(intel.get("completion") or "").upper() in (
+            "FAILED", "LOOP", "LIMIT REACHED", "NOT TESTED", "NO DESTINATION",
+        ):
+            summary = f"FAILED · {intel.get('error') or 'no final response'}"
+        else:
+            summary = "None detected"
+        rows.append(("field", f"{G['redirect']} Redirect", summary))
+    lines.extend(_overview_block(G["domain"], "Target Overview", rows))
+    lines.extend(design.footer())
+    return "\n".join(lines)
+
+
 def overview_text(scan):
     """The concise Host Intelligence Report shown after a scan."""
     scan = scan or {}

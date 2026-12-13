@@ -300,12 +300,78 @@ def classify_host(host, addresses=None, error=None, responded=None):
     return UNAVAILABLE
 
 
-async def validate_candidate(host, probe=None, wildcard=None):
+WILDCARD_RESPONSE = "response"
+WILDCARD_NO_RESPONSE = "no response"
+WILDCARD_UNKNOWN = "unknown"
+
+
+def _response_signature(evidence):
+    """The HTTP facts that distinguish a real vhost from a wildcard default.
+
+    ``None`` means the evidence has no usable signature (a bare success flag or
+    a response without any identifying field), so it can never be used to
+    attribute a wildcard answer to a real host.
+    """
+    if not isinstance(evidence, dict) or not evidence.get("responded"):
+        return None
+    # Only stable transport-level facts are compared.  A title or body can
+    # legitimately echo the requested hostname on a wildcard default page, so
+    # those cannot prove that a candidate is a distinct real service.
+    parts = (
+        evidence.get("scheme"),
+        evidence.get("status"),
+        evidence.get("content_type"),
+        evidence.get("server"),
+    )
+    if all(part in (None, "") for part in parts):
+        return None
+    return tuple(str(part) if part is not None else None for part in parts)
+
+
+async def _wildcard_probe(domain, probe, wildcard):
+    """One HTTP probe of a random label, used to attribute wildcard answers.
+
+    The random name receives exactly the same probe as a candidate.  Its
+    response is the wildcard default: a candidate that answers differently is
+    a real virtual host, while an identical answer is not attributable.
+    """
+    if not wildcard or probe is None or not domain:
+        return WILDCARD_UNKNOWN, None
+    host = wildcard_probe_host(domain)
+    try:
+        evidence = await probe(host)
+    except Exception:
+        return WILDCARD_NO_RESPONSE, None
+    if not isinstance(evidence, dict):
+        return WILDCARD_UNKNOWN, None
+    signature = _response_signature(evidence)
+    if signature is None:
+        return WILDCARD_NO_RESPONSE, None
+    return WILDCARD_RESPONSE, signature
+
+
+def _wildcard_outcome(evidence, state, signature):
+    """True when a wildcard-resolved host returned a distinct real service."""
+    candidate = _response_signature(evidence)
+    if candidate is None:
+        return False
+    if state == WILDCARD_NO_RESPONSE:
+        return True
+    if state == WILDCARD_RESPONSE and signature is not None:
+        return candidate != signature
+    return False
+
+
+async def validate_candidate(host, probe=None, wildcard=None,
+                             wildcard_state=WILDCARD_UNKNOWN,
+                             wildcard_signature=None):
     """Validate one candidate.  ``probe`` is an optional async callable.
 
     A probe may return a bool or a dict of HTTP evidence.  The evidence is
     kept with the candidate so the discovery view can show the real DNS,
-    HTTP/HTTPS and final status instead of a bare status word.
+    HTTP/HTTPS and final status instead of a bare status word.  A wildcard
+    answer is only accepted when the host answered differently from the
+    wildcard default; DNS alone is never enough to promote a candidate.
     """
     addresses, error = await asyncio.to_thread(dns_lookup, host)
     responded = None
@@ -317,7 +383,9 @@ async def validate_candidate(host, probe=None, wildcard=None):
             result = None
         if isinstance(result, dict):
             http_evidence = result
-            responded = bool(result.get("ok"))
+            responded = bool(result.get("ok") or result.get("responded"))
+            if result.get("status") is not None:
+                responded = True
         else:
             responded = bool(result)
             http_evidence = {"responded": responded}
@@ -327,18 +395,26 @@ async def validate_candidate(host, probe=None, wildcard=None):
         wildcard and addresses and (set(addresses) & set(wildcard))
     )
     status = classify_host(host, addresses, error, responded)
+    wildcard_distinct = False
     if wildcard_match:
-        # A wildcard answer means the name is not uniquely attributable.  The
-        # HTTP response is kept as evidence but the candidate is not promoted.
-        status = UNVERIFIED
+        # A wildcard answer means the name is not uniquely attributable unless
+        # its HTTP response differs from the wildcard default.
+        wildcard_distinct = _wildcard_outcome(
+            http_evidence, wildcard_state, wildcard_signature
+        )
+        status = LIVE if wildcard_distinct else UNVERIFIED
     return {
         "host": host,
         "status": status,
         "addresses": addresses,
-        "error": error or ("wildcard DNS" if wildcard_match else None),
+        "error": error or (
+            None if wildcard_distinct else
+            ("wildcard DNS" if wildcard_match else None)
+        ),
         "http": http_evidence,
         "confirmed": status == LIVE,
         "wildcard": wildcard_match,
+        "wildcard_distinct": wildcard_distinct,
         "observed_at": _now(),
     }
 
@@ -385,7 +461,7 @@ def qualifies_as_priority(candidate):
     """
     if str((candidate or {}).get("status") or "").upper() != LIVE:
         return False
-    if (candidate or {}).get("wildcard"):
+    if (candidate or {}).get("wildcard") and not (candidate or {}).get("wildcard_distinct"):
         return False
     if not (candidate or {}).get("addresses"):
         return False
@@ -594,7 +670,7 @@ async def _emit_progress(progress, percent, stage):
 
 
 async def _validate_candidates(candidates, probe, wildcard, cancel_check=None,
-                               concurrency=None):
+                               concurrency=None, domain=None):
     """Validate candidates in bounded batches and stop cleanly when asked.
 
     A cancellation leaves unfinished names as ``UNVERIFIED`` with an explicit
@@ -608,6 +684,15 @@ async def _validate_candidates(candidates, probe, wildcard, cancel_check=None,
     except (TypeError, ValueError):
         limit = 5
     limit = max(1, min(limit, 20))
+    wildcard_state, wildcard_signature = await _wildcard_probe(
+        domain or hosts[0], probe, wildcard,
+    )
+    extra = {}
+    if wildcard_state != WILDCARD_UNKNOWN or wildcard_signature is not None:
+        extra = {
+            "wildcard_state": wildcard_state,
+            "wildcard_signature": wildcard_signature,
+        }
     results = []
     cancelled = False
     for index in range(0, len(hosts), limit):
@@ -616,7 +701,8 @@ async def _validate_candidates(candidates, probe, wildcard, cancel_check=None,
             break
         batch = hosts[index:index + limit]
         results.extend(await asyncio.gather(*(
-            validate_candidate(host, probe, wildcard=wildcard) for host in batch
+            validate_candidate(host, probe, wildcard=wildcard, **extra)
+            for host in batch
         )))
     if len(results) < len(hosts):
         cancelled = True
@@ -649,7 +735,7 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
     domain = normalise_host(domain)
     observed_at = _now()
     root = registrable_domain(domain)
-    await _emit_progress(progress, 20, "collecting candidates")
+    await _emit_progress(progress, 20, "collecting discovery candidates")
     raw_crt = await crtsh_subdomains(domain)
     # The resolver loop is blocking; keep it off the event loop.
     dnsbf = await asyncio.to_thread(dns_bruteforce_subdomains, domain)
@@ -726,17 +812,17 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
         if record is not None:
             special_evidence.append({"host": item["host"], "source": "discovery source"})
 
-    await _emit_progress(progress, 45, "validating candidates")
+    await _emit_progress(progress, 45, "checking DNS and HTTP(S)")
     results, cancelled = await _validate_candidates(
         candidates, probe, wildcard, cancel_check=cancel_check,
-        concurrency=concurrency,
+        concurrency=concurrency, domain=domain,
     )
     for item in results:
         candidate = candidates[item["host"]]
         candidate.update(item)
         if not candidate.get("sources"):
             _merge_source(candidate, SOURCE_PATTERN, observed_at)
-    await _emit_progress(progress, 75, "preparing discovery results")
+    await _emit_progress(progress, 75, "classifying candidates")
 
     result = {
         "domain": domain,
@@ -790,6 +876,7 @@ async def discover_working_subdomains(domain, labels=None, probe=None):
     wildcard = await asyncio.to_thread(wildcard_addresses, domain)
     result["wildcard"] = bool(wildcard)
     result["wildcard_addresses"] = wildcard
+    wildcard_state, wildcard_signature = await _wildcard_probe(domain, probe, wildcard)
     priority = priority_candidates(domain)
     result["special_candidates"] = [item["host"] for item in priority if item["special"]]
     candidates = {}
@@ -810,8 +897,14 @@ async def discover_working_subdomains(domain, labels=None, probe=None):
         return result
     for candidate in candidates.values():
         _merge_source(candidate, candidate.get("source") or SOURCE_PATTERN, observed_at)
+    extra = {}
+    if wildcard_state != WILDCARD_UNKNOWN or wildcard_signature is not None:
+        extra = {
+            "wildcard_state": wildcard_state,
+            "wildcard_signature": wildcard_signature,
+        }
     results = await asyncio.gather(*(
-        validate_candidate(candidate["host"], probe, wildcard=wildcard)
+        validate_candidate(candidate["host"], probe, wildcard=wildcard, **extra)
         for candidate in candidates.values()
     ))
     for candidate in candidates.values():
@@ -845,7 +938,10 @@ def _summarise(result):
         "priority": len(result["priority"]),
         "verified": len(result["confirmed"]),
         "unverified": len(result["unverified"]),
-        "failed": len(result["unresolved"]) + len(result["unavailable"]),
+        # Only a real DNS negative answer is a rejection.  A resolver failure
+        # or timeout is inconclusive, never proof that a name does not exist.
+        "failed": len(result["unresolved"]),
+        "inconclusive": len(result["unavailable"]),
         "rejected": len(result["rejected"]),
     }
     return result
@@ -855,9 +951,16 @@ async def probe_candidates(result, probe, limit=20, cancel_check=None):
     """Probe resolving candidates and promote the ones that answer to LIVE.
 
     The limit keeps the existing scan limits: names beyond it stay UNVERIFIED
-    rather than being reported as live.  A cancellation stops the batch and
-    leaves the untested names unverified.
+    rather than being reported as live.  A wildcard name is probed too, but is
+    promoted only when it answers differently from the wildcard default.  A
+    cancellation stops the batch and leaves the untested names unverified.
     """
+    wildcard = result.get("wildcard_addresses") or []
+    if not result.get("candidates"):
+        return _summarise(result)
+    wildcard_state, wildcard_signature = await _wildcard_probe(
+        result.get("domain"), probe, wildcard,
+    )
     probed = 0
     cancelled = False
     for candidate in result.get("candidates", []):
@@ -867,8 +970,6 @@ async def probe_candidates(result, probe, limit=20, cancel_check=None):
         if probed >= limit:
             break
         if candidate.get("status") != UNVERIFIED or not candidate.get("addresses"):
-            continue
-        if candidate.get("wildcard"):
             continue
         probed += 1
         try:
@@ -883,9 +984,18 @@ async def probe_candidates(result, probe, limit=20, cancel_check=None):
         else:
             responded = bool(evidence)
             candidate["http"] = {"responded": responded}
-        if responded:
-            candidate["status"] = LIVE
-            candidate["confirmed"] = True
+        if not responded:
+            continue
+        if candidate.get("wildcard"):
+            distinct = _wildcard_outcome(
+                candidate["http"], wildcard_state, wildcard_signature,
+            )
+            candidate["wildcard_distinct"] = distinct
+            if not distinct:
+                continue
+            candidate["error"] = None
+        candidate["status"] = LIVE
+        candidate["confirmed"] = True
     if cancelled:
         result["cancelled"] = True
     return _summarise(result)

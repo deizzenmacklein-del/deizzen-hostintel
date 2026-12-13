@@ -21,7 +21,7 @@ Status legend: DONE / PARTIAL / NOT IMPLEMENTED.
 - Redirect intelligence: DONE (HTTP/HTTPS hop trace, 301/302/303/307/308, loops, limits, failures, sanitised destinations)
 - SNI Analyzer: DONE (real TLS; expanded cert parsing, ALPN, endpoints, controlled comparisons; moved out of the primary menu in favour of the Image Scanner placeholder)
 - WebSocket Tester: DONE (real handshake)
-- Subdomain Discovery: DONE (domain-first entry, initial host overview, dashboard, certificate transparency/DNS/page sources, wildcard-aware validation, root exclusion, candidate pagination, progress/cancellation, numbered findings, bounded individual/all-verified inspection with a combined report, PDF/TXT exports, recursive discovery)
+- Subdomain Discovery: DONE (domain-first entry, compact target overview, certificate transparency/DNS/page sources, wildcard-aware validation that distinguishes a real vhost from the wildcard default, root exclusion, verified/priority/rejected/inconclusive categories, candidate pagination, progress/cancellation, compact candidate evidence, explicit Host Scanner handoff, bounded all-verified inspection with a combined report, PDF/TXT exports, recursive discovery; see docs/SUBDOMAIN_DISCOVERY.md)
 - Host Registry attribution: DONE (submitting Telegram ID, username, source and timestamp preserved on the first submission; migration keeps existing records)
 - Multi-source intelligence: PARTIAL (DNS, ip-api, RDAP, crt.sh, optional paid providers; adapter framework present)
 - Registry: DONE (core)
