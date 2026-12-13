@@ -379,7 +379,11 @@ def redirect_detail(scan):
     """Per-hop redirect evidence for both HTTP and HTTPS probes."""
     evidence = ((scan or {}).get("http") or {}).get("redirects") or {}
     rows = []
-    if evidence:
+    if any(
+        (evidence.get(scheme) or {}).get("redirected")
+        or (evidence.get(scheme) or {}).get("error")
+        for scheme in ("https", "http")
+    ):
         rows.append(("field", f"{G['redirect']} Redirect evidence", "per-hop trace"))
     for scheme in ("https", "http"):
         data = evidence.get(scheme) or {}
@@ -452,7 +456,7 @@ def _ptr_rows(dns):
     return rows
 
 
-def dns_rows(scan):
+def dns_rows(scan, include_dnssec=True):
     scan = scan or {}
     dns = scan.get("dns") or {}
     if is_ip_target(scan):
@@ -470,12 +474,23 @@ def dns_rows(scan):
     if not isinstance(dns, dict) or not dns:
         return [("note", "", "DNS was not assessed in this scan.")], False
 
+    dns_error = str(dns.get("error") or "").strip()
+    record_types = ("A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA")
+    observed_types = [rtype for rtype in record_types if rtype in dns]
+    if dns_error and not observed_types:
+        # A failed resolver is not an empty answer.  Never report it as
+        # "no records", which would turn an incomplete check into a negative
+        # finding.
+        return [("field", f"{G['failed']} DNS lookup", f"FAILED · {dns_error}")], True
+
     rows = []
     has_values = False
     missing = []
     failed = []
     nxdomain = []
     not_performed = []
+    if dns_error:
+        rows.append(("field", f"{G['warning']} DNS lookup", f"PARTIAL · {dns_error}"))
     for rtype in ("A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA"):
         if rtype not in dns:
             not_performed.append(rtype)
@@ -510,7 +525,7 @@ def dns_rows(scan):
     if failed:
         rows.append(("field", f"{G['warning']} Failed queries",
                      ", ".join(f"{rtype} ({error})" for rtype, error in failed)))
-    if not has_values and not nxdomain and not failed:
+    if not has_values and not nxdomain and not failed and not dns_error:
         rows.append(("note", "", "The resolver returned no records for this name."))
 
     rows.append(("field", f"{G['domain']} DNS resolver", "System default resolver"))
@@ -520,7 +535,7 @@ def dns_rows(scan):
     if present(registration.get("registered_at")):
         rows.append(("field", f"{G['expiry']} Registered", registration.get("registered_at")))
     ds = dns.get("dnssec") or scan.get("dnssec") or {}
-    if ds:
+    if ds and include_dnssec:
         word, mark = dnssec_state(ds)
         rows.append(("field", f"{G['dnssec']} DNSSEC", _status_mark(mark, word)))
     rc = dns.get("resolver_comparison") or {}
@@ -531,7 +546,7 @@ def dns_rows(scan):
         elif comparison == "INCONCLUSIVE":
             comparison = f"{G['inconclusive']} INCONCLUSIVE"
         rows.append(("field", f"{G['info']} Resolver comparison", comparison))
-    return rows, bool(has_values or nxdomain or failed or missing)
+    return rows, bool(has_values or nxdomain or failed or missing or dns_error)
 
 
 # ---------------------------------------------------------------------------
@@ -619,7 +634,10 @@ def dnssec_rows(scan):
     if word in ("SIGNED BUT VALIDATION FAILED", "INCONCLUSIVE", "UNABLE TO VERIFY"):
         for error in (ds.get("local_errors") or [])[:3]:
             rows.append(("field", f"{G['warning']} Validation issue", error))
-    rows.append(("note", "", "An AD flag is reported by the resolver; only a local chain check proves validation."))
+    if word == "SIGNED AND VALIDATED":
+        rows.append(("note", "", "A resolver AD flag alone is not proof; this result was verified locally."))
+    elif ad_label and "REPORTED VALIDATION" in ad_label.upper():
+        rows.append(("note", "", "The resolver AD flag is not local chain validation."))
     return rows, True
 
 
@@ -840,7 +858,8 @@ def tls_rows(scan):
     http = scan.get("http") or {}
     established = bool(
         scan.get("tls_version") or scan.get("cert_not_after")
-        or scan.get("certificate_status") or http.get("https_status") is not None
+        or scan.get("certificate_status") or scan.get("certificate_error")
+        or http.get("https_status") is not None
     )
     if not established:
         return [("note", "", "No TLS handshake was established for this host.")], False
@@ -850,7 +869,10 @@ def tls_rows(scan):
     verification = str(scan.get("tls_verification") or scan.get("trust_status") or "").upper()
     if state["state"] == CERT_HOSTNAME_MISMATCH:
         rows.append(("field", f"{G['security']} Hostname verification", f"{G['failed']} MISMATCH"))
-    elif state["state"] == CERT_VALID or "VERIFIED" in verification:
+    elif state["state"] == CERT_VALID and (
+        not verification or verification == "VERIFIED"
+        or verification.startswith("TLS VERIFIED")
+    ):
         rows.append(("field", f"{G['security']} Hostname verification", f"{G['verified']} VERIFIED"))
     else:
         rows.append(("field", f"{G['security']} Hostname verification", f"{G['inconclusive']} UNABLE TO VERIFY"))
@@ -1315,7 +1337,7 @@ def section_definitions(scan, full=False):
             })
 
     add("summary", G["host"], "HOST & DOMAIN SUMMARY", _summary_rows(scan), True)
-    dns_data, dns_ok = dns_rows(scan)
+    dns_data, dns_ok = dns_rows(scan, include_dnssec=not full)
     add("dns", G["dns"], "DNS & DOMAIN DETAILS", dns_data, dns_ok)
     dnssec_data, dnssec_ok = dnssec_rows(scan)
     add("dnssec", G["dnssec"], "DNSSEC", dnssec_data, dnssec_ok)

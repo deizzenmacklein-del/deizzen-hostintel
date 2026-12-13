@@ -11,8 +11,14 @@ from bot.ui.host_report import (
     full_report_text,
     get_section,
     render_section,
+    section_definitions,
+    tls_rows,
 )
-from scanner.host_scanner.host_scanner import _parse_set_cookie, format_host_report
+from scanner.host_scanner.host_scanner import (
+    _certificate_status,
+    _parse_set_cookie,
+    format_host_report,
+)
 
 SUBVIEWS = {
     "dns": "🧭",
@@ -220,6 +226,16 @@ def test_dns_only_shows_real_records_and_explains_empty_ones():
     assert "SOA: UNKNOWN" not in text
 
 
+def test_dns_top_level_resolver_failure_is_not_an_empty_answer():
+    text = design.unstyle(section_text(
+        _scan(dns={"error": "SERVFAIL", "observed_at": "2026-12-13T00:00:00Z"}),
+        "dns",
+    ))
+    assert "FAILED · SERVFAIL" in text
+    assert "No record returned" not in text
+    assert "Not queried" not in text
+
+
 def test_dns_distinguishes_nxdomain_failure_and_not_performed():
     nx = _scan(dns={
         "A": {"values": [], "error": "NXDOMAIN"},
@@ -303,6 +319,43 @@ def test_certificate_states_are_distinct(extra, state, fragment):
     if state == "VALID":
         assert "HOSTNAME VERIFICATION: ✅ VERIFIED" in text
         assert "SNI: example.com" in text
+
+
+def test_untrusted_certificate_is_reported_without_a_verified_badge():
+    scan = {
+        "host": "self-signed.example",
+        "certificate_error": "[SSL: CERTIFICATE_VERIFY_FAILED] self-signed certificate",
+        "http": {"https_status": None, "http_status": None, "errors": []},
+    }
+    rows, available = tls_rows(scan)
+    text = design.unstyle(render_section({"emoji": "🔐", "title": "TLS", "rows": rows}))
+    assert available is True
+    assert "INVALID OR UNTRUSTED" in text
+    assert "✅ VERIFIED" not in text
+    assert "No TLS handshake" not in text
+
+    expired = _scan(
+        certificate_status="CERTIFICATE EXPIRED",
+        tls_verification="TLS UNVERIFIED",
+        certificate_error="certificate has expired",
+    )
+    expired_text = design.unstyle(section_text(expired, "tls"))
+    assert "EXPIRED" in expired_text
+    assert "HOSTNAME VERIFICATION: ❔ UNABLE TO VERIFY" in expired_text
+    assert "✅ VERIFIED" not in expired_text
+
+
+def test_certificate_status_names_the_specific_verification_failure():
+    details = {
+        "cert_not_before": "Jan 01 00:00:00 2020 GMT",
+        "cert_not_after": "Jan 02 00:00:00 2020 GMT",
+        "hostname_ok": True,
+    }
+    assert _certificate_status(details, "certificate has expired") == "CERTIFICATE EXPIRED"
+    details["cert_not_after"] = "Jan 02 00:00:00 2099 GMT"
+    assert _certificate_status(details, "self-signed certificate") == "CERTIFICATE INVALID"
+    details["hostname_ok"] = False
+    assert _certificate_status(details, "Hostname mismatch") == "CERTIFICATE HOSTNAME MISMATCH"
 
 
 def test_certificate_unavailable_and_unable_to_verify_are_not_called_valid():
@@ -448,6 +501,16 @@ def test_partial_scan_has_no_unknown_placeholder_and_renders_safely():
     markup = render(section_text(scan, "tls"))
     assert "No TLS handshake" in markup
     assert "<script>" not in render(exec_summary({"host": "<script>x</script>"}))
+
+
+def test_full_report_does_not_repeat_the_dnssec_section_inside_dns():
+    full_sections = {item["key"]: item for item in section_definitions(_scan(), full=True)}
+    dns_labels = [label for _kind, label, _value in full_sections["dns"]["rows"]]
+    assert not any("DNSSEC" in label.upper() for label in dns_labels)
+
+    submenu_sections = {item["key"]: item for item in section_definitions(_scan(), full=False)}
+    submenu_labels = [label for _kind, label, _value in submenu_sections["dns"]["rows"]]
+    assert any("DNSSEC" in label.upper() for label in submenu_labels)
 
 
 def test_full_report_and_pdf_share_the_section_order():

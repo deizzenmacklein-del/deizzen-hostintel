@@ -104,6 +104,147 @@ def _classify_ip(ip):
     return classify_ip(ip)
 
 
+def _certificate_time_text(value):
+    """An X.509-style UTC timestamp for the report parser."""
+    return value.astimezone(timezone.utc).strftime("%b %d %H:%M:%S %Y GMT")
+
+
+def _certificate_details(der, host):
+    """Read real certificate facts without trusting the peer.
+
+    Used only after a verified handshake failed, so the report can name the
+    actual reason (expired, mismatch, untrusted) instead of saying no TLS
+    handshake happened.  Nothing is fetched over this connection.
+    """
+    from cryptography import x509
+    from cryptography.x509.oid import NameOID
+
+    cert = x509.load_der_x509_certificate(der)
+    not_before = getattr(cert, "not_valid_before_utc", None)
+    if not_before is None:
+        not_before = cert.not_valid_before.replace(tzinfo=timezone.utc)
+    not_after = getattr(cert, "not_valid_after_utc", None)
+    if not_after is None:
+        not_after = cert.not_valid_after.replace(tzinfo=timezone.utc)
+
+    def _names(name, oid):
+        try:
+            return [attr.value for attr in name.get_attributes_for_oid(oid)]
+        except Exception:
+            return []
+
+    subject_cn = _names(cert.subject, NameOID.COMMON_NAME)
+    issuer = _names(cert.issuer, NameOID.ORGANIZATION_NAME)
+    issuer.extend(_names(cert.issuer, NameOID.COMMON_NAME))
+    sans = []
+    try:
+        extension = cert.extensions.get_extension_for_class(
+            x509.SubjectAlternativeName
+        )
+        sans = extension.value.get_values_for_type(x509.DNSName)
+    except x509.ExtensionNotFound:
+        pass
+    except Exception:
+        pass
+
+    hostname_ok = None
+    if not _is_ip_literal(host):
+        certificate = {
+            "subject": tuple((("commonName", name),) for name in subject_cn),
+            "subjectAltName": tuple(("DNS", name) for name in sans),
+        }
+        try:
+            ssl.match_hostname(certificate, host)
+            hostname_ok = True
+        except Exception:
+            hostname_ok = False
+
+    return {
+        "cert_not_before": _certificate_time_text(not_before),
+        "cert_not_after": _certificate_time_text(not_after),
+        "cert_remaining_days": int(
+            (not_after - datetime.now(timezone.utc)).total_seconds() // 86400
+        ),
+        "cert_issuer": ", ".join(issuer) or None,
+        "cert_subject": ", ".join(subject_cn) or None,
+        "cert_san": sans,
+        "hostname_ok": hostname_ok,
+    }
+
+
+def _certificate_status(details, verify_error):
+    """The specific certificate state behind a failed verification."""
+    now = datetime.now(timezone.utc)
+    not_before = None
+    not_after = None
+    try:
+        not_before = datetime.strptime(
+            details.get("cert_not_before") or "", "%b %d %H:%M:%S %Y GMT"
+        ).replace(tzinfo=timezone.utc)
+    except Exception:
+        pass
+    try:
+        not_after = datetime.strptime(
+            details.get("cert_not_after") or "", "%b %d %H:%M:%S %Y GMT"
+        ).replace(tzinfo=timezone.utc)
+    except Exception:
+        pass
+    text = str(verify_error or "").upper()
+    if not_after is not None and not_after < now:
+        return "CERTIFICATE EXPIRED"
+    if not_before is not None and not_before > now:
+        return "CERTIFICATE NOT YET VALID"
+    if details.get("hostname_ok") is False:
+        return "CERTIFICATE HOSTNAME MISMATCH"
+    if "EXPIRED" in text:
+        return "CERTIFICATE EXPIRED"
+    if "NOT YET" in text:
+        return "CERTIFICATE NOT YET VALID"
+    if "HOSTNAME" in text or "MISMATCH" in text:
+        return "CERTIFICATE HOSTNAME MISMATCH"
+    return "CERTIFICATE INVALID"
+
+
+def _capture_unverified_certificate(host, ip, port, timings, verify_error):
+    """Collect certificate facts after a verified handshake was refused."""
+    started = time.time()
+    sock = None
+    ssock = None
+    timings["certificate_error"] = str(
+        verify_error or "certificate verification failed"
+    )[:300]
+    try:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        sock = socket.create_connection((ip, port), timeout=Config.CONN_TIMEOUT)
+        ssock = ctx.wrap_socket(
+            sock, server_hostname=None if _is_ip_literal(host) else host
+        )
+        timings["tls_ms"] = int((time.time() - started) * 1000)
+        timings["tls_version"] = ssock.version()
+        try:
+            cipher = ssock.cipher()
+            timings["cipher"] = cipher[0] if cipher else None
+        except Exception:
+            pass
+        der = ssock.getpeercert(binary_form=True)
+        if der:
+            details = _certificate_details(der, host)
+            timings.update(details)
+            timings["certificate_status"] = _certificate_status(details, verify_error)
+            timings["tls_verification"] = "TLS UNVERIFIED"
+    except Exception as exc:
+        if not timings.get("certificate_error"):
+            timings["certificate_error"] = str(exc)[:300]
+    finally:
+        for obj in (ssock, sock):
+            try:
+                obj.close()
+            except Exception:
+                pass
+
+
 def _measure_connection(host, port, scheme):
     """Best-effort granular timing probe. Returns dict of ms values."""
     timings = {
@@ -112,6 +253,7 @@ def _measure_connection(host, port, scheme):
         "cert_not_before": None, "cert_not_after": None,
         "cert_issuer": None, "cert_subject": None, "cert_san": [],
         "cert_remaining_days": None,
+        "certificate_error": None, "tls_verification": None,
     }
     try:
         t0 = time.time()
@@ -124,8 +266,21 @@ def _measure_connection(host, port, scheme):
         if scheme == "https":
             t2 = time.time()
             ctx = ssl.create_default_context()  # verify cert + hostname
-            ssock = ctx.wrap_socket(sock, server_hostname=host)
+            try:
+                ssock = ctx.wrap_socket(sock, server_hostname=host)
+            except ssl.SSLCertVerificationError as verify_error:
+                # The verified endpoint refused the certificate.  Read the
+                # certificate facts over a separate, explicitly unverified
+                # connection so the report can say why; never use it for data.
+                _capture_unverified_certificate(host, ip, port, timings, verify_error)
+                timings["error"] = str(verify_error)
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+                return timings
             timings["tls_ms"] = int((time.time() - t2) * 1000)
+            timings["tls_verification"] = "TLS VERIFIED"
             # The verified handshake already proves the certificate.  Keep the
             # real protocol and certificate facts instead of discarding them.
             try:
@@ -386,7 +541,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
         for key in (
             "tls_version", "certificate_status", "cert_issuer", "cert_not_after",
             "cert_not_before", "cert_subject", "cert_san", "cert_remaining_days",
-            "cipher",
+            "cipher", "certificate_error", "tls_verification",
         ):
             if http_result.get(key):
                 result[key] = http_result[key]
@@ -395,6 +550,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
         if host and not _is_ip_literal(host) and (
             http_result.get("https_status") is not None
             or http_result.get("tls_version")
+            or http_result.get("certificate_error")
         ):
             result["sni"] = host
     result["coverage"]["http"] = "COMPLETED" if http_result and not (http_result.get("errors")) else "PARTIALLY COMPLETED"
@@ -965,22 +1121,35 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
         rh, herr = head_probe
         result["head_status"] = rh.status_code if (rh and not herr) else None
 
-    # timings: measure connection for primary
-    scheme_for_timing = "https" if https_data else "http"
+    # Timings come from the endpoint that actually answered.  TLS facts are
+    # collected separately when HTTPS failed, so an expired or mismatched
+    # certificate is still reported as that specific state.
+    scheme_for_timing = "https" if (
+        https_data or str(result.get("tested_url") or "").startswith("https://")
+    ) else "http"
     port = 443 if scheme_for_timing == "https" else 80
+    certificate_fields = (
+        "tls_version", "cipher", "certificate_status", "cert_issuer",
+        "cert_not_after", "cert_not_before", "cert_subject", "cert_san",
+        "cert_remaining_days", "certificate_error", "tls_verification",
+    )
     try:
         t = await asyncio.to_thread(_measure_connection, host, port, scheme_for_timing)
         result["timings"] = t
         primary_timings = (https_data or http_data or {}).get("timings") or {}
         if primary_timings.get("ttfb_ms") is not None:
             result["timings"]["ttfb_ms"] = primary_timings["ttfb_ms"]
-        for key in (
-            "tls_version", "cipher", "certificate_status", "cert_issuer",
-            "cert_not_after", "cert_not_before", "cert_subject", "cert_san",
-            "cert_remaining_days",
-        ):
+        for key in certificate_fields:
             if t.get(key):
                 result[key] = t[key]
+        if (
+            https_data is None and scheme_for_timing != "https"
+            and not _is_ip_literal(host)
+        ):
+            tls_t = await asyncio.to_thread(_measure_connection, host, 443, "https")
+            for key in certificate_fields:
+                if tls_t.get(key):
+                    result[key] = tls_t[key]
     except Exception as e:
         result["timings"] = {"error": str(e)}
 

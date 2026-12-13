@@ -65,6 +65,18 @@ def test_not_enabled_when_no_key_and_no_ds():
     assert result["status"] == dn.STATUS_NOT_ENABLED
 
 
+def test_root_anchor_unavailable_is_not_unsigned():
+    result = dn.classify_dnssec({
+        "hostname": "example.com",
+        "dnskey_count": 0,
+        "ds_count": 0,
+        "local_validation": "INCOMPLETE",
+        "local_errors": ["root DNSKEY not available (SERVFAIL)"],
+    })
+    assert result["status"] == dn.STATUS_INDETERMINATE
+    assert "trust anchor" in result["reason"]
+
+
 def test_missing_ds_means_signed_but_not_validated():
     result = dn.classify_dnssec({
         "hostname": "island.example",
@@ -166,6 +178,36 @@ def test_every_status_is_in_the_public_list():
         "DNSSEC UNSUPPORTED",
         "DNS LOOKUP FAILED",
     }
+
+
+def test_root_unavailable_still_collects_zone_evidence(monkeypatch):
+    def fake_query(resolver, name, rtype):
+        text = str(name)
+        if rtype == "DNSKEY" and text == ".":
+            return {
+                "name": text, "type": rtype, "rrsets": [], "sigs": [],
+                "nsec": False, "nsec3": False, "ad": False,
+                "error": "SERVFAIL", "detail": None,
+            }
+        if text in ("com.", "example.com.") and rtype in ("DS", "DNSKEY"):
+            return {
+                "name": text, "type": rtype, "rrsets": [[None]], "sigs": [],
+                "nsec": False, "nsec3": False, "ad": False,
+                "error": None, "detail": None,
+            }
+        return {
+            "name": text, "type": rtype, "rrsets": [], "sigs": [],
+            "nsec": False, "nsec3": False, "ad": False,
+            "error": "NO_ANSWER", "detail": None,
+        }
+
+    monkeypatch.setattr(dn, "_query", fake_query)
+    result = dn._local_chain("example.com.", object())
+    assert result["local_validation"] == "INCOMPLETE"
+    assert "root DNSKEY" in result["errors"][0]
+    assert result["dnskey_count"] == 1
+    assert result["ds_count"] == 1
+    assert result["signed_zone"] == "example.com."
 
 
 # --- signature cryptography -------------------------------------------------
