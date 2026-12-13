@@ -1,6 +1,8 @@
 """Keyboards for interactive scan result navigation."""
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot.keyboards.user_kb import nav_row
+
 
 def _file_rows(job_id):
     return [
@@ -18,7 +20,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False):
             ],
             [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
             _file_rows(job_id),
-            [InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")],
+            nav_row("user:host_scanner"),
         ]
         if cancellable:
             rows.append([InlineKeyboardButton("❌ Cancel Scan", callback_data=f"scan_cancel:{job_id}:port")])
@@ -31,7 +33,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False):
             ],
             [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
             _file_rows(job_id),
-            [InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")],
+            nav_row("user:usermenu"),
         ]
         return InlineKeyboardMarkup(rows)
     if kind == "WS_TEST":
@@ -42,7 +44,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False):
             ],
             [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
             _file_rows(job_id),
-            [InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")],
+            nav_row("user:usermenu"),
         ]
         return InlineKeyboardMarkup(rows)
     rows = [
@@ -73,7 +75,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False):
         [InlineKeyboardButton("🔄 Rescan", callback_data=f"scanview:{job_id}:rescan")],
         [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
         _file_rows(job_id),
-        [InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")],
+        nav_row("user:host_scanner"),
     ]
     if cancellable:
         rows.append([InlineKeyboardButton("❌ Cancel Scan", callback_data=f"scan_cancel:{job_id}:host")])
@@ -92,8 +94,5 @@ def section_nav(job_id, section, page=1, total=1):
     if nav:
         rows.append(nav)
     rows.append([InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")])
-    rows.append([
-        InlineKeyboardButton("⬅️ Back to Sections", callback_data=f"scanview:{job_id}:menu"),
-        InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu"),
-    ])
+    rows.append(nav_row(f"scanview:{job_id}:menu"))
     return InlineKeyboardMarkup(rows)

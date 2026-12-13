@@ -343,4 +343,191 @@ async def test_category_callback_opens_the_selected_list(monkeypatch):
         button.callback_data
         for row in kwargs["reply_markup"].inline_keyboard for button in row
     ]
-    assert any(":inspect:2:rejected:1" in value for value in callbacks)
+    # Rejected names are evidence, not selectable working hosts.
+    assert not any(":inspect:2:rejected:1" in value for value in callbacks)
+    assert not any(":scan:2" in value for value in callbacks)
+    assert any(value.startswith("dscan:SCAN-boundary:menu") for value in callbacks)
+    assert "user:menu" in callbacks
+
+
+def test_candidate_actions_include_full_report_pdf_txt_and_two_navs():
+    payload = _payload([
+        _candidate("www.wattex.com", http={
+            "responded": True,
+            "attempts": [{
+                "scheme": "https", "status": 200, "url": "https://www.wattex.com/",
+                "final_url": "https://www.wattex.com/", "error": None,
+                "server": "nginx", "content_type": "text/html", "title": "Wattex",
+            }],
+        }),
+    ])
+    markup = discover_ops._detail_menu(payload, 1, "verified", 1)
+    labels = [button.text for row in markup.inline_keyboard for button in row]
+    callbacks = [button.callback_data for row in markup.inline_keyboard for button in row]
+    assert "🔬 Run Host Scan" in labels
+    assert "📜 View Full Report" in labels
+    assert "📄 PDF" in labels
+    assert "📝 TXT" in labels
+    assert "◀️ Back to Section" in labels
+    assert "🏠 Back to Main Dashboard" in labels
+    assert "dscan:SCAN-boundary:inspectfull:1" in callbacks
+    assert "dscan:SCAN-boundary:inspectexport:1:pdf" in callbacks
+    assert "dscan:SCAN-boundary:inspectexport:1:txt" in callbacks
+
+
+@pytest.mark.asyncio
+async def test_rejected_selection_cannot_launch_host_scanner(monkeypatch):
+    payload = _payload([_candidate("old.wattex.com", status="UNRESOLVED")])
+    cached = {"kind": "DISCOVERY", "user_id": 1001, "result": payload}
+    calls = []
+
+    async def load_scan(job_id):
+        return cached
+
+    async def fake_scan(*args, **kwargs):
+        calls.append((args, kwargs))
+        return {"status": "SUCCESS", "job_id": "SCAN-should-not-run"}
+
+    monkeypatch.setattr("bot.scan_cache.get_scan", lambda job_id: cached)
+    monkeypatch.setattr("bot.scan_cache.load_scan", load_scan)
+    monkeypatch.setattr("bot.handlers.scan_run.run_single_scan", fake_scan)
+    q = _Query()
+    await discover_ops.handle_discovery_callback(
+        q, None, 1001, "dscan:SCAN-boundary:scan:1:rejected:1",
+    )
+    assert calls == []
+    text, kwargs = q.message.sent[-1]
+    visible = design.unstyle(text)
+    assert "REJECTED / NOT WORKING" in visible
+    assert "old.wattex.com" in visible
+    assert "cannot be opened as a working host or scanned" in visible
+    callbacks = [
+        button.callback_data
+        for row in kwargs["reply_markup"].inline_keyboard for button in row
+    ]
+    assert not any(":scan:" in value for value in callbacks)
+    assert any(value.startswith("dscan:SCAN-boundary:menu") for value in callbacks)
+    assert "user:menu" in callbacks
+
+
+def test_candidate_full_report_has_classification_and_http_attempts():
+    payload = _payload([
+        _candidate("www.wattex.com", http={
+            "responded": True,
+            "attempts": [{
+                "scheme": "https", "status": 301,
+                "url": "https://www.wattex.com/",
+                "final_url": "https://wattex.com/home?token=SECRET",
+                "error": None,
+                "redirects": [{
+                    "status": 301, "location": "https://wattex.com/home?token=SECRET",
+                }],
+            }],
+        }),
+    ])
+    text = design.unstyle(discovery_view.candidate_full_report(payload, 1))
+    assert "SUBDOMAIN FULL REPORT" in text
+    assert "Qualified priority" in text
+    assert "HTTP ATTEMPTS" in text
+    assert "SECRET" not in text
+    assert "redacted" in text
+
+
+@pytest.mark.asyncio
+async def test_menu_callbacks_replace_the_screen(monkeypatch):
+    payload = _payload([_candidate("www.wattex.com")])
+    cached = {"kind": "DISCOVERY", "user_id": 1001, "result": payload}
+
+    async def load_scan(job_id):
+        return cached
+
+    class EditQuery(_Query):
+        def __init__(self):
+            super().__init__()
+            self.edits = []
+
+        async def edit_message_text(self, text, **kwargs):
+            self.edits.append((text, kwargs))
+
+    monkeypatch.setattr("bot.scan_cache.get_scan", lambda job_id: cached)
+    monkeypatch.setattr("bot.scan_cache.load_scan", load_scan)
+    q = EditQuery()
+    await discover_ops.handle_discovery_callback(
+        q, None, 1001, "dscan:SCAN-boundary:menu",
+    )
+    assert len(q.edits) == 1
+    assert q.message.sent == []
+    text, kwargs = q.edits[0]
+    assert "SUBDOMAIN DISCOVERY" in design.unstyle(text)
+    callbacks = [
+        button.callback_data
+        for row in kwargs["reply_markup"].inline_keyboard for button in row
+    ]
+    assert "user:menu" in callbacks
+
+
+@pytest.mark.asyncio
+async def test_candidate_full_report_and_txt_export_are_wired(monkeypatch):
+    payload = _payload([_candidate("www.wattex.com")])
+    cached = {"kind": "DISCOVERY", "user_id": 1001, "result": payload}
+
+    async def load_scan(job_id):
+        return cached
+
+    class ExportMessage(_Message):
+        def __init__(self):
+            super().__init__()
+            self.documents = []
+
+        async def reply_document(self, document=None, filename=None, **kwargs):
+            self.documents.append((document, filename))
+            return self
+
+    class ExportQuery(_Query):
+        def __init__(self):
+            super().__init__()
+            self.message = ExportMessage()
+
+    monkeypatch.setattr("bot.scan_cache.get_scan", lambda job_id: cached)
+    monkeypatch.setattr("bot.scan_cache.load_scan", load_scan)
+    q = ExportQuery()
+    await discover_ops.handle_discovery_callback(
+        q, None, 1001, "dscan:SCAN-boundary:inspectfull:1",
+    )
+    text, kwargs = q.message.sent[-1]
+    visible = design.unstyle(text)
+    assert "SUBDOMAIN FULL REPORT" in visible
+    assert "www.wattex.com" in visible
+    callbacks = [
+        button.callback_data
+        for row in kwargs["reply_markup"].inline_keyboard for button in row
+    ]
+    assert "dscan:SCAN-boundary:inspectexport:1:pdf" in callbacks
+    assert "dscan:SCAN-boundary:inspectexport:1:txt" in callbacks
+    assert any(value.startswith("dscan:SCAN-boundary:inspect:1") for value in callbacks)
+    assert "user:menu" in callbacks
+
+    await discover_ops.handle_discovery_callback(
+        q, None, 1001, "dscan:SCAN-boundary:inspectexport:1:txt",
+    )
+    assert q.message.documents
+    document, filename = q.message.documents[-1]
+    assert filename.endswith("-www.wattex.com.txt")
+    assert document is not None
+
+
+def test_scan_and_menu_keyboards_carry_the_two_navigation_options():
+    from bot.keyboards.scan_nav_kb import scan_result_menu, section_nav
+    from bot.keyboards.user_kb import back_to_user_menu
+
+    labels = []
+    for markup in (
+        scan_result_menu("SCAN-nav", "HOST_SCAN"),
+        section_nav("SCAN-nav", "dns"),
+        back_to_user_menu(),
+    ):
+        labels.extend(
+            button.text for row in markup.inline_keyboard for button in row
+        )
+    assert "◀️ Back to Section" in labels
+    assert "🏠 Back to Main Dashboard" in labels

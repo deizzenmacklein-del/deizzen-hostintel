@@ -7,13 +7,14 @@ from telegram.ext import ContextTypes
 from bot.handlers.commands import scan_targets
 from bot.ui import design
 from bot.ui.formatting import render
+from bot.keyboards.user_kb import MAIN_DASHBOARD
 
 logger = logging.getLogger(__name__)
 
 
 def _menu_button():
     return InlineKeyboardMarkup(
-        [[InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")]]
+        [[InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")]]
     )
 
 

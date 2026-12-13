@@ -16,9 +16,15 @@ assessment is an explicit handoff.
 5. The dashboard shows counts only. Candidate lists live in four category
    views: verified, qualified priority, rejected / not working, and unverified /
    inconclusive.
-6. Selecting a candidate opens compact discovery evidence. It never starts a
-   scan. A separate **Run Host Scanner** button starts the existing Host
+6. Selecting a verified, priority or unverified candidate opens one compact
+   discovery screen. It never starts a scan automatically. The screen offers
+   **Run Host Scan**, **View Full Report**, PDF and TXT, plus the two
+   navigation options: **Back to Section** and **Back to Main Dashboard**.
+7. **Run Host Scan** performs the explicit handoff to the existing Host
    Scanner with a new scan reference and the selected hostname.
+8. Rejected names are evidence only. They are listed in their category but
+   have no selection button, and a stale or manipulated callback is rejected
+   again on the server before any scan can start.
 
 ## Acceptance rules
 

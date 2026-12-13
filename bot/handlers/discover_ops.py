@@ -136,7 +136,9 @@ def _dashboard_menu(payload):
         InlineKeyboardButton("📝 TXT", callback_data=f"dscan:{job_id}:export:txt"),
         InlineKeyboardButton("🔄 New Discovery", callback_data="user:discovery"),
     ])
-    rows.append([InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")])
+    rows.append([InlineKeyboardButton(
+        "🏠 Back to Main Dashboard", callback_data="user:menu",
+    )])
     return InlineKeyboardMarkup(rows)
 
 
@@ -153,17 +155,20 @@ def _category_menu(payload, category, page=1):
     start = (page - 1) * CANDIDATES_PER_PAGE
     shown = rows[start:start + CANDIDATES_PER_PAGE]
     buttons = []
-    for i in range(0, len(shown), 2):
-        pair = []
-        for number, item in shown[i:i + 2]:
-            host = str(item.get("host") or "")
-            pair.append(InlineKeyboardButton(
-                f"{number}. {host[:28]}",
-                callback_data=(
-                    f"dscan:{job_id}:inspect:{number}:{category}:{page}"
-                ),
-            ))
-        buttons.append(pair)
+    # Rejected names are evidence, not selectable hosts.  They remain visible
+    # in the category text and never get a working-host button.
+    if category != discovery_view.REJECTED:
+        for i in range(0, len(shown), 2):
+            pair = []
+            for number, item in shown[i:i + 2]:
+                host = str(item.get("host") or "")
+                pair.append(InlineKeyboardButton(
+                    f"{number}. {host[:28]}",
+                    callback_data=(
+                        f"dscan:{job_id}:inspect:{number}:{category}:{page}"
+                    ),
+                ))
+            buttons.append(pair)
     if total_pages > 1:
         nav = []
         if page > 1:
@@ -178,10 +183,13 @@ def _category_menu(payload, category, page=1):
                 "Next ➡️", callback_data=f"dscan:{job_id}:cat:{category}:{page + 1}",
             ))
         buttons.append(nav)
-    buttons.append([InlineKeyboardButton(
-        "⬅️ Back to Discovery", callback_data=f"dscan:{job_id}:menu",
-    )])
+    buttons.append(_nav_row(f"dscan:{job_id}:menu"))
     return InlineKeyboardMarkup(buttons)
+
+
+def _nav_row(parent):
+    from bot.keyboards.user_kb import nav_row
+    return nav_row(parent)
 
 
 def _detail_menu(payload, number, category=None, page=1):
@@ -192,15 +200,35 @@ def _detail_menu(payload, number, category=None, page=1):
     )
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(
-            "🔬 Run Host Scanner",
+            "🔬 Run Host Scan",
             callback_data=f"dscan:{job_id}:scan:{number}",
         )],
-        [InlineKeyboardButton("⬅️ Back to Discovery", callback_data=back)],
+        [InlineKeyboardButton(
+            "📜 View Full Report",
+            callback_data=f"dscan:{job_id}:inspectfull:{number}",
+        )],
+        [
+            InlineKeyboardButton(
+                "📄 PDF", callback_data=f"dscan:{job_id}:inspectexport:{number}:pdf",
+            ),
+            InlineKeyboardButton(
+                "📝 TXT", callback_data=f"dscan:{job_id}:inspectexport:{number}:txt",
+            ),
+        ],
+        _nav_row(back),
     ])
 
 
 def _menu(job_id, rows, page=1, payload=None):
-    """All-candidates pager with stable numbering and page navigation."""
+    """All-candidates pager with stable numbering and page navigation.
+
+    Rejected names are evidence only, so they are not offered as selectable
+    working hosts here either; the rejected category still lists them.
+    """
+    rows = [
+        (number, item) for number, item in rows
+        if discovery_view.candidate_category(item) != discovery_view.REJECTED
+    ]
     buttons = []
     total_pages = max(1, (len(rows) + CANDIDATES_PER_PAGE - 1) // CANDIDATES_PER_PAGE)
     try:
@@ -233,9 +261,7 @@ def _menu(job_id, rows, page=1, payload=None):
                 "Next ➡️", callback_data=f"dscan:{job_id}:list:{page + 1}"
             ))
         buttons.append(nav)
-    buttons.append([InlineKeyboardButton(
-        "⬅️ Back to Dashboard", callback_data=f"dscan:{job_id}:menu",
-    )])
+    buttons.append(_nav_row(f"dscan:{job_id}:menu"))
     return InlineKeyboardMarkup(buttons)
 
 
@@ -253,9 +279,7 @@ def discovery_start_text():
 
 
 def discovery_start_markup():
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")]
-    ])
+    return InlineKeyboardMarkup([_nav_row("user:usermenu")])
 
 
 async def discover_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -357,7 +381,7 @@ async def _mark_discovery_cancelled(db, job_id, msg, host, overview=None, tg_id=
             [InlineKeyboardButton(
                 "📄 Partial Report", callback_data=f"dscan:{job_id}:preview"
             )],
-            [InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")],
+            _nav_row(f"dscan:{job_id}:menu"),
         ])
     try:
         await msg.edit_text(render("\n".join(lines)), parse_mode="HTML", reply_markup=markup)
@@ -718,10 +742,7 @@ async def _reply(q, text, markup=None):
 
 
 def _back_markup(job_id):
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("⬅️ Back to Discovery", callback_data=f"dscan:{job_id}:menu")],
-        [InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")],
-    ])
+    return InlineKeyboardMarkup([_nav_row(f"dscan:{job_id}:menu")])
 
 
 def _batch_markup(job_id):
@@ -730,8 +751,56 @@ def _batch_markup(job_id):
             InlineKeyboardButton("📄 PDF", callback_data=f"dscan:{job_id}:batchexport:pdf"),
             InlineKeyboardButton("📝 TXT", callback_data=f"dscan:{job_id}:batchexport:txt"),
         ],
-        [InlineKeyboardButton("⬅️ Back to Discovery", callback_data=f"dscan:{job_id}:menu")],
+        _nav_row(f"dscan:{job_id}:menu"),
     ])
+
+
+async def _screen(q, text, markup=None):
+    """Replace the current discovery screen, falling back to a new message."""
+    pages = render_pages(text)
+    first, rest = pages[0], pages[1:]
+    edited = False
+    for target in (q, getattr(q, "message", None)):
+        method = getattr(target, "edit_message_text", None)
+        if method is None:
+            continue
+        try:
+            await method(
+                first, parse_mode="HTML",
+                reply_markup=markup if not rest else None,
+                disable_web_page_preview=True,
+            )
+            edited = True
+            break
+        except Exception as e:
+            if "not modified" in str(e).lower():
+                return
+    if not edited:
+        await _clear_keyboard(q)
+        await q.message.reply_text(
+            first, parse_mode="HTML",
+            reply_markup=markup if not rest else None,
+            disable_web_page_preview=True,
+        )
+    for index, page in enumerate(rest):
+        last = index == len(rest) - 1
+        await q.message.reply_text(
+            page, parse_mode="HTML",
+            reply_markup=markup if last else None,
+            disable_web_page_preview=True,
+        )
+
+
+async def _clear_keyboard(q):
+    for target in (q, getattr(q, "message", None)):
+        method = getattr(target, "edit_message_reply_markup", None)
+        if method is None:
+            continue
+        try:
+            await method(reply_markup=None)
+            return
+        except Exception:
+            continue
 
 
 async def _stored_batch_scans(batch):
@@ -815,14 +884,7 @@ async def handle_discovery_callback(q, context, tg_id, data):
     rows = discovery_view.numbered_candidates(payload)
 
     if action in ("menu", "home"):
-        pages = render_pages(discovery_view.dashboard(payload))
-        for index, page in enumerate(pages):
-            last = index == len(pages) - 1
-            await q.message.reply_text(
-                page, parse_mode="HTML",
-                reply_markup=_dashboard_menu(payload) if last else None,
-                disable_web_page_preview=True,
-            )
+        await _screen(q, discovery_view.dashboard(payload), _dashboard_menu(payload))
         return
 
     if action == "list":
@@ -837,11 +899,7 @@ async def handle_discovery_callback(q, context, tg_id, data):
                 "inconclusive results."
             ),
         ]))
-        await q.message.reply_text(
-            text, parse_mode="HTML",
-            reply_markup=_menu(job_id, rows, page_number, payload),
-            disable_web_page_preview=True,
-        )
+        await _screen(q, text, _menu(job_id, rows, page_number, payload))
         return
 
     if action == "cat":
@@ -850,19 +908,14 @@ async def handle_discovery_callback(q, context, tg_id, data):
             page_number = int(arg2) if arg2 else 1
         except (TypeError, ValueError):
             page_number = 1
-        pages = render_pages(discovery_view.category_text(
-            payload, category, page_number,
-        ))
-        for index, page in enumerate(pages):
-            last = index == len(pages) - 1
-            await q.message.reply_text(
-                page, parse_mode="HTML",
-                reply_markup=_category_menu(payload, category, page_number) if last else None,
-                disable_web_page_preview=True,
-            )
+        await _screen(
+            q,
+            discovery_view.category_text(payload, category, page_number),
+            _category_menu(payload, category, page_number),
+        )
         return
 
-    if action in ("inspect", "scan"):
+    if action in ("inspect", "scan", "inspectfull", "inspectexport"):
         try:
             number = int(arg)
         except (TypeError, ValueError):
@@ -874,18 +927,76 @@ async def handle_discovery_callback(q, context, tg_id, data):
             page_number = 1
         match = next((item for n, item in rows if n == number), None)
         if match is None:
-            await _reply(q, render("\n".join([
+            await _screen(q, render("\n".join([
                 design.category(design.GLYPH["warning"], "Finding Not Found"), "",
                 design.warning("That numbered candidate is no longer available."),
             ])), _back_markup(job_id))
             return
+        # Re-check the stored classification at the action boundary.  A stale
+        # or manipulated callback cannot turn a rejected name into a working
+        # host or start a Host Scan for it.
+        if discovery_view.candidate_category(match) == discovery_view.REJECTED:
+            host = str(match.get("host") or "")
+            status = str(match.get("status") or "UNRESOLVED").upper()
+            reason = discovery_view.status_word(status)
+            await _screen(q, render("\n".join([
+                design.category(design.GLYPH["failed"], "Rejected / Not Working"),
+                "",
+                design.field("Hostname", host),
+                design.field("Classification", "Rejected / not working"),
+                design.field("Evidence", reason),
+                design.note(
+                    "This name failed the verification requirements. It is kept "
+                    "for evidence and cannot be opened as a working host or scanned."
+                ),
+            ])), _back_markup(job_id))
+            return
         if action == "inspect":
             detail = discovery_view.candidate_detail(payload, number)
-            await _reply(
+            await _screen(
                 q, detail or "No evidence was recorded for this candidate.",
                 _detail_menu(payload, number, category, page_number),
             )
             return
+        if action in ("inspectfull", "inspectexport"):
+            report = discovery_view.candidate_full_report(payload, number)
+            if report is None:
+                await _screen(q, render("\n".join([
+                    design.category(design.GLYPH["warning"], "Finding Not Found"),
+                    "",
+                    design.warning("That numbered candidate is no longer available."),
+                ])), _back_markup(job_id))
+                return
+            back = (
+                f"dscan:{job_id}:inspect:{number}:{category or ''}:{page_number}"
+            )
+            if action == "inspectexport":
+                from reports.pdf_report import discovery_pdf
+                from reports.reports import txt_bytes
+                fmt = arg2 if arg2 in ("pdf", "txt") else "txt"
+                doc = (
+                    discovery_pdf(payload, report) if fmt == "pdf"
+                    else txt_bytes(report)
+                )
+                host = str(match.get("host") or "candidate").replace("/", "_")
+                await q.message.reply_document(
+                    document=doc, filename=f"{job_id}-{host}.{fmt}",
+                )
+                return
+            markup = InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton(
+                        "📄 PDF", callback_data=f"dscan:{job_id}:inspectexport:{number}:pdf",
+                    ),
+                    InlineKeyboardButton(
+                        "📝 TXT", callback_data=f"dscan:{job_id}:inspectexport:{number}:txt",
+                    ),
+                ],
+                _nav_row(back),
+            ])
+            await _screen(q, report, markup)
+            return
+        await _clear_keyboard(q)
         from bot.handlers.scan_run import run_single_scan
         host = str(match.get("host") or "")
         await q.message.reply_text(
@@ -938,6 +1049,7 @@ async def handle_discovery_callback(q, context, tg_id, data):
             ])), _back_markup(job_id))
             return
         selected = verified[:INSPECT_ALL_LIMIT]
+        await _clear_keyboard(q)
         await q.message.reply_text(
             render("\n".join([
                 design.category(design.GLYPH["scan"], "Inspecting Verified Subdomains"),
@@ -1016,9 +1128,9 @@ async def handle_discovery_callback(q, context, tg_id, data):
                 InlineKeyboardButton("📥 PDF", callback_data=f"dscan:{job_id}:export:pdf"),
                 InlineKeyboardButton("📝 TXT", callback_data=f"dscan:{job_id}:export:txt"),
             ],
-            [InlineKeyboardButton("⬅️ Back to Discovery", callback_data=f"dscan:{job_id}:menu")],
+            _nav_row(f"dscan:{job_id}:menu"),
         ])
-        await _reply(q, text, markup)
+        await _screen(q, text, markup)
         return
 
     if action in ("batch", "batchexport"):

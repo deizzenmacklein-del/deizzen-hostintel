@@ -50,6 +50,50 @@ def _deny(q, title, message):
     )
 
 
+async def replace_screen(q, text, markup=None):
+    """Replace the message that owns the tapped keyboard.
+
+    Menus behave like screens: tapping a menu updates the current screen
+    instead of stacking a second keyboard below it.  When the callback cannot
+    edit (old message, fake client), it falls back to sending a new message.
+    """
+    try:
+        return await q.edit_message_text(
+            text, reply_markup=markup, parse_mode="HTML",
+            disable_web_page_preview=True,
+        )
+    except Exception as e:
+        if "not modified" in str(e).lower():
+            return None
+        await clear_keyboard(q)
+        return await say(q, text, markup)
+
+
+async def clear_keyboard(q):
+    """Drop the tapped keyboard before a report opens in a new message."""
+    for target in (q, getattr(q, "message", None)):
+        method = getattr(target, "edit_message_reply_markup", None)
+        if method is None:
+            continue
+        try:
+            await method(reply_markup=None)
+            return
+        except Exception:
+            continue
+
+
+async def replace_report(q, text, markup=None):
+    """Replace a menu with the first page of a report, then append the rest."""
+    pages = render_pages(text)
+    await replace_screen(q, pages[0], markup if len(pages) == 1 else None)
+    for index, page in enumerate(pages[1:], start=1):
+        last = index == len(pages) - 1
+        await q.message.reply_text(
+            page, reply_markup=markup if last else None, parse_mode="HTML",
+            disable_web_page_preview=True,
+        )
+
+
 async def say(q, text, markup=None):
     """Send a new message so earlier results stay in the chat."""
     try:
@@ -123,7 +167,7 @@ async def show_full_menu(q, context, tg_id):
     ]
     if admin:
         lines.append(design.note("Administrative sections are included for this account."))
-    await say(
+    await replace_screen(
         q, render("\n".join(lines)),
         markup=admin_full_menu() if admin else full_user_menu(),
     )
@@ -296,6 +340,9 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 markup=back_to_user_menu(), emoji=design.GLYPH["denied"],
             )
             return
+        # The dashboard may live in an older message; drop the keyboard on the
+        # message that was just tapped so no stale screen stays interactive.
+        await clear_keyboard(q)
         await show_panel(q, context, admin)
         return
 
@@ -384,7 +431,9 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data == "user:discovery":
         from bot.handlers.discover_ops import discovery_start_text, discovery_start_markup
         context.user_data["discovery_mode"] = True
-        await say(q, discovery_start_text(), markup=discovery_start_markup())
+        await replace_screen(
+            q, discovery_start_text(), markup=discovery_start_markup(),
+        )
         return
 
     if data.startswith("dscan:"):
@@ -410,14 +459,14 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             design.note("Choose a scan mode, then send the target."),
             design.note("🔎 Domain, hostname, URL or IP address."),
         ]
-        await say(q, render("\n".join(lines)), markup=scan_mode_kb())
+        await replace_screen(q, render("\n".join(lines)), markup=scan_mode_kb())
     elif data == "user:sni":
         lines = [
             design.category(design.GLYPH["tls"], "TLS & SNI"), "",
             design.note("Host Scanner reports TLS, SNI, certificate and cipher evidence."),
             design.note("The dedicated SNI analyzer is still available with /sni."),
         ]
-        await say(q, render("\n".join(lines)), markup=back_to_user_menu())
+        await replace_screen(q, render("\n".join(lines)), markup=back_to_user_menu())
     elif data == "user:ws":
         lines = [
             design.category("🌐", "WebSocket Tester"), "",
@@ -425,7 +474,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "",
             design.note("Send /ws <endpoint> to test the upgrade and TLS handshake."),
         ]
-        await say(q, render("\n".join(lines)), markup=back_to_user_menu())
+        await replace_screen(q, render("\n".join(lines)), markup=back_to_user_menu())
     elif data == "user:history" or data.startswith("user:history:page:"):
         page = data.rsplit(":", 1)[-1] if data.startswith("user:history:page:") else "1"
         try:
@@ -440,7 +489,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "",
             design.note("Find scan IDs in My Scan History."),
         ]
-        await say(q, render("\n".join(lines)), markup=back_to_user_menu())
+        await replace_screen(q, render("\n".join(lines)), markup=back_to_user_menu())
     elif data == "user:reports" or data.startswith("user:reports:page:"):
         page = data.rsplit(":", 1)[-1] if data.startswith("user:reports:page:") else "1"
         try:
@@ -469,14 +518,14 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             design.note("Send the domain, hostname, URL or IP address to scan."),
             design.note("💡 Example: example.org"),
         ]
-        await say(q, render("\n".join(lines)), markup=scan_input_kb())
+        await replace_screen(q, render("\n".join(lines)), markup=scan_input_kb())
     elif data == "scan:custom":
         custom_selections.setdefault(tg_id, set())
         lines = [
             design.category("🎛️", "Custom Scan"), "",
             design.note("Select the scan categories to include."),
         ]
-        await say(
+        await replace_screen(
             q, render("\n".join(lines)),
             markup=custom_scan_categories_kb(custom_selections[tg_id]),
         )
@@ -491,7 +540,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             design.category("🎛️", "Custom Scan"), "",
             design.note("Select the scan categories to include."),
         ]
-        await say(q, render("\n".join(lines)), markup=custom_scan_categories_kb(s))
+        await replace_screen(q, render("\n".join(lines)), markup=custom_scan_categories_kb(s))
     elif data == "scan:custom:run":
         context.user_data["scan_mode"] = "custom"
         context.user_data["scan_cats"] = list(custom_selections.get(tg_id, set()))
@@ -500,7 +549,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             design.note("Send the domain, hostname, URL or IP address to scan."),
             design.note("💡 Example: example.org"),
         ]
-        await say(q, render("\n".join(lines)), markup=scan_input_kb())
+        await replace_screen(q, render("\n".join(lines)), markup=scan_input_kb())
     elif data == "scan:bulk":
         context.user_data["scan_mode"] = "bulk"
         lines = [
@@ -508,7 +557,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             design.field("Format", "one host per line"),
             design.note("Example: example.com then example.org on the next line."),
         ]
-        await say(q, render("\n".join(lines)), markup=scan_input_kb())
+        await replace_screen(q, render("\n".join(lines)), markup=scan_input_kb())
     elif data.startswith("scan_cancel:"):
         await handle_scan_cancel(q, tg_id, data)
     elif data.startswith("scanview:"):
@@ -574,7 +623,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         from bot.keyboards.scan_nav_kb import section_nav
         if section == "menu":
             cancellable = cached.get("kind") in ("HOST_SCAN", "PORT_SCAN") and cached.get("result", {}).get("status") in ("RUNNING", "PENDING", "STARTED")
-            await say_report(
+            await replace_report(
                 q, exec_summary(scan),
                 markup=scan_result_menu(job_id, cached.get("kind"), cancellable=cancellable),
             )
@@ -603,6 +652,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         txt = pages[page - 1] if pages else ""
         if not txt.strip():
             txt = "No data was recorded for this section."
+        await clear_keyboard(q)
         chunks = render_pages(txt, page_size=2600)
         for index, chunk in enumerate(chunks):
             last = index == len(chunks) - 1
@@ -872,8 +922,11 @@ async def show_user_history(q, tg_id, page=1, per_page=8):
         ))
     if nav:
         rows_kb.append(nav)
-    rows_kb.append([InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")])
-    await say(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(rows_kb))
+    rows_kb.append([
+        InlineKeyboardButton("◀️ Back to Section", callback_data="user:usermenu"),
+        InlineKeyboardButton("🏠 Back to Main Dashboard", callback_data="user:menu"),
+    ])
+    await replace_screen(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(rows_kb))
 
 
 async def show_user_reports(q, tg_id, page=1, per_page=8):
@@ -939,8 +992,11 @@ async def show_user_reports(q, tg_id, page=1, per_page=8):
         ))
     if nav:
         buttons.append(nav)
-    buttons.append([InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")])
-    await say(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(buttons))
+    buttons.append([
+        InlineKeyboardButton("◀️ Back to Section", callback_data="user:usermenu"),
+        InlineKeyboardButton("🏠 Back to Main Dashboard", callback_data="user:menu"),
+    ])
+    await replace_screen(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(buttons))
 
 
 async def show_account(q, tg_id):

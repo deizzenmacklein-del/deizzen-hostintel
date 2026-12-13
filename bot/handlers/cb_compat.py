@@ -36,7 +36,7 @@ async def show_account(q, tg_id):
         design.field("Registered", u["created_at"]),
         design.field("Last activity", u["last_activity"]),
     ]
-    await callbacks.say(q, render("\n".join(lines)), markup=back_to_user_menu())
+    await callbacks.replace_screen(q, render("\n".join(lines)), markup=back_to_user_menu())
 
 
 async def show_help(q):
@@ -58,7 +58,7 @@ async def show_help(q):
         "",
         design.note("All tools are also available as buttons on the dashboard."),
     ]
-    await callbacks.say(q, render("\n".join(lines)), markup=back_to_user_menu())
+    await callbacks.replace_screen(q, render("\n".join(lines)), markup=back_to_user_menu())
 
 
 callbacks.show_user_history = show_user_history

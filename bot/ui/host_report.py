@@ -1113,7 +1113,8 @@ def port_rows(scan):
     if isinstance(ports, dict) and ports.get("error"):
         return [("field", f"{G['failed']} Port check", f"FAILED · {ports.get('error')}")], True
     if not isinstance(ports, list) or not ports:
-        return [("note", "", "No port data was recorded in this scan.")], False
+        return [("field", f"{G['inconclusive']} Port scan",
+                 "NOT TESTED · no port scan was performed")], True
     groups = {"OPEN": [], "CLOSED": [], "FILTERED": [], "UNREACHABLE": [], "UNTESTED": []}
     for row in ports:
         if isinstance(row, dict):
@@ -1806,6 +1807,10 @@ def overview_text(scan):
             cert_rows.append(("field", f"{G['countdown']} Remaining", f"{state['remaining']} days"))
         if state["state"] == CERT_EXPIRED and state["overdue"] is not None:
             cert_rows.append(("field", f"{G['countdown']} Overdue", f"{state['overdue']} days"))
+        if present(scan.get("tls_version")):
+            cert_rows.append(("field", f"{G['tls']} TLS version", scan.get("tls_version")))
+        if present(scan.get("cipher_suite")):
+            cert_rows.append(("field", f"{G['cipher']} Cipher", scan.get("cipher_suite")))
     lines.extend(_overview_block(G["tls"], "TLS Certificate", cert_rows))
 
     redirect = redirect_summary(scan)
@@ -1825,6 +1830,8 @@ def overview_text(scan):
             port_rows_main.append(("field", f"{G['port_filtered']} Filtered", ", ".join(str(row.get("port")) for row in filtered)))
     elif isinstance(ports, dict) and ports.get("error"):
         port_rows_main.append(("field", f"{G['failed']} Port check", f"FAILED · {ports.get('error')}"))
+    else:
+        port_rows_main.append(("field", f"{G['inconclusive']} Port scan", "NOT TESTED"))
     lines.extend(_overview_block(G["ports"], "Port Summary", port_rows_main))
 
     security = security_findings(scan)
@@ -1833,6 +1840,10 @@ def overview_text(scan):
         security_main.append(("bullet", "", f"{G['verified']} {value}"))
     for value in (security.get("potential") or [])[:2]:
         security_main.append(("bullet", "", f"{G['warning']} {value}"))
+    for key, glyph in (("failed", G["failed"]), ("inconclusive", G["inconclusive"])):
+        values = security.get(key) or []
+        if values:
+            security_main.append(("bullet", "", f"{glyph} {values[0]}"))
     lines.extend(_overview_block(G["security"], "Security Findings", security_main))
 
     cdn_rows_main = []
