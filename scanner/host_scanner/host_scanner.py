@@ -177,7 +177,9 @@ def _certificate_details(der, host):
         except Exception:
             hostname_ok = False
 
+    from cryptography.hazmat.primitives import hashes
     return {
+        "cert_fingerprint": cert.fingerprint(hashes.SHA256()).hex(),
         "cert_not_before": _certificate_time_text(not_before),
         "cert_not_after": _certificate_time_text(not_after),
         "cert_remaining_days": int(
@@ -192,6 +194,7 @@ def _certificate_details(der, host):
 
 def _chain_summary(cert):
     """One presented certificate, summarised for the report."""
+    from cryptography.hazmat.primitives import hashes
     from cryptography.x509.oid import NameOID
     try:
         subject = [attr.value for attr in cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)]
@@ -210,6 +213,7 @@ def _chain_summary(cert):
     return {
         "subject": ", ".join(subject) or None,
         "issuer": ", ".join(issuer) or None,
+        "fingerprint": cert.fingerprint(hashes.SHA256()).hex(),
         "not_after": not_after.isoformat() if not_after else None,
     }
 
@@ -419,6 +423,8 @@ def _measure_connection(host, port, scheme):
             timings["certificate_chain_status"] = (
                 "PRESENTED (%d certificate(s))" % len(chain) if chain else "NOT COLLECTED"
             )
+            if chain and chain[0].get("fingerprint"):
+                timings["cert_fingerprint"] = chain[0]["fingerprint"]
             try:
                 ssock.close()
             except Exception:
@@ -643,7 +649,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
         for key in (
             "tls_version", "certificate_status", "cert_issuer", "cert_not_after",
             "cert_not_before", "cert_subject", "cert_san", "cert_remaining_days",
-            "cipher", "certificate_error", "tls_verification",
+            "cert_fingerprint", "cipher", "certificate_error", "tls_verification",
         ):
             if http_result.get(key):
                 result[key] = http_result[key]
@@ -719,6 +725,41 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
     elif "debian" in sh:
         os_indicator = "Debian (inferred from header)"
     result["os_indicator"] = os_indicator
+
+    # Response references are extracted from the body the scan already
+    # fetched.  This is passive analysis: no discovered URL is requested and
+    # no script is executed.  A fuller resource set is collected by
+    # Subdomain Discovery when the user asks for discovery.
+    if body_snippet:
+        try:
+            from discovery.response_intel.extractor import extract_references, hosts_from_san
+            from intelligence.redirect_intel.redirect_intel import sanitize_url as safe_url
+        except Exception:
+            extract_references = None
+        if extract_references is not None:
+            source_url = (http_result or {}).get("final_url") or (http_result or {}).get("tested_url")
+            content_type = (http_result or {}).get("content_type")
+            refs = extract_references(
+                body_snippet, base_url=source_url, content_type=content_type,
+                source_url=source_url, max_refs=120,
+            )
+            hosts = []
+            for ref in refs:
+                host = str(ref.get("host") or "").lower()
+                if host and host not in hosts:
+                    hosts.append(host)
+            certificate_hosts = hosts_from_san(
+                result.get("cert_san") or (http_result or {}).get("cert_san")
+            )
+            result["response_intel"] = {
+                "source_url": safe_url(source_url),
+                "content_type": content_type,
+                "resource_count": 1,
+                "references": refs,
+                "hosts": hosts[:50],
+                "certificate_hosts": certificate_hosts[:50],
+                "observed_at": _now(),
+            }
 
     result["coverage"]["technology"] = "COMPLETED" if result["server_tech"].get("technologies") else "PARTIALLY COMPLETED"
     result["coverage"]["cdn"] = "COMPLETED" if result["cdn"].get("provider") else "PARTIALLY COMPLETED"
@@ -1134,6 +1175,12 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
                 "headers": dict(r.headers),
                 "content_type": r.headers.get("content-type"),
                 "content_length": r.headers.get("content-length"),
+                "bytes": len(
+                    getattr(r, "content", None)
+                    or (getattr(r, "text", "") or "").encode(
+                        "utf-8", errors="replace"
+                    )
+                ),
                 "elapsed": elapsed,
                 "server": r.headers.get("server"),
                 "text": r.text[:20000] if (r.headers.get("content-type", "").startswith("text")) else "",
@@ -1221,12 +1268,15 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
         result["headers"] = primary.get("headers") or result["headers"]
         result["content_type"] = primary.get("content_type") or result["content_type"]
         result["content_length"] = primary.get("content_length") or result["content_length"]
+        result["content_bytes"] = primary.get("bytes")
         result["server_header"] = primary.get("server") or result["server_header"]
         result["response_time_ms"] = primary.get("elapsed") or result["response_time_ms"]
         result["protocol_version"] = primary.get("headers", {}).get("via")  # best-effort
         # body snippet
         text = primary.get("text") or ""
-        result["body_snippet"] = text[:5000] if text else None
+        # Keep a bounded body sample large enough to mine references without
+        # turning the scan record into a full page archive.
+        result["body_snippet"] = text[:20000] if text else None
         # page title
         m = re.search(r"<title[^>]*>(.*?)</title>", text, re.IGNORECASE | re.DOTALL)
         if m:
@@ -1291,7 +1341,7 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
     certificate_fields = (
         "tls_version", "cipher", "certificate_status", "cert_issuer",
         "cert_not_after", "cert_not_before", "cert_subject", "cert_san",
-        "cert_remaining_days", "certificate_error", "tls_verification",
+        "cert_remaining_days", "cert_fingerprint", "certificate_error", "tls_verification",
         "certificate_chain", "certificate_chain_status",
     )
     try:

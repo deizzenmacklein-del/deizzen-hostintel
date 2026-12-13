@@ -1486,6 +1486,40 @@ def discovery_summary(scan):
     return None
 
 
+def response_rows(scan):
+    """Passive response references already extracted from the fetched body."""
+    intel = (scan or {}).get("response_intel")
+    if not isinstance(intel, dict) or not intel:
+        return [], False
+    references = [item for item in intel.get("references") or [] if isinstance(item, dict)]
+    hosts = [
+        str(item) for item in intel.get("hosts") or []
+        if str(item).strip() and str(item) != host_name(scan)
+    ]
+    certificate_hosts = [
+        str(item) for item in intel.get("certificate_hosts") or [] if str(item).strip()
+    ]
+    rows = []
+    if present(intel.get("source_url")):
+        rows.append(("field", f"{G['request']} Source resource", safe_url(intel.get("source_url"))))
+    rows.append(("field", f"{G['request']} Resources analysed", intel.get("resource_count") or 1))
+    rows.append(("field", f"{G['hop']} References extracted", len(references)))
+    if hosts:
+        rows.append(("field", f"{G['host']} Referenced hosts", ", ".join(hosts[:8])))
+    if certificate_hosts:
+        rows.append(("field", f"{G['tls']} Certificate names",
+                     ", ".join(certificate_hosts[:8])))
+    portal = intel.get("captive_portal") or {}
+    if portal:
+        rows.append(("field", f"{G['security']} Captive portal",
+                     portal.get("status") or ("INTERCEPTED" if portal.get("intercepted") else "NOT DETECTED")))
+        if portal.get("portal_host"):
+            rows.append(("field", f"{G['destination']} Portal destination",
+                         portal.get("portal_host")))
+    rows.append(("note", "", "References are passive observations; no discovered URL was fetched or executed."))
+    return rows, True
+
+
 # ---------------------------------------------------------------------------
 # Section catalogue
 # ---------------------------------------------------------------------------
@@ -1562,6 +1596,8 @@ def section_definitions(scan, full=False):
         elif (scan.get("http") or {}).get("https_status") is not None or (scan.get("http") or {}).get("http_status") is not None:
             redirect_data = [("note", "", "No redirect evidence was recorded in this scan.")]
     add("redirect", G["redirect"], "REDIRECT INTELLIGENCE", redirect_data, bool(redirect_data))
+    response_data, response_ok = response_rows(scan)
+    add("response", G["request"], "RESPONSE INTELLIGENCE", response_data, response_ok)
     return definitions
 
 
@@ -1815,6 +1851,28 @@ def overview_text(scan):
 
     redirect = redirect_summary(scan)
     lines.extend(_overview_block(G["redirect"], "Redirect Intelligence", redirect))
+
+    response_intel = scan.get("response_intel") or {}
+    if response_intel.get("references") or response_intel.get("hosts"):
+        referenced = [
+            str(item) for item in (response_intel.get("hosts") or [])
+            if str(item) and str(item) != host_name(scan)
+        ]
+        response_main = [
+            ("field", f"{G['request']} References",
+             len(response_intel.get("references") or [])),
+        ]
+        if referenced:
+            response_main.append((
+                "field", f"{G['host']} Referenced hosts",
+                ", ".join(referenced[:6]),
+            ))
+        if response_intel.get("certificate_hosts"):
+            response_main.append((
+                "field", f"{G['tls']} Certificate names",
+                ", ".join(response_intel["certificate_hosts"][:6]),
+            ))
+        lines.extend(_overview_block(G["request"], "Response References", response_main))
 
     ports = scan.get("ports")
     port_rows_main = []

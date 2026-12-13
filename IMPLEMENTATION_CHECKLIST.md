@@ -15,13 +15,13 @@ Status legend: DONE / PARTIAL / NOT IMPLEMENTED.
 - Rate limiting: DONE (basic)
 - SSRF protection: DONE
 - Host Scanner: DONE (real DNS, HTTP/HTTPS, TLS/SNI, CDN, ports 80/443/22 and verified subdomains; timings, cookies, metadata; priority `.co.ke`/`.com` candidates and verified ISP Ledger finding)
-- Host Scanner submenus: DONE (consistent emoji vocabulary across overview, DNS, DNSSEC, IP, server/technology, HTTP, TLS, ports, security, CDN, performance, discovery and redirect views)
+- Host Scanner submenus: DONE (consistent emoji vocabulary across overview, DNS, DNSSEC, IP, server/technology, HTTP, TLS, ports, security, CDN, performance, discovery and redirect views; a passive response-reference section is added when a body was fetched)
 - Host Intelligence Report: DONE (bold heading, DNSSEC reason, TLS certificate validity/expiry, ASN/country formatting, honest unavailable states, concise redirect intelligence)
-- Full Host Intelligence Report: DONE (13 organized sections shared with the Telegram submenus and PDF export; no raw placeholders or duplicated detail)
+- Full Host Intelligence Report: DONE (13 organized core sections shared with the Telegram submenus and PDF export, plus an optional passive response-reference section when a body was fetched; no raw placeholders or duplicated detail)
 - Redirect intelligence: DONE (HTTP/HTTPS hop trace, 301/302/303/307/308, loops, limits, failures, sanitised destinations)
 - SNI Analyzer: DONE (real TLS; expanded cert parsing, ALPN, endpoints, controlled comparisons; moved out of the primary menu in favour of the Image Scanner placeholder)
 - WebSocket Tester: DONE (real handshake)
-- Subdomain Discovery: DONE (domain-first entry, compact target overview, certificate transparency/DNS/page sources, wildcard-aware validation that distinguishes a real vhost from the wildcard default, root exclusion, verified/priority/working-limited-evidence/inconclusive/rejected categories, candidate pagination, progress/cancellation, compact candidate evidence with full report/PDF/TXT, explicit six-action Host Scanner handoff that only verified/priority/limited/inconclusive names can reach, with Back to Discovery Session restoring the parent context, rejected-host selection blocked again on the server, bounded all-verified inspection with a combined report, recursive discovery; see docs/SUBDOMAIN_DISCOVERY.md)
+- Subdomain Discovery: DONE (domain-first entry, compact target overview, certificate transparency/DNS/page/response-resource sources, wildcard-aware validation that distinguishes a real vhost from the wildcard default, root exclusion, verified/priority/working-limited-evidence/inconclusive/rejected categories, candidate pagination, progress/cancellation, compact candidate evidence with full report/PDF/TXT, explicit six-action Host Scanner handoff that only verified/priority/limited/inconclusive names can reach, with Back to Discovery Session restoring the parent context, rejected-host selection blocked again on the server, bounded all-verified inspection with a combined report, recursive discovery; response evidence, `.spot`/local namespace handling, captive-portal detection, infrastructure relationships and historical comparison are exposed through the Network Intelligence view; see docs/SUBDOMAIN_DISCOVERY.md and docs/RESPONSE_INTELLIGENCE.md)
 - Telegram screens: DONE (menu and discovery navigation replace the previous screen instead of stacking keyboards; submenu/detail views carry Back to Section and Back to Main Dashboard)
 - Host Registry attribution: DONE (submitting Telegram ID, username, source and timestamp preserved on the first submission; migration keeps existing records)
 - Multi-source intelligence: PARTIAL (DNS, ip-api, RDAP, crt.sh, optional paid providers; adapter framework present)
@@ -35,4 +35,5 @@ Status legend: DONE / PARTIAL / NOT IMPLEMENTED.
 - Provider health dashboard: PARTIAL (source health module + key status)
 - Delegated admin permission enforcement in all handlers: DONE
 - Bulk scan concurrency/queue: PARTIAL
+- HTTP engines: DONE (curl is the detailed engine, ProjectDiscovery httpx the batch engine when installed, the embedded async client the fallback; one scope gate, one evidence shape, measured benchmarks and recorded conflicts; see docs/HTTP_ENGINES.md)
 - Tests: DONE (pytest suite)

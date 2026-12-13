@@ -35,6 +35,9 @@ from discovery.subdomain_discovery.subdomain_discovery import (
     registrable_domain,
 )
 from discovery.page_extractor.page_extractor import extract_hosts_from_text
+from discovery.response_intel.integration import augment_discovery
+from discovery.response_intel.engine_pipeline import augment_with_engines
+from discovery.response_intel.analytics import compare_discoveries, discovery_analytics
 from notifications.centre import notify_discovery_completed
 
 logger = logging.getLogger(__name__)
@@ -123,6 +126,9 @@ def _dashboard_menu(payload):
     ])
     rows.append([InlineKeyboardButton(
         "📋 All Candidates", callback_data=f"dscan:{job_id}:list:1",
+    )])
+    rows.append([InlineKeyboardButton(
+        "🧠 Network Intelligence", callback_data=f"dscan:{job_id}:intel:overview",
     )])
     if counts["verified"]:
         rows.append([InlineKeyboardButton(
@@ -421,6 +427,85 @@ async def _mark_discovery_cancelled(db, job_id, msg, host, overview=None, tg_id=
             pass
 
 
+async def _load_previous_discovery(db, tg_id, target, current_job_id):
+    """The latest completed discovery for the same target and user."""
+    rows = await db.fetchall(
+        "SELECT job_id, target, result_json FROM scan_jobs "
+        "WHERE scan_type='DISCOVERY' AND status='COMPLETED' "
+        "AND user_telegram_id=? AND job_id<>? AND result_json IS NOT NULL "
+        "ORDER BY id DESC LIMIT 5",
+        (tg_id, current_job_id),
+    )
+    wanted = normalise_host(target)
+    for row in rows:
+        try:
+            import json as _json
+            payload = _json.loads(row.get("result_json") or "{}")
+        except Exception:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        previous_target = (
+            payload.get("domain") or payload.get("target") or row.get("target")
+        )
+        if normalise_host(previous_target) == wanted:
+            return payload
+    return None
+
+
+async def _persist_network_intel(db, job_id, host, discovery):
+    """Persist graph edges and evidence rows for later investigation."""
+    if not isinstance(discovery, dict):
+        return
+    evidence_rows = []
+    for row in (discovery.get("network_evidence") or [])[:220]:
+        if not isinstance(row, dict):
+            continue
+        evidence_rows.append((
+            row.get("evidence_id"), job_id, host, row.get("kind"),
+            row.get("value"), row.get("source"), row.get("location"),
+            row.get("status"), row.get("confidence"),
+            row.get("observed_at") or now_iso(), row.get("detail"),
+        ))
+    link_rows = []
+    for edge in (discovery.get("relationships") or {}).get("edges") or []:
+        if not isinstance(edge, dict):
+            continue
+        link_rows.append((
+            edge.get("id"), job_id, edge.get("source"), edge.get("relation"),
+            edge.get("target"), " | ".join(edge.get("evidence") or [])[:1000],
+            edge.get("confidence"), edge.get("status"),
+            edge.get("observed_at") or now_iso(),
+        ))
+        if len(link_rows) >= 300:
+            break
+    try:
+        if evidence_rows:
+            await db.conn.executemany(
+                "INSERT INTO network_evidence "
+                "(evidence_id, session_id, target, kind, value, source, location, "
+                "status, confidence, observed_at, detail) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                evidence_rows,
+            )
+        if link_rows:
+            await db.conn.executemany(
+                "INSERT INTO infrastructure_links "
+                "(link_id, session_id, source_entity, relation, target_entity, "
+                "evidence, confidence, status, observed_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                link_rows,
+            )
+        if evidence_rows or link_rows:
+            await db.conn.commit()
+    except Exception as e:
+        try:
+            await db.conn.rollback()
+        except Exception:
+            pass
+        logger.debug("network intelligence persistence skipped: %s", e)
+
+
 async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, target):
     """Run one standalone discovery session and show its overview + dashboard."""
     tg_id = update.effective_user.id
@@ -624,7 +709,51 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
             except (asyncio.CancelledError, Exception):
                 pass
         cancelled = bool(cancel_event.is_set() or discovery.get("cancelled"))
-        await report(92, "preparing the discovery report")
+        discovery["job_id"] = job_id
+        if not cancelled:
+            await report(86, "mining response resources")
+            try:
+                discovery = await augment_discovery(
+                    discovery, overview=overview, probe=_probe_subdomain,
+                    cancel_check=cancel_event.is_set,
+                    progress=lambda pct, stage: report(
+                        86 + int(pct * 0.06), stage
+                    ),
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.exception("response intelligence failed")
+                discovery["response_intel_error"] = str(e)[:300]
+                discovery.setdefault("errors", []).append(
+                    "Response intelligence: %s" % str(e)[:200]
+                )
+            cancelled = bool(cancel_event.is_set() or discovery.get("cancelled"))
+        if not cancelled:
+            # Engine triage runs after response mining: it re-checks candidates
+            # that resolved but were not confirmed, using a second engine, and
+            # keeps the existing validator as the only classifier.
+            try:
+                discovery = await augment_with_engines(
+                    discovery, probe=_probe_subdomain,
+                    cancel_check=cancel_event.is_set,
+                    emit=lambda pct, stage: report(92 + int(pct * 0.03), stage),
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.exception("http engine stage failed")
+                discovery["http_engines_error"] = str(e)[:300]
+            cancelled = bool(cancel_event.is_set() or discovery.get("cancelled"))
+        if not cancelled:
+            previous = await _load_previous_discovery(db, tg_id, host, job_id)
+            if previous:
+                try:
+                    discovery["history"] = compare_discoveries(previous, discovery)
+                except Exception as e:
+                    logger.error("discovery history comparison failed: %s", e)
+        discovery.setdefault("analytics", discovery_analytics(discovery))
+        await report(95, "preparing the discovery report")
         payload = {
             "job_id": job_id,
             "domain": host,
@@ -696,6 +825,7 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
         report_text = discovery_view.full_report(payload)
         store_scan(job_id, "DISCOVERY", payload, report_text=report_text,
                    summary=discovery_view.dashboard(payload), user_id=tg_id)
+        await _persist_network_intel(db, job_id, host, discovery)
         try:
             import json as _json
             await db.update(
@@ -827,6 +957,25 @@ def _batch_markup(job_id):
             InlineKeyboardButton("📄 PDF", callback_data=f"dscan:{job_id}:batchexport:pdf"),
             InlineKeyboardButton("📝 TXT", callback_data=f"dscan:{job_id}:batchexport:txt"),
         ],
+        _nav_row(f"dscan:{job_id}:menu"),
+    ])
+
+
+def _intel_menu(job_id):
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("🌐 Overview", callback_data=f"dscan:{job_id}:intel:overview"),
+            InlineKeyboardButton("📡 Resources", callback_data=f"dscan:{job_id}:intel:resources"),
+        ],
+        [
+            InlineKeyboardButton("🔗 Relationships", callback_data=f"dscan:{job_id}:intel:relationships"),
+            InlineKeyboardButton("🛡️ Portal", callback_data=f"dscan:{job_id}:intel:portal"),
+        ],
+        [
+            InlineKeyboardButton("🧰 Engines", callback_data=f"dscan:{job_id}:intel:engines"),
+            InlineKeyboardButton("🗂️ History", callback_data=f"dscan:{job_id}:intel:history"),
+        ],
+        [InlineKeyboardButton("📄 Full Report", callback_data=f"dscan:{job_id}:preview")],
         _nav_row(f"dscan:{job_id}:menu"),
     ])
 
@@ -1194,6 +1343,14 @@ async def handle_discovery_callback(q, context, tg_id, data):
             await _persist_discovery_payload(job_id, payload, tg_id)
         # The completed host report carries its own six actions, including
         # Back to Discovery Session.  No extra session menu is appended.
+        return
+
+    if action == "intel":
+        section = arg if arg in ("overview", "resources", "relationships", "portal", "history", "engines") else "overview"
+        await _screen(
+            q, discovery_view.network_intelligence_text(payload, section),
+            _intel_menu(job_id),
+        )
         return
 
     if action == "all":

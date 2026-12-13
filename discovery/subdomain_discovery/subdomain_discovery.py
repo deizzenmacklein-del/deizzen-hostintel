@@ -63,6 +63,9 @@ SOURCE_DNS = "dns"
 SOURCE_PAGE = "page reference"
 SOURCE_PATTERN = "candidate pattern"
 SOURCE_RELATED = "related infrastructure"
+SOURCE_RESPONSE = "response reference"
+SOURCE_CERT_SAN = "certificate SAN"
+SOURCE_PORTAL = "captive portal reference"
 
 SOURCE_LEVELS = {
     SOURCE_SUBMITTED: 1,
@@ -71,7 +74,10 @@ SOURCE_LEVELS = {
     SOURCE_CERTIFICATE: 2,
     SOURCE_DNS: 2,
     SOURCE_RELATED: 2,
+    SOURCE_CERT_SAN: 2,
     SOURCE_PAGE: 3,
+    SOURCE_RESPONSE: 3,
+    SOURCE_PORTAL: 3,
 }
 
 # Priority candidates.  A ``.co.ke`` target checks its captive portal and its
@@ -80,6 +86,13 @@ SOURCE_LEVELS = {
 ISP_LEDGER_DOMAIN = "ispledger.com"
 PROXYBACKUP_HOST = "proxybackup." + ISP_LEDGER_DOMAIN
 CO_KE_SUFFIX = "co.ke"
+
+# ISP Ledger service names used as discovery seeds when the submitted target is
+# the provider itself.  They are candidates, never guaranteed services.
+ISP_LEDGER_SEEDS = (
+    "register", "networkdesign", "whatsapp", "vpn", "sms", "blog",
+    "referrals", "demo", "ispregister", "register4", "proxybackup",
+)
 
 # Kinds that are always tested before the wider label list.
 PRIORITY_KINDS = ("priority", "isp_ledger")
@@ -403,7 +416,7 @@ async def validate_candidate(host, probe=None, wildcard=None,
             http_evidence, wildcard_state, wildcard_signature
         )
         status = LIVE if wildcard_distinct else UNVERIFIED
-    return {
+    record = {
         "host": host,
         "status": status,
         "addresses": addresses,
@@ -417,6 +430,11 @@ async def validate_candidate(host, probe=None, wildcard=None,
         "wildcard_distinct": wildcard_distinct,
         "observed_at": _now(),
     }
+    # A custom namespace such as .spot or .wifi must not be rejected because a
+    # public resolver returned NXDOMAIN.  The classification stays honest and
+    # the name remains available for an authorized local vantage check.
+    from discovery.response_intel.namespace import apply_namespace
+    return apply_namespace(record)
 
 
 def _now():
@@ -463,7 +481,12 @@ def qualifies_as_priority(candidate):
         return False
     if (candidate or {}).get("wildcard") and not (candidate or {}).get("wildcard_distinct"):
         return False
+    if (candidate or {}).get("captive"):
+        return False
     if not (candidate or {}).get("addresses"):
+        return False
+    from discovery.response_intel.namespace import addresses_are_private
+    if addresses_are_private((candidate or {}).get("addresses")):
         return False
     return _http_status(candidate) is not None
 
@@ -483,6 +506,34 @@ def _qualify(candidate):
         ),
     }
     return candidate
+
+
+def _special_portal_like(final_url, body):
+    """True when a 200 is a portal interception, not the service's own page."""
+    from urllib.parse import urlsplit, parse_qsl
+    from discovery.response_intel import namespace
+    try:
+        parts = urlsplit(str(final_url or ""))
+    except ValueError:
+        return False
+    final_host = (parts.hostname or "").lower().rstrip(".")
+    if not final_host:
+        return False
+    if namespace.is_custom_namespace(final_host) or namespace.is_private_address(final_host):
+        return True
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    portal_query = any(
+        key.lower() in ("dst", "destination", "redirect", "redirect_uri", "continue", "url")
+        and str(value).lower().startswith(("http://", "https://", "//"))
+        for key, value in query.items()
+    )
+    text = str(body or "").lower()
+    portal_page = (
+        ("<form" in text and ("password" in text or "sign in" in text))
+        or "captive portal" in text
+        or "hotspot login" in text
+    )
+    return bool(portal_query and portal_page)
 
 
 async def verify_special_candidate(host, fetch=None, timeout=None):
@@ -535,18 +586,29 @@ async def verify_special_candidate(host, fetch=None, timeout=None):
             "scheme": scheme,
             "url": url,
             "status": getattr(response, "status_code", None),
-            "final_url": (chain or [url])[-1],
+            "final_url": (
+                str(getattr(response, "url", "") or "") or (chain or [url])[-1]
+            ),
             "redirects": [dict(hop) for hop in trace],
             "error": fetch_error,
         }
         evidence["attempts"].append(attempt)
         if attempt["status"] == 200:
+            body = getattr(response, "text", "") if response is not None else ""
+            if _special_portal_like(attempt["final_url"], body):
+                evidence["reason"] = (
+                    "final response looks like a captive portal or login "
+                    "interception, not the requested service"
+                )
+                evidence["portal_intercepted"] = True
+                break
             evidence.update({
                 "verified": True,
                 "verified_via": scheme,
                 "http_status": 200,
                 "final_url": attempt["final_url"],
                 "redirects": attempt["redirects"],
+                "portal_intercepted": False,
                 "reason": None,
             })
             break
@@ -802,6 +864,20 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
         record["kind"] = item["kind"]
         record["reason"] = item["reason"]
         record["order"] = item.get("order", 0)
+    # When the provider itself is the target, its service names are ordinary
+    # subdomain candidates.  They are checked independently like every other
+    # name and never assumed to be live.
+    if root == ISP_LEDGER_DOMAIN:
+        for seed in ISP_LEDGER_SEEDS:
+            host = seed + "." + ISP_LEDGER_DOMAIN
+            if host == domain or host in candidates:
+                continue
+            candidates[host] = {
+                "host": host, "parent": domain, "kind": "isp_ledger_seed",
+                "reason": "ISP Ledger service seed", "source": SOURCE_PATTERN,
+                "sources": [SOURCE_PATTERN], "level": SOURCE_LEVELS[SOURCE_PATTERN],
+                "order": len(candidates),
+            }
     # The special ISP Ledger candidate is never an ordinary discovery result.
     # It is kept as evidence only when a real source named it.
     special_evidence = []
