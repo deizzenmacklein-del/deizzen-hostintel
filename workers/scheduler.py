@@ -15,6 +15,29 @@ logger = logging.getLogger(__name__)
 _JOB_HANDLERS = {}
 
 
+async def recover_interrupted_scans():
+    """Close scans a restart could not finish.
+
+    The bot executes scans inside its own process, so a RUNNING row at boot is
+    stale.  Marking it INTERRUPTED keeps Scan History honest and prevents a
+    cancelled or partially collected job from looking completed.
+    """
+    db = await get_db()
+    now = now_iso()
+    scans = await db.execute(
+        "UPDATE scan_jobs SET status='INTERRUPTED', finished_at=?, "
+        "error=COALESCE(error, 'interrupted by service restart') "
+        "WHERE status IN ('RUNNING', 'PENDING', 'STARTED')",
+        (now,),
+    )
+    sessions = await db.execute(
+        "UPDATE discovery_sessions SET status='INTERRUPTED', finished_at=? "
+        "WHERE status IN ('RUNNING', 'PENDING', 'STARTED')",
+        (now,),
+    )
+    return {"scans": scans.rowcount or 0, "discoveries": sessions.rowcount or 0}
+
+
 def register_job_handler(job_type, handler):
     _JOB_HANDLERS[job_type] = handler
 
@@ -43,6 +66,7 @@ class Scheduler:
         # recover interrupted jobs
         await db.execute("UPDATE background_jobs SET status='PENDING', error='recovered after restart' WHERE status='RUNNING'")
         await db.execute("UPDATE background_jobs SET status='PENDING' WHERE status='PAUSED' AND (SELECT active FROM lockdown_state WHERE id=1)=0")
+        await recover_interrupted_scans()
         try:
             from notifications.notification_queue import recover_pending
             await recover_pending()

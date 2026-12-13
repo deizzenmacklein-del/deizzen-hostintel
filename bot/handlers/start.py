@@ -156,6 +156,11 @@ async def send_dashboard(update_or_message, admin, admin_username=None, approved
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     tg_id = user.id
+    # A fresh /start cancels any half-armed input screen, so a later ordinary
+    # message is not treated as a scan or discovery target.
+    if context is not None and getattr(context, "user_data", None) is not None:
+        for key in ("scan_mode", "scan_cats", "discovery_mode"):
+            context.user_data.pop(key, None)
     await ensure_primary_owner_record()
     await ensure_backup_owner_record()
     u = await create_user(tg_id, username=user.username, display_name=user.full_name)

@@ -87,8 +87,22 @@ async def run_bulk_scan(update, context, targets, mode, cats):
         ])),
         parse_mode="HTML",
     )
-    for t in targets:
-        await run_single_scan(update, context, t, mode, cats)
+    for index, target in enumerate(targets):
+        result = await run_single_scan(update, context, target, mode, cats)
+        # Cancelling the running scan stops the batch: starting the next
+        # target after a cancel would scan a host the user just stopped.
+        if isinstance(result, dict) and str(result.get("status") or "").upper() == "CANCELLED":
+            remaining = len(targets) - index - 1
+            if remaining:
+                await update.message.reply_text(
+                    render("\n".join([
+                        design.category(design.GLYPH["cancel"], "Bulk Scan Stopped"), "",
+                        design.field("Targets not scanned", remaining),
+                        design.note("The cancelled scan stopped the whole batch."),
+                    ])),
+                    parse_mode="HTML",
+                )
+            break
 
 
 # The command modules; imported so every existing import path keeps working.

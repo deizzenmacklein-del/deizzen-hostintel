@@ -249,7 +249,7 @@ def status_word(value):
         return GLYPH["ok"], key
     if key in ("PARTIAL", "PARTIALLY COMPLETED", "PENDING", "UNKNOWN"):
         return GLYPH["partial"], key
-    if key in ("CANCELLED", "CANCELED", "BLOCKED", "REVOKED", "DOWN", "FAILED", "ERROR"):
+    if key in ("CANCELLED", "CANCELED", "BLOCKED", "REVOKED", "DOWN", "FAILED", "ERROR", "INTERRUPTED"):
         return GLYPH["bad"], key
     return GLYPH["unknown"], key or UNKNOWN
 

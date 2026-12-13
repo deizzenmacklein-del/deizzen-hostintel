@@ -471,6 +471,42 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
         if str(overview.get("status") or "").upper() == "CANCELLED":
             await _mark_discovery_cancelled(db, job_id, msg, host, overview, tg_id)
             return
+        if str(overview.get("status") or "").upper() == "ERROR":
+            # A blocked target cannot produce a discovery overview or useful
+            # candidates.  Stop honestly instead of presenting an empty
+            # "completed" discovery.
+            error_text = "; ".join(
+                str(item) for item in (overview.get("errors") or [])
+                if str(item).strip()
+            ) or "The target could not be scanned."
+            failed_at = now_iso()
+            await db.update(
+                "discovery_sessions",
+                {"status": "FAILED", "finished_at": failed_at},
+                "session_id=?", (job_id,),
+            )
+            await db.update(
+                "scan_jobs",
+                {"status": "FAILED", "finished_at": failed_at,
+                 "error": error_text[:500]},
+                "job_id=?", (job_id,),
+            )
+            try:
+                await msg.edit_text(
+                    render("\n".join([
+                        design.category(design.GLYPH["bad"], "Discovery Failed"), "",
+                        design.field("Domain", host),
+                        design.field("Session", job_id),
+                        design.warning(discovery_view.safe_text(error_text)[:300]),
+                        "",
+                        design.note("No discovery report was stored."),
+                    ])),
+                    parse_mode="HTML",
+                    reply_markup=discovery_start_markup(),
+                )
+            except Exception as e:
+                logger.error("discovery failed message update failed: %s", e)
+            return
         overview["job_id"] = job_id
         page_hosts = _page_hosts(overview)
 
@@ -860,6 +896,58 @@ async def handle_discovery_callback(q, context, tg_id, data):
         return
     cached = get_scan(job_id) or await load_scan(job_id)
     if not cached or cached.get("kind") != "DISCOVERY":
+        # The result payload is written when discovery finishes.  A session
+        # that is still running, or stopped by a restart, must not be called
+        # "expired".
+        db = await get_db()
+        row = await db.fetchone(
+            "SELECT user_telegram_id, target, status, error FROM scan_jobs "
+            "WHERE job_id=? AND scan_type='DISCOVERY'",
+            (job_id,),
+        )
+        if row and (row.get("user_telegram_id") in (None, tg_id)
+                    or await is_admin(tg_id)):
+            status = str(row.get("status") or "").upper()
+            lines = [
+                design.field("Domain", row.get("target")),
+                design.field("Discovery reference", job_id),
+                design.status_field("Status", status),
+            ]
+            markup = InlineKeyboardMarkup([_nav_row("user:usermenu")])
+            if status in ("RUNNING", "PENDING", "STARTED"):
+                title, emoji = "Discovery In Progress", design.GLYPH["scan"]
+                lines.append(design.note(
+                    "The discovery is still running. Its live progress message "
+                    "stays active in this chat."
+                ))
+                markup = InlineKeyboardMarkup([
+                    [InlineKeyboardButton(
+                        "❌ Cancel Discovery",
+                        callback_data=f"scan_cancel:{job_id}:discovery",
+                    )],
+                    _nav_row("user:usermenu"),
+                ])
+            elif status in ("FAILED", "ERROR"):
+                title, emoji = "Discovery Failed", design.GLYPH["bad"]
+                if row.get("error"):
+                    lines.append(design.warning(discovery_view.safe_text(str(row.get("error")))[:300]))
+                lines.append(design.note("No discovery report was stored."))
+            elif status == "CANCELLED":
+                title, emoji = "Discovery Cancelled", design.GLYPH["cancel"]
+                lines.append(design.note("This discovery stopped before a report was stored."))
+            elif status == "INTERRUPTED":
+                title, emoji = "Discovery Interrupted", design.GLYPH["warning"]
+                lines.append(design.note(
+                    "The service restarted before this discovery finished. "
+                    "Run it again to collect fresh evidence."
+                ))
+            else:
+                title, emoji = "Discovery Report Unavailable", design.GLYPH["warning"]
+                lines.append(design.note("No stored discovery payload is available."))
+            await _screen(q, render("\n".join([
+                design.category(emoji, title), "", *lines,
+            ])), markup)
+            return
         await _reply(q, render("\n".join([
             design.category(design.GLYPH["bad"], "Discovery Not Found"), "",
             design.warning("The session expired or does not exist. Start a new discovery."),
