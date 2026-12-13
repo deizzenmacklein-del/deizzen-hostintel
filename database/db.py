@@ -38,6 +38,10 @@ class Database:
             "ALTER TABLE scan_jobs ADD COLUMN cancelled_at TEXT",
             "ALTER TABLE scan_jobs ADD COLUMN cancelled_by INTEGER",
             "ALTER TABLE scan_jobs ADD COLUMN cancel_reason TEXT",
+            "ALTER TABLE registry_entries ADD COLUMN submitted_by INTEGER",
+            "ALTER TABLE registry_entries ADD COLUMN submitted_username TEXT",
+            "ALTER TABLE registry_entries ADD COLUMN submission_source TEXT",
+            "ALTER TABLE registry_entries ADD COLUMN submitted_at TEXT",
         ):
             try:
                 await self.conn.execute(stmt)

@@ -431,7 +431,7 @@ def test_server_cdn_and_performance_have_no_fabricated_confidence():
     scan = _scan()
     tech = design.unstyle(section_text(scan, "tech"))
     assert tech.count("SERVER SOFTWARE") == 1
-    assert "⚙️ DETECTED TECHNOLOGIES: Nginx" in tech
+    assert "✅ CONFIRMED TECHNOLOGIES: Nginx" in tech
     assert "Supporting evidence: server:nginx" in tech
 
     cdn = design.unstyle(section_text(scan, "cdn"))

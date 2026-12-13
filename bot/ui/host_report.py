@@ -397,7 +397,12 @@ def redirect_detail(scan):
             for hop in data.get("hops") or []:
                 status = status_text(hop.get("status"))
                 target = hop.get("location")
-                rows.append(("bullet", "", f"{G['hop']} {status} -> {target}" if target else f"{G['hop']} {status}"))
+                timing = hop.get("elapsed_ms")
+                suffix = f" · {timing} ms" if isinstance(timing, int) else ""
+                rows.append(("bullet", "", (
+                    f"{G['hop']} {status} -> {target}{suffix}" if target
+                    else f"{G['hop']} {status}{suffix}"
+                )))
             if data.get("final_status") is not None:
                 rows.append(("bullet", "", f"{G['destination']} final {status_text(data.get('final_status'))} · {data.get('final_url')}"))
             rows.append(("field", f"{G['hop']} Hop count", data.get("redirects")))
@@ -528,7 +533,14 @@ def dns_rows(scan, include_dnssec=True):
     if not has_values and not nxdomain and not failed and not dns_error:
         rows.append(("note", "", "The resolver returned no records for this name."))
 
-    rows.append(("field", f"{G['domain']} DNS resolver", "System default resolver"))
+    resolver = dns.get("resolver") or {}
+    resolver_addresses = resolver.get("addresses") if isinstance(resolver, dict) else None
+    if present(resolver_addresses):
+        rows.append(("field", f"{G['domain']} DNS resolver",
+                     ", ".join(str(item) for item in resolver_addresses)))
+    else:
+        rows.append(("field", f"{G['domain']} DNS resolver",
+                     "System resolver (address not exposed)"))
     registration = scan.get("registration") or {}
     if present(registration.get("registrar")):
         rows.append(("field", f"{G['provider']} Registrar", registration.get("registrar")))
@@ -732,7 +744,19 @@ def tech_rows(scan):
     if present(server):
         rows.append(("field", f"{G['server']} Server software", server))
     technologies = st.get("technologies") or []
-    if present(technologies):
+    confirmed = st.get("confirmed_technologies")
+    possible = st.get("possible_technologies")
+    if not isinstance(confirmed, list) or not isinstance(possible, list):
+        classification = str(st.get("classification") or "").upper()
+        if classification == "POSSIBLE":
+            confirmed, possible = [], list(technologies)
+        else:
+            confirmed, possible = list(technologies), []
+    if present(confirmed):
+        rows.append(("field", f"{G['verified']} Confirmed technologies", confirmed))
+    if present(possible):
+        rows.append(("field", f"{G['warning']} Possible fingerprints", possible))
+    if not present(confirmed) and not present(possible) and present(technologies):
         rows.append(("field", f"{G['tech']} Detected technologies", technologies))
     classification = str(st.get("classification") or "").upper()
     if present(classification) and classification not in ("UNKNOWN",):
@@ -1047,8 +1071,23 @@ def tls_rows(scan):
     if present(sans):
         rows.append(("field", f"{G['subject']} SANs", sans))
     chain = scan.get("certificate_chain") or scan.get("cert_chain")
-    if present(chain):
+    if isinstance(chain, (list, tuple)) and chain:
+        rows.append(("field", f"{G['issuer']} Certificate chain",
+                     f"{len(chain)} certificate(s) presented by the endpoint"))
+        for index, item in enumerate(chain[:5], start=1):
+            if not isinstance(item, dict):
+                continue
+            subject = item.get("subject") or "subject not disclosed"
+            issuer = item.get("issuer") or "issuer not disclosed"
+            rows.append(("bullet", "", f"{G['subject']} {index}. {subject} — issued by {issuer}"))
+        rows.append(("note", "", (
+            "The chain is the sequence the endpoint presented; trust is decided "
+            "by the verified handshake above."
+        )))
+    elif present(chain):
         rows.append(("field", f"{G['issuer']} Certificate chain", chain))
+    else:
+        rows.append(("note", "", "The certificate chain was not collected for this handshake."))
     if present(scan.get("certificate_error")):
         rows.append(("field", f"{G['failed']} Certificate error", scan.get("certificate_error")))
     if state["state"] != CERT_VALID:
@@ -1235,7 +1274,11 @@ def cdn_rows(scan):
         evidence = cdn.get("evidence") or []
         if present(evidence):
             rows.append(("field", f"{G['info']} Supporting evidence", text_value(evidence)))
-        if present(cdn.get("origin_uncertainty")):
+        if present(cdn.get("observed_address")):
+            rows.append(("field", f"{G['ip']} Observed address", cdn.get("observed_address")))
+        if present(cdn.get("origin_evidence")):
+            rows.append(("field", f"{G['info']} Origin evidence", cdn.get("origin_evidence")))
+        elif present(cdn.get("origin_uncertainty")):
             rows.append(("note", "", "The observed address may be a CDN edge, not the origin server."))
         return rows, True
     if http.get("http_status") is not None or http.get("https_status") is not None:

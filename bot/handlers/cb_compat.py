@@ -10,42 +10,12 @@ from bot.ui.formatting import render
 from bot.keyboards.user_kb import back_to_user_menu
 from bot.handlers import callbacks
 
+_BASE_SHOW_HISTORY = callbacks.show_user_history
 
-async def show_user_history(q, tg_id):
-    from database.db import get_db
-    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-    db = await get_db()
-    rows = await db.fetchall(
-        "SELECT * FROM scan_jobs WHERE user_telegram_id=? ORDER BY id DESC LIMIT 20",
-        (tg_id,),
-    )
-    if not rows:
-        await callbacks.say(
-            q, "<b>🗂️ MY SCAN HISTORY</b>\n\n<i>No scans yet.</i>",
-            markup=back_to_user_menu(),
-        )
-        return
-    lines = [
-        design.category("🗂️", "My Scan History"), "",
-        design.note("Tap a scan to reopen its report."),
-    ]
-    buttons = []
-    for r in rows[:8]:
-        glyph, _ = design.status_word(r["status"])
-        lines.append("")
-        lines.append(f"{glyph} {r['scan_type']} · {r['job_id']}")
-        lines.append(f"{r['target']} · {r['status']} · {str(r['created_at'])[:16]}")
-        buttons.append(InlineKeyboardButton(
-            f"📂 {r['target'][:18]} · {r['status'][:10]}",
-            callback_data=(
-                f"dscan:{r['job_id']}:menu" if r["scan_type"] == "DISCOVERY"
-                else f"scanview:{r['job_id']}:menu"
-            ),
-        ))
-    rows_kb = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
-    rows_kb.append([InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")])
-    await callbacks.say(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(rows_kb))
+async def show_user_history(q, tg_id, page=1, per_page=8):
+    """Compatibility wrapper around the paginated history screen."""
+    return await _BASE_SHOW_HISTORY(q, tg_id, page, per_page)
 
 
 async def show_account(q, tg_id):
@@ -76,8 +46,8 @@ async def show_help(q):
         design.field("Command", "/scan <host>"),
         design.category("🎛️", "Custom and Bulk"),
         design.field("Ports", "/ports <host> [ports]"),
-        design.category("🛰️", "SNI Analysis"),
-        design.field("Command", "/sni <hostname> [ip]"),
+        design.category("🖼️", "Image Scanner"),
+        design.field("Status", "UNVERIFIED · planned, not operational"),
         design.category("🌐", "WebSocket Test"),
         design.field("Command", "/ws <wss://endpoint>"),
         design.category("🔍", "Subdomain Discovery"),

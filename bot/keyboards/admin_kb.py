@@ -7,7 +7,7 @@ def admin_main_menu():
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton("🔍 Host Scanner", callback_data="user:host_scanner"),
-            InlineKeyboardButton("🛰️ SNI Analyzer", callback_data="user:sni"),
+            InlineKeyboardButton("🖼️ Image Scanner", callback_data="user:image"),
         ],
         [
             InlineKeyboardButton("🌐 WebSocket Tester", callback_data="user:ws"),
@@ -29,7 +29,6 @@ def admin_full_menu():
             InlineKeyboardButton("👤 My Account", callback_data="user:account"),
         ],
         [InlineKeyboardButton("🔔 Notifications Centre", callback_data="notif:MENU")],
-        [InlineKeyboardButton("🖼️ Image Scanner · UNVERIFIED", callback_data="user:image")],
         [InlineKeyboardButton("❓ Help & Commands", callback_data="user:help")],
         [
             InlineKeyboardButton("📊 System Overview", callback_data="admin:overview"),

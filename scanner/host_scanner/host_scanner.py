@@ -190,6 +190,79 @@ def _certificate_details(der, host):
     }
 
 
+def _chain_summary(cert):
+    """One presented certificate, summarised for the report."""
+    from cryptography.x509.oid import NameOID
+    try:
+        subject = [attr.value for attr in cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)]
+    except Exception:
+        subject = []
+    try:
+        issuer = [attr.value for attr in cert.issuer.get_attributes_for_oid(NameOID.COMMON_NAME)]
+    except Exception:
+        issuer = []
+    not_after = getattr(cert, "not_valid_after_utc", None)
+    if not_after is None:
+        try:
+            not_after = cert.not_valid_after.replace(tzinfo=timezone.utc)
+        except Exception:
+            not_after = None
+    return {
+        "subject": ", ".join(subject) or None,
+        "issuer": ", ".join(issuer) or None,
+        "not_after": not_after.isoformat() if not_after else None,
+    }
+
+
+def _certificate_chain(ssock, host, ip, port):
+    """Best-effort certificate chain actually presented by the endpoint.
+
+    Python exposes the chain directly on newer runtimes.  Where it does not,
+    ``openssl s_client`` is used read-only.  An unavailable chain is recorded
+    as not collected, never as complete.
+    """
+    from cryptography import x509
+    records = []
+    obj = getattr(ssock, "_sslobj", None) if ssock is not None else None
+    getter = getattr(obj, "get_unverified_chain", None) if obj is not None else None
+    if callable(getter):
+        try:
+            for cert in getter() or []:
+                try:
+                    der = cert.public_bytes(ssl._ssl.ENCODING_DER)  # type: ignore[attr-defined]
+                    records.append(_chain_summary(x509.load_der_x509_certificate(der)))
+                except Exception:
+                    continue
+        except Exception:
+            records = []
+    if records:
+        return records
+    import shutil
+    import subprocess
+    if not shutil.which("openssl") or not ip:
+        return []
+    command = ["openssl", "s_client", "-showcerts", "-connect", "%s:%s" % (ip, port)]
+    if host and not _is_ip_literal(host):
+        command[3:3] = ["-servername", host]
+    try:
+        completed = subprocess.run(
+            command, input=b"", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+        blocks = re.findall(
+            b"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
+            completed.stdout or b"", re.DOTALL,
+        )
+        for block in blocks[:8]:
+            try:
+                records.append(_chain_summary(x509.load_pem_x509_certificate(block)))
+            except Exception:
+                continue
+    except Exception:
+        return []
+    return records
+
+
 def _certificate_status(details, verify_error):
     """The specific certificate state behind a failed verification."""
     now = datetime.now(timezone.utc)
@@ -252,6 +325,11 @@ def _capture_unverified_certificate(host, ip, port, timings, verify_error):
             timings.update(details)
             timings["certificate_status"] = _certificate_status(details, verify_error)
             timings["tls_verification"] = "TLS UNVERIFIED"
+        chain = _certificate_chain(ssock, host, ip, port)
+        timings["certificate_chain"] = chain
+        timings["certificate_chain_status"] = (
+            "PRESENTED (%d certificate(s))" % len(chain) if chain else "NOT COLLECTED"
+        )
     except Exception as exc:
         if not timings.get("certificate_error"):
             timings["certificate_error"] = str(exc)[:300]
@@ -272,6 +350,7 @@ def _measure_connection(host, port, scheme):
         "cert_issuer": None, "cert_subject": None, "cert_san": [],
         "cert_remaining_days": None,
         "certificate_error": None, "tls_verification": None,
+        "certificate_chain": [], "certificate_chain_status": "NOT COLLECTED",
     }
     try:
         t0 = time.time()
@@ -335,6 +414,11 @@ def _measure_connection(host, port, scheme):
                     timings["cert_san"] = sans
             except Exception:
                 pass
+            chain = _certificate_chain(ssock, host, ip, port)
+            timings["certificate_chain"] = chain
+            timings["certificate_chain_status"] = (
+                "PRESENTED (%d certificate(s))" % len(chain) if chain else "NOT COLLECTED"
+            )
             try:
                 ssock.close()
             except Exception:
@@ -613,6 +697,16 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
         server = http_result.get("server_header")
         result["server_tech"] = detect_server_tech(headers, body_snippet)
         result["cdn"] = detect_cdn(headers, server, ip_intel)
+        if result["cdn"].get("provider"):
+            result["cdn"]["observed_address"] = ip
+            result["cdn"]["origin_evidence"] = (
+                "No verified origin address: the observed address may be a CDN "
+                "or proxy edge, not the origin server."
+            )
+        else:
+            result["cdn"]["origin_evidence"] = (
+                "No CDN or proxy signal was observed; no origin address was inferred."
+            )
     else:
         result["server_tech"] = {"technologies": [], "classification": "UNKNOWN"}
         result["cdn"] = {"classification": "NOT DETECTED", "provider": None, "evidence": []}
@@ -643,7 +737,31 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
                 ports_to_test = [int(p) for p in wanted]
             else:
                 ports_to_test = [80, 443, 22]
-            result["ports"] = await scan_ports(host, ports=ports_to_test)
+            port_cancel = threading.Event()
+            stop_watch = threading.Event()
+
+            async def _watch_port_cancel():
+                while not stop_watch.is_set():
+                    if await is_scan_cancelled_async(db, job_id):
+                        port_cancel.set()
+                        return
+                    await asyncio.sleep(0.4)
+
+            watcher = None
+            if job_id is not None and db is not None:
+                watcher = asyncio.create_task(_watch_port_cancel())
+            try:
+                result["ports"] = await scan_ports(
+                    host, ports=ports_to_test, cancel_check=port_cancel.is_set,
+                )
+            finally:
+                stop_watch.set()
+                if watcher is not None:
+                    watcher.cancel()
+                    try:
+                        await watcher
+                    except (asyncio.CancelledError, Exception):
+                        pass
             errors = [
                 p for p in (result["ports"] or [])
                 if isinstance(p, dict) and p.get("error") == "port not in allowlist"
@@ -1150,6 +1268,7 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
         "tls_version", "cipher", "certificate_status", "cert_issuer",
         "cert_not_after", "cert_not_before", "cert_subject", "cert_san",
         "cert_remaining_days", "certificate_error", "tls_verification",
+        "certificate_chain", "certificate_chain_status",
     )
     try:
         t = await asyncio.to_thread(_measure_connection, host, port, scheme_for_timing)

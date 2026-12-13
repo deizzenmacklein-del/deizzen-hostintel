@@ -78,34 +78,46 @@ def detect_cdn(headers, server_header=None, ip_info=None):
 def detect_server_tech(headers, body_snippet=None):
     h = {k.lower(): v for k, v in (headers or {}).items()}
     server = h.get("server", "")
-    tech = []
+    confirmed = []
+    possible = []
     evidence = []
     s = server.lower()
     for name, keys in SERVER_TECH_PATTERNS:
         for k in keys:
             if k in s:
-                tech.append(name)
+                confirmed.append(name)
                 evidence.append(f"server:{k}")
                 break
     powered = h.get("x-powered-by", "")
     if powered:
-        tech.append(powered)
+        confirmed.append(powered)
         evidence.append(f"x-powered-by:{powered}")
-    # framework hints from headers
+    # Framework hints from response headers are direct evidence.
     if h.get("x-aspnet-version"):
-        tech.append(f"ASP.NET {h.get('x-aspnet-version')}")
+        confirmed.append(f"ASP.NET {h.get('x-aspnet-version')}")
         evidence.append("x-aspnet-version")
     if h.get("x-drupal-cache") or "drupal" in (h.get("x-generator") or "").lower():
-        tech.append("Drupal")
+        confirmed.append("Drupal")
         evidence.append("drupal")
-    if "wordpress" in (h.get("link") or "").lower() or "wp-" in (body_snippet or "").lower():
-        tech.append("WordPress (hint)")
+    # Body-only hints stay possible; they are not a confirmed fingerprint.
+    body_text = (body_snippet or "").lower()
+    if ("wordpress" in (h.get("link") or "").lower()
+            or "wp-" in body_text or "wordpress" in body_text):
+        possible.append("WordPress (hint)")
         evidence.append("wordpress-hint")
-    # body-based (limited)
-    body = (body_snippet or "").lower()
+    body = body_text
     if "react" in body:
+        possible.append("React (hint)")
         evidence.append("react-hint")
-    classification = "CONFIRMED" if tech else "UNKNOWN"
-    confidence = "HIGH" if tech else "LOW"
-    return {"technologies": tech, "server_header": server, "classification": classification,
-            "confidence": confidence, "evidence": evidence}
+    technologies = list(dict.fromkeys(confirmed + possible))
+    classification = "CONFIRMED" if confirmed else ("POSSIBLE" if possible else "UNKNOWN")
+    confidence = "HIGH" if confirmed else ("LOW" if possible else "LOW")
+    return {
+        "technologies": technologies,
+        "confirmed_technologies": confirmed,
+        "possible_technologies": possible,
+        "server_header": server,
+        "classification": classification,
+        "confidence": confidence,
+        "evidence": evidence,
+    }

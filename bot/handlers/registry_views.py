@@ -97,6 +97,11 @@ async def registry_list_page(q, page=1, per_page=PER_PAGE):
         lines.append("")
         lines.append(design.status_field(f"#{r['registry_number']} {r['host']}", r["status"]))
         lines.append(f"IP: {r['resolved_ip']} · HTTP: {r['http_status']}")
+        if r.get("submitted_by") is not None:
+            submitter = str(r.get("submitted_by"))
+            if r.get("submitted_username"):
+                submitter += " (@" + str(r.get("submitted_username")).lstrip("@") + ")"
+            lines.append(f"Submitted by: {submitter}")
         if r["server_tech"]:
             lines.append(design.note(r["server_tech"]))
     host_row = [
@@ -144,6 +149,13 @@ async def registry_host_page(q, registry_number):
         design.field("First seen", str(entry["first_discovered"])[:19]),
         design.field("Last verified", str(entry["last_verified"])[:19]),
         design.field("Monitoring", "ON" if entry.get("monitoring_enabled") else "OFF"),
+        design.field("Submitted by", entry.get("submitted_by") or "not recorded"),
+        design.field("Submitter username",
+                    ("@" + str(entry.get("submitted_username")).lstrip("@"))
+                    if entry.get("submitted_username") else "not recorded"),
+        design.field("Submission source", entry.get("submission_source") or "not recorded"),
+        design.field("Submitted at", str(entry.get("submitted_at"))[:19]
+                    if entry.get("submitted_at") else "not recorded"),
         "",
         design.category("🕓", "Change History"),
     ]

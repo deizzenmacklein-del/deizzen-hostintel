@@ -192,9 +192,13 @@ def _redirect_evidence(scan):
             for hop in data.get("hops") or []:
                 status = _status_text(hop.get("status"))
                 target = hop.get("location")
+                timing = hop.get("elapsed_ms")
+                suffix = f" · {timing} ms" if isinstance(timing, int) else ""
                 # Only a redirect response has a destination; the final
                 # response must not be given an invented Location.
-                rows.append(bullet(f"{status} -> {target}" if target else status))
+                rows.append(bullet(
+                    f"{status} -> {target}{suffix}" if target else f"{status}{suffix}"
+                ))
             # Only a response that was actually read is a final observation.
             # A loop, hop limit or failed hop has none; its completion state
             # above already says so.
@@ -270,12 +274,21 @@ def _port_summary(scan):
     fields = [
         field("Target", scan.get("host")),
         field("Observed", scan.get("timestamp")),
+    ]
+    if str(scan.get("status") or "").upper() == "CANCELLED":
+        fields.extend([
+            field("Scan state", "CANCELLED · partial evidence"),
+            field("Untested ports", "NOT TESTED, not CLOSED"),
+        ])
+    fields += [
         field("Ports tested", summary["tested"]),
         field("Open", summary["open"]),
         field("Identified", summary["identified"]),
         field("Open ports", summary["open_ports"]),
         field("Open, not identified", summary["not_identified_open"]),
     ]
+    if summary.get("untested"):
+        fields.append(field("Not tested (cancelled)", summary["untested_ports"]))
     lines.extend(_block(GLYPH["ports"], "Port Intelligence", fields))
     if summary["services"]:
         services = [category(GLYPH["ports"], "Identified Services")]
@@ -385,7 +398,7 @@ def section_text(scan, section):
         lines.append(design.evidence(
             design.NOT_TESTED, "No TLS handshake was established for this host.",
         ))
-        lines.append(note("Use the SNI Analyzer for a dedicated TLS inspection."))
+        lines.append(note("Use the TLS & Certificate section for the full certificate evidence."))
         return "\n".join(lines)
 
     if section == "full":

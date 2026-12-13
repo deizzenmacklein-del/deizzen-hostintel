@@ -182,7 +182,7 @@ def _header(canvas, doc):
                "Helvetica-Bold", 17 if first else 12.5, WHITE)
     meta = getattr(doc, "deizzen_meta", {})
     if first:
-        _draw_rich(canvas, MARGIN, PAGE_H - 54, "HOST INTELLIGENCE REPORT",
+        _draw_rich(canvas, MARGIN, PAGE_H - 54, meta.get("report_title", "HOST INTELLIGENCE REPORT"),
                    "Helvetica-Bold", 10.5, colors.HexColor("#8FD3D3"))
         canvas.setFont("Helvetica", 8.4)
         canvas.setFillColor(colors.HexColor("#BECBDB"))
@@ -402,6 +402,7 @@ def host_scan_pdf(scan, job_id=None, title="DEIZZEN HOSTINTEL"):
         pageCompression=0,
     )
     doc.deizzen_meta = {
+        "report_title": "HOST INTELLIGENCE REPORT",
         "target": scan.get("host") or scan.get("target") or "-",
         "timestamp": scan.get("timestamp") or scan.get("started_at") or "-",
         "reference": scan.get("job_id"),
@@ -414,3 +415,79 @@ def host_scan_pdf(scan, job_id=None, title="DEIZZEN HOSTINTEL"):
     doc.addPageTemplates([PageTemplate(id="main", frames=[frame], onPage=_header)])
     doc.build(_story(scan, styles))
     return buf.getvalue()
+
+
+def _text_story(text, styles):
+    """Render a composed plain-text report with its headings and emoji."""
+    from bot.ui import design
+
+    story = []
+    for raw in str(text or "").splitlines():
+        line = design.unstyle(raw).replace("**", "").rstrip()
+        if not line.strip():
+            story.append(Spacer(1, 4))
+            continue
+        letters = [char for char in line if char.isalpha()]
+        is_heading = (
+            len(line) <= 78
+            and ":" not in line
+            and len(letters) >= 3
+            and all(not char.islower() for char in letters)
+        )
+        style = styles["section"] if is_heading else styles["value"]
+        story.append(Paragraph(_rich(line), style))
+        if is_heading:
+            story.append(Spacer(1, 3))
+    return story
+
+
+def text_report_pdf(title, text, target="-", reference=None):
+    """Build an emoji-capable PDF from a composed report."""
+    _register_font()
+    styles = _styles()
+    buf = io.BytesIO()
+    doc = BaseDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=MARGIN,
+        rightMargin=MARGIN,
+        topMargin=124,
+        bottomMargin=52,
+        title=_clean(title) + (f" {reference}" if reference else ""),
+        author="Team Deizzen",
+        subject="Host Intelligence Report",
+        pageCompression=0,
+    )
+    doc.deizzen_meta = {
+        "report_title": str(title).upper(),
+        "target": target or "-",
+        "timestamp": "-",
+        "reference": reference,
+        "state": "LIVE",
+    }
+    frame = Frame(
+        doc.leftMargin, doc.bottomMargin, doc.width, doc.height,
+        id="body", leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0,
+    )
+    doc.addPageTemplates([PageTemplate(id="main", frames=[frame], onPage=_header)])
+    story = _text_story(text, styles)
+    story.append(Spacer(1, 8))
+    story.append(Paragraph(_rich("👑 Project Owner: Deizzen"), styles["note"]))
+    story.append(Paragraph(_rich("🛠️ Developed by: Team Deizzen"), styles["note"]))
+    story.append(Paragraph(_rich("⚡ POWERED BY DEIZZEN 001"), styles["note"]))
+    doc.build(story)
+    return buf.getvalue()
+
+
+def discovery_pdf(payload, text=None):
+    """Build the discovery report PDF with the same emoji font as host scans."""
+    from bot.ui.discovery_view import full_report
+
+    payload = payload if isinstance(payload, dict) else {}
+    result = payload.get("discovery") or {}
+    target = result.get("domain") or payload.get("domain") or "-"
+    text = text or full_report(payload)
+    return text_report_pdf(
+        "SUBDOMAIN DISCOVERY REPORT", text,
+        target=target, reference=payload.get("job_id"),
+    )

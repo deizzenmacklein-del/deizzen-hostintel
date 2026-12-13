@@ -103,6 +103,8 @@ def _hops(trace):
             "url": sanitize_url(url),
             "status": item.get("status"),
             "location": sanitize_url(destination),
+            "connect_ms": item.get("connect_ms"),
+            "elapsed_ms": item.get("elapsed_ms"),
             "raw_url": url,
             "raw_location": destination,
         })

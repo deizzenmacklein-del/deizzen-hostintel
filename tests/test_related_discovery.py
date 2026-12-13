@@ -39,9 +39,8 @@ def test_skytrix_candidates_use_the_registrable_domain():
     candidates = _candidates("login.skytrix.co.ke")
     assert "www.skytrix.co.ke" in candidates
     assert "captive.skytrix.co.ke" in candidates
-    assert "login.skytrix.co.ke" in candidates
-    # the submitted subdomain is kept, not replaced by its parent
-    assert candidates["login.skytrix.co.ke"]["kind"] == "submitted"
+    # the submitted host is the discovery target, never its own candidate
+    assert "login.skytrix.co.ke" not in candidates
     assert candidates["captive.skytrix.co.ke"]["parent"] == "login.skytrix.co.ke"
 
 
@@ -82,7 +81,8 @@ async def test_discover_subdomains_reports_each_state(monkeypatch):
     result = await sd.discover_subdomains("wattex.com", related_domains=["ispledger.com"], probe=probe)
     by_host = {c["host"]: c["status"] for c in result["candidates"]}
     assert by_host["www.wattex.com"] == sd.LIVE
-    assert by_host["wattex.com"] == sd.UNVERIFIED
+    # The submitted root is not returned as one of its own discovered hosts.
+    assert "wattex.com" not in by_host
     assert by_host["proxybackup.ispledger.com"] == sd.UNRESOLVED
     assert result["confirmed"] == ["www.wattex.com"]
     assert "proxybackup.ispledger.com" in result["unresolved"]
@@ -138,7 +138,7 @@ def test_candidate_dedup_is_case_insensitive():
         "api.wattex.com",
     ]
     candidates = sd.candidate_hostnames("WATTEX.com", related_domains=["Ispledger.COM"])
-    assert "wattex.com" in candidates
+    assert "wattex.com" not in candidates
     assert "WWW.wattex.com" not in candidates
     assert "ispledger.com" in candidates
 

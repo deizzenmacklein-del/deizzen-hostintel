@@ -332,7 +332,7 @@ async def test_run_discovery_stores_one_session_and_sends_overview_then_dashboar
     async def fake_recursive(*args, **kwargs):
         return {"hosts": {}, "by_depth": {}, "total": 0}
 
-    async def fake_probe(result, probe, limit=20):
+    async def fake_probe(result, probe, limit=20, cancel_check=None):
         return result
 
     monkeypatch.setattr(host_scanner, "scan_host", fake_scan)
@@ -345,7 +345,7 @@ async def test_run_discovery_stores_one_session_and_sends_overview_then_dashboar
 
     message = update.effective_message
     assert message.edits
-    assert "HOST INTELLIGENCE REPORT" in message.edits[0][0]
+    assert any("HOST INTELLIGENCE REPORT" in text for text, _kw in message.edits)
     dashboard = design.unstyle(plain("\n".join(text for text, _kw in message.sent)))
     assert "DISCOVERY DASHBOARD" in dashboard
     assert "www.skytrix.co.ke" in dashboard

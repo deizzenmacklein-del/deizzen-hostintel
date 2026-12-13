@@ -226,13 +226,8 @@ def candidate_hostnames(domain, related_domains=(), labels=None, infra_labels=No
         if hint_root and hint_root != root and hint_root not in related:
             related.append(hint_root)
 
-    if domain == root:
-        _add(candidates, root, domain, "root", "submitted host",
-             source=SOURCE_SUBMITTED)
-    else:
-        _add(candidates, domain, domain, "submitted", "submitted host",
-             source=SOURCE_SUBMITTED)
-
+    # The submitted target is the subject of the discovery, not one of its own
+    # findings.  It is deliberately absent from the candidate map.
     _add(candidates, "www." + root, domain, "conventional",
          "www host of the registrable domain")
     for label in home_labels:
@@ -254,6 +249,9 @@ def candidate_hostnames(domain, related_domains=(), labels=None, infra_labels=No
                 "infrastructure label '%s' on a related domain" % label,
                 source=SOURCE_RELATED,
             )
+    # The submitted host is the discovery target.  A label list that includes
+    # its own first label must not turn it into one of its own candidates.
+    candidates.pop(domain, None)
     return candidates
 
 
@@ -499,8 +497,24 @@ def dedupe_hosts(hosts):
     return [seen[key] for key in seen]
 
 
+def _in_domain(name, domain):
+    """True for the domain itself or a real subdomain, never a suffix lookalike.
+
+    ``evil-example.com`` must not pass for ``example.com``.  A wildcard prefix
+    is allowed here so the caller can report it as a rejected certificate entry.
+    """
+    name = normalise_host(name)
+    domain = normalise_host(domain)
+    if not name or not domain:
+        return False
+    if name.startswith("*."):
+        name = name[2:]
+    return name == domain or name.endswith("." + domain)
+
+
 async def crtsh_subdomains(domain):
-    """Query crt.sh for subdomains."""
+    """Query crt.sh for names in the submitted domain's own tree."""
+    domain = normalise_host(domain)
     results = set()
     try:
         async with httpx.AsyncClient(timeout=Config.RESP_TIMEOUT) as c:
@@ -512,11 +526,10 @@ async def crtsh_subdomains(domain):
                     return results
                 for entry in data:
                     name_value = entry.get("name_value", "")
-                    for line in name_value.split("\n"):
+                    for line in str(name_value).split("\n"):
                         line = normalise_host(line)
-                        if line and "*" not in line:
-                            if line.endswith(domain.lower()):
-                                results.add(line)
+                        if line and _in_domain(line, domain):
+                            results.add(line)
     except Exception:
         pass
     return results
@@ -568,8 +581,61 @@ async def related_domain_hints(domain, certificate_names=()):
     return found
 
 
+async def _emit_progress(progress, percent, stage):
+    """Report a real discovery stage without letting display failure stop it."""
+    if progress is None:
+        return
+    try:
+        value = progress(percent, stage)
+        if asyncio.iscoroutine(value):
+            await value
+    except Exception:
+        pass
+
+
+async def _validate_candidates(candidates, probe, wildcard, cancel_check=None,
+                               concurrency=None):
+    """Validate candidates in bounded batches and stop cleanly when asked.
+
+    A cancellation leaves unfinished names as ``UNVERIFIED`` with an explicit
+    reason; it never turns them into a failed DNS result or a live finding.
+    """
+    hosts = list(candidates)
+    if not hosts:
+        return [], False
+    try:
+        limit = int(concurrency if concurrency is not None else Config.MAX_CONCURRENCY)
+    except (TypeError, ValueError):
+        limit = 5
+    limit = max(1, min(limit, 20))
+    results = []
+    cancelled = False
+    for index in range(0, len(hosts), limit):
+        if cancel_check is not None and cancel_check():
+            cancelled = True
+            break
+        batch = hosts[index:index + limit]
+        results.extend(await asyncio.gather(*(
+            validate_candidate(host, probe, wildcard=wildcard) for host in batch
+        )))
+    if len(results) < len(hosts):
+        cancelled = True
+        for host in hosts[len(results):]:
+            candidates[host].update({
+                "status": UNVERIFIED,
+                "addresses": candidates[host].get("addresses") or [],
+                "error": "not tested: discovery cancelled",
+                "http": {"responded": False},
+                "confirmed": False,
+                "wildcard": False,
+                "observed_at": _now(),
+            })
+    return results, cancelled
+
+
 async def discover_subdomains(domain, related_domains=None, labels=None, probe=None,
-                              include_related=True, page_hosts=None):
+                              include_related=True, page_hosts=None,
+                              cancel_check=None, progress=None, concurrency=None):
     """Discover related hostnames for one submitted host.
 
     Sources are certificate transparency, DNS labels and hostnames referenced
@@ -583,12 +649,13 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
     domain = normalise_host(domain)
     observed_at = _now()
     root = registrable_domain(domain)
+    await _emit_progress(progress, 20, "collecting candidates")
     raw_crt = await crtsh_subdomains(domain)
     # The resolver loop is blocking; keep it off the event loop.
     dnsbf = await asyncio.to_thread(dns_bruteforce_subdomains, domain)
     page = {
         normalise_host(host) for host in (page_hosts or [])
-        if normalise_host(host) and normalise_host(host).endswith("." + root)
+        if normalise_host(host) and _in_domain(normalise_host(host), root)
     }
     rejected = []
     for name in sorted(raw_crt):
@@ -598,7 +665,7 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
                 "reason": "wildcard certificate entry",
             })
     all_subs = set(raw_crt) | set(dnsbf) | page
-    # remove wildcard and domain itself
+    # Remove wildcard and the submitted target itself.
     all_subs = {normalise_host(s) for s in all_subs if not normalise_host(s).startswith("*")}
     all_subs = {s for s in all_subs if s and s != domain}
 
@@ -608,6 +675,8 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
         hints = await related_domain_hints(domain, certificate_names=tuple(raw_crt))
 
     candidates = candidate_hostnames(domain, related_domains=hints, labels=labels)
+    # A stale caller or source can still propose the target; it is not a finding.
+    candidates.pop(domain, None)
     source_sets = (
         (SOURCE_CERTIFICATE, raw_crt),
         (SOURCE_DNS, dnsbf),
@@ -620,6 +689,8 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
             host = normalise_host(host)
             if not host or host == domain or host.startswith("*"):
                 continue
+            if not _in_domain(host, root):
+                continue
             record = candidates.setdefault(host, {
                 "host": host, "parent": domain, "kind": "discovered",
                 "reason": "seen in %s" % source,
@@ -627,7 +698,7 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
             _merge_source(record, source, observed_at)
     priority = priority_candidates(domain)
     for item in priority:
-        if item["special"]:
+        if item["special"] or item["host"] == domain:
             continue
         record = candidates.get(item["host"])
         if record is None:
@@ -655,15 +726,17 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
         if record is not None:
             special_evidence.append({"host": item["host"], "source": "discovery source"})
 
-    results = await asyncio.gather(*(
-        validate_candidate(h["host"], probe, wildcard=wildcard)
-        for h in candidates.values()
-    ))
-    for result in results:
-        candidate = candidates[result["host"]]
-        candidate.update(result)
+    await _emit_progress(progress, 45, "validating candidates")
+    results, cancelled = await _validate_candidates(
+        candidates, probe, wildcard, cancel_check=cancel_check,
+        concurrency=concurrency,
+    )
+    for item in results:
+        candidate = candidates[item["host"]]
+        candidate.update(item)
         if not candidate.get("sources"):
             _merge_source(candidate, SOURCE_PATTERN, observed_at)
+    await _emit_progress(progress, 75, "preparing discovery results")
 
     result = {
         "domain": domain,
@@ -679,6 +752,7 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
         "rejected": rejected,
         "wildcard": bool(wildcard),
         "wildcard_addresses": wildcard,
+        "cancelled": cancelled,
         "sources": {
             "certificate transparency": len(raw_crt),
             "dns": len(dnsbf),
@@ -731,11 +805,7 @@ async def discover_working_subdomains(domain, labels=None, probe=None):
     ).items():
         candidates.setdefault(host, record)
     # The submitted host itself is the scan target, not a discovery finding.
-    removed = candidates.pop(domain, None)
-    if removed is not None:
-        result["rejected"].append({
-            "host": domain, "reason": "submitted host, not a discovered subdomain",
-        })
+    candidates.pop(domain, None)
     if not candidates:
         return result
     for candidate in candidates.values():
@@ -754,7 +824,13 @@ async def discover_working_subdomains(domain, labels=None, probe=None):
 
 def _summarise(result):
     """Recompute the status, priority and source lists after an update."""
-    ordered = sorted(result.get("candidates") or [], key=_candidate_sort_key)
+    submitted = normalise_host(result.get("domain"))
+    ordered = [
+        candidate for candidate in (result.get("candidates") or [])
+        if isinstance(candidate, dict)
+        and normalise_host(candidate.get("host")) != submitted
+    ]
+    ordered = sorted(ordered, key=_candidate_sort_key)
     for candidate in ordered:
         _qualify(candidate)
     result["candidates"] = ordered
@@ -775,14 +851,19 @@ def _summarise(result):
     return result
 
 
-async def probe_candidates(result, probe, limit=20):
+async def probe_candidates(result, probe, limit=20, cancel_check=None):
     """Probe resolving candidates and promote the ones that answer to LIVE.
 
     The limit keeps the existing scan limits: names beyond it stay UNVERIFIED
-    rather than being reported as live.
+    rather than being reported as live.  A cancellation stops the batch and
+    leaves the untested names unverified.
     """
     probed = 0
+    cancelled = False
     for candidate in result.get("candidates", []):
+        if cancel_check is not None and cancel_check():
+            cancelled = True
+            break
         if probed >= limit:
             break
         if candidate.get("status") != UNVERIFIED or not candidate.get("addresses"):
@@ -805,4 +886,6 @@ async def probe_candidates(result, probe, limit=20):
         if responded:
             candidate["status"] = LIVE
             candidate["confirmed"] = True
+    if cancelled:
+        result["cancelled"] = True
     return _summarise(result)

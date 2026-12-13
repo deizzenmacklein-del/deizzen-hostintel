@@ -21,10 +21,12 @@ logger = logging.getLogger(__name__)
 
 ACTION_CANCEL_HOST = "cancel_host_scan"
 ACTION_CANCEL_PORT = "cancel_port_scan"
+ACTION_CANCEL_DISCOVERY = "cancel_discovery"
 
 ACTION_TO_SCAN_TYPE = {
     ACTION_CANCEL_HOST: "HOST_SCAN",
     ACTION_CANCEL_PORT: "PORT_SCAN",
+    ACTION_CANCEL_DISCOVERY: "DISCOVERY",
 }
 
 
@@ -125,6 +127,8 @@ async def _signal_scan(job_id, job):
         await _signal_host_scan(job_id, job)
     elif job.get("scan_type") == "PORT_SCAN":
         await _signal_port_scan(job_id, job)
+    elif job.get("scan_type") == "DISCOVERY":
+        await _signal_discovery(job_id, job)
     else:
         raise NotImplementedError(f"no cancel signal for {job.get('scan_type')}")
 
@@ -153,6 +157,17 @@ async def _signal_port_scan(job_id, job):
     flag on `scan_jobs` is the authoritative record of the user's intent, so the
     command handler treats a set flag as a stop request.
     """
+    db = await get_db()
+    await db.update(
+        "scan_jobs",
+        {"started_at": now_iso()},
+        "job_id=?",
+        (job_id,),
+    )
+
+
+async def _signal_discovery(job_id, job):
+    """Discovery polls the same cancel flag between collection and validation."""
     db = await get_db()
     await db.update(
         "scan_jobs",

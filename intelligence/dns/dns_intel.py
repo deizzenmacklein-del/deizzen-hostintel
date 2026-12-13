@@ -24,6 +24,15 @@ def _resolver(servers=None, timeout=None):
     return r
 
 
+def configured_resolvers():
+    """Nameserver addresses from the system resolver configuration."""
+    try:
+        resolver = _resolver()
+        return [str(server) for server in resolver.nameservers]
+    except Exception:
+        return []
+
+
 def resolve_records(hostname, rtype, servers=None):
     """Resolve one record type. Returns (values, error). Backward compatible."""
     vals, ttl, err = resolve_records_ex(hostname, rtype, servers=servers)
@@ -147,6 +156,17 @@ def dns_full(hostname, cancel_check=None):
     result["ipv6"] = aaaa
     result["timestamp"] = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
     result["observed_at"] = result["timestamp"]
+    resolver_servers = configured_resolvers()
+    result["resolver"] = {
+        "addresses": resolver_servers,
+        "source": "system resolver configuration",
+        "detail": (
+            "Configured resolver address(es); the DNS response did not expose "
+            "which server actually answered."
+            if resolver_servers else
+            "The system resolver configuration did not expose an address."
+        ),
+    }
 
     # Resolver comparison: default, Google and Cloudflare (best-effort).
     # A resolver error is INCONCLUSIVE, never a disagreement.

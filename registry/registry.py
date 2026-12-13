@@ -46,11 +46,24 @@ async def _record_if_changed(registry_number, change_type, field_name, new_value
     )
 
 
+def _submission_label(data):
+    """Who submitted a host, kept readable in the registry history."""
+    submitted_by = data.get("submitted_by")
+    username = data.get("submitted_username")
+    if submitted_by in (None, ""):
+        return None
+    label = str(submitted_by)
+    if username:
+        label += " (@%s)" % str(username).lstrip("@")
+    return label
+
+
 async def add_or_update_host(host, data):
     """Create or update one unique host record.
 
     Every changed field keeps its old and new value in ``registry_history``.
-    ``first_discovered`` is never overwritten.
+    ``first_discovered`` and the first submitter are never overwritten.  The
+    first known submitter is filled in on an older record that has none.
     """
     db = await get_db()
     existing = await db.fetchone("SELECT * FROM registry_entries WHERE host=?", (host,))
@@ -71,6 +84,16 @@ async def add_or_update_host(host, data):
                 continue
             update_data[field] = new_value
             changes.append((field, old_value, new_value))
+        # Attribution belongs to the first submitter, never the latest scan.
+        for field in ("submitted_by", "submitted_username", "submission_source"):
+            new_value = data.get(field)
+            if new_value in (None, "") or existing.get(field) not in (None, ""):
+                continue
+            update_data[field] = new_value
+            changes.append((field, existing.get(field), new_value))
+        if existing.get("submitted_at") in (None, "") and data.get("submitted_by") not in (None, ""):
+            update_data["submitted_at"] = data.get("submitted_at") or now_iso()
+            changes.append(("submitted_at", existing.get("submitted_at"), update_data["submitted_at"]))
         update_data["last_verified"] = now_iso()
         await db.update("registry_entries", update_data, "host=?", (host,))
         for field, old_value, new_value in changes:
@@ -81,9 +104,15 @@ async def add_or_update_host(host, data):
             existing["registry_number"], "REVERIFIED", "last_verified",
             existing.get("last_verified"), update_data["last_verified"],
         )
+        label = _submission_label(data)
+        if label:
+            await _record_if_changed(
+                existing["registry_number"], "SUBMITTED", "submitted_by", label,
+            )
         return existing["registry_number"], False
 
     num = await next_registry_number()
+    submitted_at = now_iso()
     try:
         await db.insert("registry_entries", {
             "registry_number": num,
@@ -95,8 +124,12 @@ async def add_or_update_host(host, data):
             "cdn_proxy": data.get("cdn_proxy"),
             "working_subdomains": data.get("working_subdomains"),
             "discovery_source": data.get("discovery_source"),
-            "first_discovered": now_iso(),
-            "last_verified": now_iso(),
+            "submitted_by": data.get("submitted_by"),
+            "submitted_username": data.get("submitted_username"),
+            "submission_source": data.get("submission_source") or data.get("discovery_source"),
+            "submitted_at": submitted_at if data.get("submitted_by") not in (None, "") else None,
+            "first_discovered": submitted_at,
+            "last_verified": submitted_at,
             "monitoring_enabled": 0,
             "status": data.get("status") or "ACTIVE",
             "confidence": data.get("confidence", "UNKNOWN"),
@@ -111,10 +144,19 @@ async def add_or_update_host(host, data):
     for field in ("resolved_ip", "http_status", "server_tech", "cdn_proxy"):
         if data.get(field) not in (None, ""):
             await record_history(num, "CREATED", field, None, data.get(field))
+    label = _submission_label(data)
+    if label:
+        await record_history(num, "SUBMITTED", "submitted_by", None, label)
+        if data.get("submission_source"):
+            await record_history(
+                num, "SUBMITTED", "submission_source", None,
+                data.get("submission_source"),
+            )
     return num, True
 
 
-async def update_from_scan(scan, source="live_scan"):
+async def update_from_scan(scan, source="live_scan", submitted_by=None,
+                           submitted_username=None):
     """Register a qualifying live scan, or update the existing unique record.
 
     Returns ``(registry_number, is_new, reason)``.  A failed or blocked target
@@ -125,6 +167,11 @@ async def update_from_scan(scan, source="live_scan"):
         return None, False, reason
     host = scan.get("host")
     payload = registry_payload(scan, source=source)
+    payload.update({
+        "submitted_by": submitted_by,
+        "submitted_username": submitted_username,
+        "submission_source": source,
+    })
     number, is_new = await add_or_update_host(host, payload)
     dnssec = (scan.get("dnssec") or (scan.get("dns") or {}).get("dnssec") or {})
     await _record_if_changed(number, "DNSSEC", "status", dnssec.get("status"))

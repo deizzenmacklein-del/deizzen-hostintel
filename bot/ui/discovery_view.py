@@ -8,9 +8,30 @@ HTTP response.
 """
 from __future__ import annotations
 
+import re
+
 from bot.ui import design
 
 G = design.GLYPH
+
+_URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+
+
+def safe_url(value):
+    """A copyable URL without credentials or sensitive query values."""
+    if not value:
+        return None
+    try:
+        from intelligence.redirect_intel.redirect_intel import sanitize_url
+        return sanitize_url(str(value))
+    except Exception:
+        return "invalid URL"
+
+
+def safe_text(value):
+    """Sanitise any URL embedded in a user-facing error or evidence line."""
+    text = str(value or "")
+    return _URL_RE.sub(lambda match: safe_url(match.group(0)) or "", text)
 
 STATUS_MARKS = {
     "LIVE": G["verified"],
@@ -86,6 +107,8 @@ def is_priority(candidate):
 def candidate_label(candidate):
     if (candidate or {}).get("wildcard"):
         return "wildcard DNS, not attributed"
+    if "not tested: discovery cancelled" in str((candidate or {}).get("error") or "").lower():
+        return "NOT TESTED · discovery cancelled"
     status = str((candidate or {}).get("status") or "UNVERIFIED").upper()
     return "PRIORITY" if is_priority(candidate) else status_word(status)
 
@@ -152,7 +175,7 @@ def _group_lines(title, emoji, rows, payload, limit=12):
     return lines
 
 
-def dashboard(payload):
+def dashboard(payload, page=1, per_page=8):
     """The discovery dashboard: real counts, grouped candidates, next actions."""
     payload = _payload(payload)
     result = discovery_result(payload)
@@ -163,6 +186,11 @@ def dashboard(payload):
         meta += f" · SESSION {job_id}"
     lines = [*design.signature("Subdomain Discovery", meta=meta), ""]
 
+    if _payload(payload).get("status") == "CANCELLED" or result.get("cancelled"):
+        lines.append(design.field(f"{G['cancel']} Discovery state", "CANCELLED · partial evidence"))
+        lines.append(design.note("Checks that did not finish are not verified results."))
+        lines.append("")
+
     counts = _counts(payload)
     lines.append(design.category("📊", "Discovery Dashboard"))
     lines.append(design.field("Candidates", counts["candidates"]))
@@ -172,6 +200,20 @@ def dashboard(payload):
     lines.append(design.field(f"{G['warning']} DNS only", counts["unverified"]))
     lines.append(design.field(f"{G['failed']} Failed or unresolved", counts["failed"]))
     lines.append(design.field(f"{G['inconclusive']} Rejected records", counts["rejected"]))
+    total_candidates = counts["candidates"]
+    if total_candidates > per_page:
+        pages = max(1, (total_candidates + per_page - 1) // per_page)
+        lines.append(design.field(
+            f"{G['info']} Candidate buttons", f"page {page} of {pages}"
+        ))
+    if counts["verified"]:
+        lines.append(design.field(
+            f"{G['info']} Inspect-all batch",
+            f"first {min(20, counts['verified'])} of {counts['verified']} verified hosts (limit 20)",
+        ))
+        lines.append(design.note(
+            "Hosts outside a batch remain individually selectable on the candidate pages."
+        ))
     lines.append("")
 
     rows = candidates(payload)
@@ -279,10 +321,10 @@ def candidate_detail(payload, number):
                 ))
             if attempt.get("final_url"):
                 lines.append(design.field(f"{G['destination']} {scheme} final URL",
-                                          attempt.get("final_url")))
+                                          safe_url(attempt.get("final_url"))))
             if attempt.get("error"):
                 lines.append(design.field(f"{G['failed']} {scheme} error",
-                                          attempt.get("error")))
+                                          safe_text(attempt.get("error"))))
     elif http.get("responded"):
         lines.append(design.field("Response", "A response was observed"))
     else:
@@ -327,9 +369,10 @@ def _candidate_report_lines(item):
                                       f"{attempt.get('status')} {_reason(attempt.get('status'))}"))
         if attempt.get("final_url"):
             lines.append(design.field(f"{G['destination']} {scheme} final URL",
-                                      attempt.get("final_url")))
+                                      safe_url(attempt.get("final_url"))))
         if attempt.get("error"):
-            lines.append(design.field(f"{G['failed']} {scheme} error", attempt.get("error")))
+            lines.append(design.field(f"{G['failed']} {scheme} error",
+                                      safe_text(attempt.get("error"))))
     if item.get("priority_evidence"):
         lines.append(design.field("Priority evidence",
                                   item["priority_evidence"].get("reason")))
@@ -354,6 +397,8 @@ def full_report(payload):
     ]
     counts = _counts(payload)
     lines.append(design.category("🌐", "1. Domain Summary"))
+    if payload.get("status") == "CANCELLED" or result.get("cancelled"):
+        lines.append(design.field(f"{G['cancel']} Discovery state", "CANCELLED · partial evidence"))
     lines.append(design.field("Target", domain))
     lines.append(design.field("Registrable domain", result.get("registrable_domain")))
     lines.append(design.field("Observed at", result.get("observed_at")))
@@ -429,6 +474,76 @@ def full_report(payload):
         lines.append(design.note(
             "Special candidates are stored for investigation and are not ordinary subdomain results."
         ))
+        lines.append("")
+    lines.extend(design.footer())
+    return "\n".join(lines)
+
+
+def inspection_report(payload, batch, scans):
+    """Combined, per-host report for one inspect-all batch.
+
+    ``scans`` maps each host scan reference to its stored Host Scanner result.
+    A host is never rendered with another host's evidence, and a cancelled or
+    uninspected host is listed as such rather than as a failed scan.
+    """
+    from bot.ui.host_report import full_report_text
+
+    payload = _payload(payload)
+    result = discovery_result(payload)
+    batch = batch or {}
+    selected = list(batch.get("selected") or [])
+    records = list(batch.get("results") or [])
+    lines = [
+        design.BRAND,
+        design.RULE,
+        f"{G['discovery']} SUBDOMAIN INSPECTION REPORT",
+        design.note(f"TARGET {result.get('domain') or payload.get('domain') or '-'}"),
+        "",
+        design.category("📊", "Batch Summary"),
+        design.field("Discovery session", payload.get("job_id")),
+        design.field("Eligible verified hosts", batch.get("eligible")),
+        design.field("Batch limit", batch.get("limit") or 20),
+        design.field("Selected for this batch", len(selected)),
+        design.field("Inspected", batch.get("inspected")),
+        design.field("Failed", batch.get("failed", 0)),
+        design.field("Not inspected or cancelled", batch.get("not_inspected")),
+        design.field("Batch state", "CANCELLED" if batch.get("cancelled") else "COMPLETED"),
+        design.field("Started at", batch.get("started_at")),
+        design.field("Finished at", batch.get("finished_at")),
+        "",
+        design.category(f"{G['candidates']}", "Selected Hosts"),
+    ]
+    if selected:
+        for index, host in enumerate(selected, start=1):
+            lines.append(design.bullet(f"{index}. {host}"))
+    else:
+        lines.append(design.note("No hosts were selected."))
+    lines.append("")
+
+    for index, record in enumerate(records, start=1):
+        host = record.get("host") or "-"
+        state = str(record.get("state") or "").upper()
+        lines.append(design.category(G["host"], f"HOST {index}: {host}"))
+        lines.append(design.field("Host scan reference", record.get("job_id") or "-"))
+        if state == "CANCELLED":
+            lines.append(design.field(f"{G['cancel']} Inspection", "CANCELLED before completion"))
+            lines.append("")
+            continue
+        if state == "NOT INSPECTED":
+            lines.append(design.field(f"{G['inconclusive']} Inspection", "NOT INSPECTED"))
+            lines.append("")
+            continue
+        if state == "FAILED":
+            lines.append(design.field(f"{G['failed']} Inspection", "FAILED"))
+            lines.append("")
+            continue
+        scan = scans.get(record.get("job_id"))
+        if not scan:
+            lines.append(design.field(f"{G['warning']} Inspection", "Report unavailable"))
+            lines.append("")
+            continue
+        lines.append(design.note("Individual Host Scanner evidence follows."))
+        lines.append(full_report_text(scan))
         lines.append("")
     lines.extend(design.footer())
     return "\n".join(lines)
