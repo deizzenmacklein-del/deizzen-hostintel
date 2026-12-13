@@ -49,7 +49,8 @@ async def _send_isp_ledger_alert(update, tg_id, scan):
     if not is_new:
         return
     try:
-        await update.message.reply_text(render(text), parse_mode="HTML")
+        message = getattr(update, "effective_message", None) or getattr(update, "message", None)
+        await message.reply_text(render(text), parse_mode="HTML")
     except Exception as e:
         logger.error("ISP Ledger alert send failed: %s", e)
 
@@ -73,9 +74,10 @@ def scan_options(mode, cats):
     }
 
 
-async def run_single_scan(update, context, target, mode, cats):
+async def run_single_scan(update, context, target, mode, cats, job_id=None):
     tg_id = update.effective_user.id
-    job_id = _job_id()
+    message = getattr(update, "effective_message", None) or update.message
+    job_id = job_id or _job_id()
     db = await get_db()
     await db.insert("scan_jobs", {
         "job_id": job_id,
@@ -119,7 +121,7 @@ async def run_single_scan(update, context, target, mode, cats):
         except Exception as e:
             logger.debug("progress update skipped: %s", e)
 
-    msg = await update.message.reply_text(
+    msg = await message.reply_text(
         render(_progress_text()),
         parse_mode="HTML",
         reply_markup=scan_running_kb(job_id, "host"),
@@ -209,7 +211,7 @@ async def run_single_scan(update, context, target, mode, cats):
         except Exception as e:
             logger.error("progress message update failed: %s", e)
         try:
-            await update.message.reply_text(scan_completion_summary(scan))
+            await message.reply_text(scan_completion_summary(scan))
         except Exception as e:
             logger.error("completion summary send failed: %s", e)
         summary = exec_summary(scan)
@@ -218,7 +220,7 @@ async def run_single_scan(update, context, target, mode, cats):
         pages = render_pages(summary)
         for i, page in enumerate(pages):
             last = i == len(pages) - 1
-            await update.message.reply_text(
+            await message.reply_text(
                 page,
                 parse_mode="HTML",
                 reply_markup=scan_result_menu(job_id) if last else None,

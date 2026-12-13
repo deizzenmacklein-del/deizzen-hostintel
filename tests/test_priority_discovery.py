@@ -20,9 +20,10 @@ def test_co_ke_candidates_use_the_registrable_root_first():
     assert "login.skytrix.co.ke" not in _hosts(items)
 
 
-def test_co_ke_root_target_still_gets_both_priority_hosts():
+def test_co_ke_root_target_still_gets_all_priority_hosts():
     assert _hosts(sd.priority_candidates("skytrix.co.ke")) == [
         "www.skytrix.co.ke",
+        "login.skytrix.co.ke",
         "captive.skytrix.co.ke",
     ]
 

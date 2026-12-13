@@ -11,7 +11,7 @@ def user_main_menu():
         ],
         [
             InlineKeyboardButton("🌐 WebSocket Tester", callback_data="user:ws"),
-            InlineKeyboardButton("🧭 Host Discovery", callback_data="user:discovery"),
+            InlineKeyboardButton("🔍 Subdomain Discovery", callback_data="user:discovery"),
         ],
         [InlineKeyboardButton("📂 Full User Menu", callback_data="user:usermenu")],
     ])
@@ -29,6 +29,7 @@ def full_user_menu():
             InlineKeyboardButton("👤 My Account", callback_data="user:account"),
         ],
         [InlineKeyboardButton("🔔 Notifications Centre", callback_data="notif:MENU")],
+        [InlineKeyboardButton("🖼️ Image Scanner · UNVERIFIED", callback_data="user:image")],
         [InlineKeyboardButton("❓ Help & Commands", callback_data="user:help")],
         [InlineKeyboardButton("📝 Send Request", callback_data="request:send")],
         [InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")],

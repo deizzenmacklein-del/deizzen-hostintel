@@ -38,7 +38,10 @@ async def show_user_history(q, tg_id):
         lines.append(f"{r['target']} · {r['status']} · {str(r['created_at'])[:16]}")
         buttons.append(InlineKeyboardButton(
             f"📂 {r['target'][:18]} · {r['status'][:10]}",
-            callback_data=f"scanview:{r['job_id']}:menu",
+            callback_data=(
+                f"dscan:{r['job_id']}:menu" if r["scan_type"] == "DISCOVERY"
+                else f"scanview:{r['job_id']}:menu"
+            ),
         ))
     rows_kb = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
     rows_kb.append([InlineKeyboardButton("⬅️ Back to Dashboard", callback_data="user:menu")])
@@ -77,8 +80,8 @@ async def show_help(q):
         design.field("Command", "/sni <hostname> [ip]"),
         design.category("🌐", "WebSocket Test"),
         design.field("Command", "/ws <wss://endpoint>"),
-        design.category("🧭", "Host Discovery"),
-        design.field("Command", "/discover <host>"),
+        design.category("🔍", "Subdomain Discovery"),
+        design.field("Command", "/discover <domain>"),
         design.category("🗂️", "History and Account"),
         design.field("History", "/history"),
         design.field("Account", "/account"),

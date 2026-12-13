@@ -56,7 +56,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ("Ports and services", "/ports <host> [ports]"),
         ("SNI analysis", "/sni <target> [dest_ip]"),
         ("WebSocket test", "/ws <endpoint>"),
-        ("Host discovery", "/discover <target>"),
+        ("Subdomain discovery", "/discover <domain>"),
         ("Scan history", "/history"),
         ("Account", "/account"),
     ):

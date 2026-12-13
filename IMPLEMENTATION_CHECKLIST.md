@@ -21,7 +21,7 @@ Status legend: DONE / PARTIAL / NOT IMPLEMENTED.
 - Redirect intelligence: DONE (HTTP/HTTPS hop trace, 301/302/303/307/308, loops, limits, failures, sanitised destinations)
 - SNI Analyzer: DONE (real TLS; expanded cert parsing, ALPN, endpoints, controlled comparisons)
 - WebSocket Tester: DONE (real handshake)
-- Host Discovery: PARTIAL (page extraction, crt.sh, DNS, recursive; full investigation limited)
+- Subdomain Discovery: DONE (domain-first entry, initial host overview, dashboard, certificate transparency/DNS/page sources, wildcard-aware validation, numbered findings, individual and all-verified inspection, PDF/TXT exports, recursive discovery)
 - Multi-source intelligence: PARTIAL (DNS, ip-api, RDAP, crt.sh, optional paid providers; adapter framework present)
 - Registry: DONE (core)
 - Monitoring: DONE (cycle and scheduler wired)

@@ -29,6 +29,24 @@ from database.db import get_db
 from bot.services.cancel_service import is_scan_cancelled_async
 
 
+CACHE_HEADERS = (
+    "cache-control",
+    "expires",
+    "age",
+    "etag",
+    "last-modified",
+    "vary",
+    "pragma",
+    "cdn-cache-control",
+    "surrogate-control",
+    "cf-cache-status",
+    "x-cache",
+    "x-cache-hits",
+    "x-served-by",
+    "via",
+)
+
+
 SECURITY_HEADERS = [
     "strict-transport-security",
     "content-security-policy",
@@ -1076,8 +1094,8 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
             result["canonical"] = cm.group(1)
         # compression
         result["compression"] = h.get("content-encoding")
-        # cache headers
-        for key in ("cache-control", "etag", "last-modified", "expires", "age", "vary"):
+        # Cache and intermediary headers, kept exactly as returned.
+        for key in CACHE_HEADERS:
             if key in h:
                 result["cache_headers"][key] = h[key]
         # security headers

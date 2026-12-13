@@ -110,7 +110,13 @@ def _async_set(values=None):
 async def test_probe_limit_is_respected(monkeypatch):
     monkeypatch.setattr(sd, "crtsh_subdomains", _async_set())
     monkeypatch.setattr(sd, "dns_bruteforce_subdomains", lambda d, wordlist=None: set())
-    monkeypatch.setattr(sd, "dns_lookup", lambda host, types=("A", "AAAA"): (["203.0.113.5"], None))
+    monkeypatch.setattr(
+        sd, "dns_lookup",
+        lambda host, types=("A", "AAAA"): (
+            ([], "nxdomain") if host.startswith("deizzen-wildcard-")
+            else (["203.0.113.5"], None)
+        ),
+    )
     result = await sd.discover_subdomains("wattex.com", labels=["www", "api"], include_related=False)
     calls = []
 
