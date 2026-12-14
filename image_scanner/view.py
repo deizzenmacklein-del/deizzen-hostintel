@@ -85,6 +85,10 @@ def result_text(scan):
         emoji, title = design.GLYPH["bad"], "Image Scan Failed"
     elif status == "INTERRUPTED":
         emoji, title = design.GLYPH["warning"], "Image Scan Interrupted"
+    elif status in ("PROCESSING", "RUNNING"):
+        emoji, title = design.GLYPH["scan"], "Image Scan In Progress"
+    elif status == "NO_TARGETS":
+        emoji, title = design.GLYPH["warning"], "Image Scan Found No Targets"
     else:
         emoji, title = design.GLYPH["done"], "Image Scan Completed"
     lines = [
@@ -100,6 +104,10 @@ def result_text(scan):
     if status == "CANCELLED":
         lines.append(design.note(
             "Partial evidence only; the extraction did not complete."
+        ))
+    elif status in ("PROCESSING", "RUNNING"):
+        lines.append(design.note(
+            "An investigation is still running; results may be incomplete."
         ))
     lines += ["", design.category(TARGET_GLYPH, "Extracted Targets")]
     if not targets:

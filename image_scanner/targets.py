@@ -311,6 +311,29 @@ def _add(targets, entry):
             seen.add(marker)
 
 
+def _drop_connector_prefix_variants(targets):
+    """Drop an OCR-joined connector variant when the real host is present.
+
+    OCR often loses the space before a host (``Welcome tologin.example.com``)
+    and produces both ``tologin.example.com`` and ``login.example.com``.  Only
+    the shorter host is kept when the longer first label is a connector word
+    plus another extracted host label.  A genuinely different host is never
+    removed unless its shorter form was also extracted from the same image.
+    """
+    names = set(targets)
+    for host in list(targets):
+        first, separator, rest = host.partition(".")
+        if not separator or not rest:
+            continue
+        for connector in CONNECTOR_WORDS:
+            if len(first) <= len(connector) or not first.startswith(connector):
+                continue
+            shorter = first[len(connector):]
+            if shorter and (shorter + "." + rest) in names:
+                targets.pop(host, None)
+                break
+
+
 def extract_targets(lines, max_targets=50, min_confidence=0.2):
     """Extract every distinct hostname, URL and IP from OCR lines.
 
@@ -360,6 +383,7 @@ def extract_targets(lines, max_targets=50, min_confidence=0.2):
         if len(targets) >= max_targets:
             break
 
+    _drop_connector_prefix_variants(targets)
     result = list(targets.values())[:max_targets]
     for number, item in enumerate(result, start=1):
         item["target_number"] = number

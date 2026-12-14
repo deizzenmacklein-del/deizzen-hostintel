@@ -315,3 +315,4 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
             ])),
             parse_mode="HTML",
         )
+        return {"status": "FAILED", "job_id": job_id}

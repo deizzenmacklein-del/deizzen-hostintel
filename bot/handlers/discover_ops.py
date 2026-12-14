@@ -1346,13 +1346,15 @@ async def handle_discovery_callback(q, context, tg_id, data):
             },
         )
         if isinstance(scan_result, dict) and scan_result.get("job_id"):
-            payload.setdefault("handoffs", []).append({
-                "host": host,
-                "job_id": scan_result.get("job_id"),
-                "discovery_ref": job_id,
-                "at": now_iso(),
-            })
-            await _persist_discovery_payload(job_id, payload, tg_id)
+            state = str(scan_result.get("status") or "").upper()
+            if state not in ("FAILED", "ERROR", "INTERRUPTED"):
+                payload.setdefault("handoffs", []).append({
+                    "host": host,
+                    "job_id": scan_result.get("job_id"),
+                    "discovery_ref": job_id,
+                    "at": now_iso(),
+                })
+                await _persist_discovery_payload(job_id, payload, tg_id)
         # The completed host report carries its own six actions, including
         # Back to Discovery Session.  No extra session menu is appended.
         return
@@ -1414,6 +1416,13 @@ async def handle_discovery_callback(q, context, tg_id, data):
                 await asyncio.sleep(0)
                 continue
             state = str(scan.get("status") or "").upper()
+            if state in ("FAILED", "ERROR", "INTERRUPTED"):
+                records.append({
+                    "host": host, "state": "FAILED",
+                    "job_id": scan.get("job_id"),
+                })
+                await asyncio.sleep(0)
+                continue
             if state == "CANCELLED":
                 cancelled = True
                 records.append({

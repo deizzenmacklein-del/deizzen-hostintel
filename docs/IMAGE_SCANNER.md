@@ -20,8 +20,11 @@ entry point and orchestration layer, not a second scanner.
    include the extracted evidence and linked investigation references.
 
 A single batch inspects at most 10 hosts or 3 root domains. Remaining targets
-stay available for individual or later batch inspection; the result summary
-reports exactly what was and was not inspected.
+stay available for individual inspection and remain in the stored target list;
+the batch summary reports exactly what was and was not inspected, including
+partial scans. Running **Scan All** again starts a new batch from the first
+selected target, so later targets are inspected individually rather than
+silently skipped.
 
 ## Extraction rules
 

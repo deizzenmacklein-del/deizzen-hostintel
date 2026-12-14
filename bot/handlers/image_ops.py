@@ -433,6 +433,13 @@ class _ScanUpdate:
 
 
 def _batch_status(value):
+    """Map one child-scan status to an Image Scanner link state.
+
+    A missing result is not a success: ``run_single_scan`` can return ``None``
+    after it has already reported a failed scan, and the Image Scanner must not
+    count that as a completed inspection.  A partial host scan stays partial so
+    the batch summary does not overstate the evidence.
+    """
     status = str(value or "").upper()
     if status in ("CANCELLED", "CANCELED"):
         return "CANCELLED"
@@ -440,7 +447,11 @@ def _batch_status(value):
         return "FAILED"
     if status in ("RUNNING", "PENDING", "STARTED"):
         return "RUNNING"
-    return "COMPLETED"
+    if status in ("PARTIAL", "PARTIAL EVIDENCE"):
+        return "PARTIAL"
+    if status in ("SUCCESS", "COMPLETED", "COMPLETE", "OK", "DONE"):
+        return "COMPLETED"
+    return "FAILED"
 
 
 async def _batch_progress(message, scan, index, total, target):
@@ -530,7 +541,7 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
         reply_markup=image_processing_kb(scan_id),
     )
     fake = _ScanUpdate(q)
-    completed = failed = cancelled = 0
+    completed = failed = partial = cancelled = 0
     for index, item in enumerate(targets, start=1):
         if await _is_cancelled(scan_id):
             break
@@ -556,6 +567,8 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
         await store.update_link(scan_id, "HOST_SCAN", job_id, status)
         if status == "COMPLETED":
             completed += 1
+        elif status == "PARTIAL":
+            partial += 1
         elif status == "CANCELLED":
             cancelled += 1
         else:
@@ -578,6 +591,7 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
         design.field("Selected targets", len(requested)),
         design.field("Inspected in this batch", len(targets)),
         design.field("Completed", completed),
+        design.field("Partial", partial),
         design.field("Failed", failed),
         design.field("Cancelled", cancelled),
         design.field("Remaining beyond limit", max(0, len(requested) - len(targets))),
@@ -630,7 +644,7 @@ async def _discover_roots(q, context, tg_id, scan, roots):
         reply_markup=image_processing_kb(scan_id),
     )
     fake = _ScanUpdate(q)
-    completed = failed = cancelled = 0
+    completed = failed = partial = cancelled = 0
     for index, root in enumerate(roots, start=1):
         if await _is_cancelled(scan_id):
             break
@@ -656,6 +670,8 @@ async def _discover_roots(q, context, tg_id, scan, roots):
         await store.update_link(scan_id, "DISCOVERY", job_id, status)
         if status == "COMPLETED":
             completed += 1
+        elif status == "PARTIAL":
+            partial += 1
         elif status == "CANCELLED":
             cancelled += 1
         else:
@@ -678,6 +694,7 @@ async def _discover_roots(q, context, tg_id, scan, roots):
         design.field("Selected roots", len(requested)),
         design.field("Inspected in this batch", len(roots)),
         design.field("Completed", completed),
+        design.field("Partial", partial),
         design.field("Failed", failed),
         design.field("Cancelled", cancelled),
         design.field("Remaining beyond limit", max(0, len(requested) - len(roots))),
@@ -784,7 +801,10 @@ async def handle_image_callback(q, context, tg_id, data):
                 design.note("Send a screenshot to start one."),
             ]), markup=image_menu_kb())
             return
-        await _screen(q, view.result_text(scan), markup=image_result_kb(scan))
+        if action == "latest":
+            await _show_targets(q, scan, 1)
+        else:
+            await _screen(q, view.result_text(scan), markup=image_result_kb(scan))
         return
 
     if action == "cancel":

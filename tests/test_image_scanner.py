@@ -89,6 +89,21 @@ def test_extracts_multiple_unrelated_address_bar_and_page_hosts():
     assert set(discovery_roots(targets)) == {"skytrix.co.ke", "wattex.com", "other.net"}
 
 
+def test_connector_glued_ocr_variant_does_not_create_a_second_host():
+    targets = _targets(
+        ("Welcome tologin.skytrix.co.ke and toknet.spot", 0.95),
+        ("Welcome to login.skytrix.co.ke and knet.spot", 0.95),
+    )
+    assert [item["normalized"] for item in targets] == [
+        "login.skytrix.co.ke", "knet.spot",
+    ]
+
+
+def test_connector_prefixed_host_is_kept_when_no_shorter_host_exists():
+    targets = _targets(("tologin.example.com", 0.95))
+    assert [item["normalized"] for item in targets] == ["tologin.example.com"]
+
+
 def test_root_normalisation_for_co_ke_and_com_hosts():
     targets = _targets(
         ("login.skytrix.co.ke", 0.9),
@@ -297,6 +312,14 @@ def test_run_ocr_reports_unavailable_engine_without_claiming_empty_text(monkeypa
 
 
 # --- presentation and persistence ------------------------------------------
+
+
+def test_processing_scan_is_not_presented_as_completed():
+    scan = _scan_payload()
+    scan["status"] = "PROCESSING"
+    text = visible(view.result_text(scan))
+    assert "IN PROGRESS" in text
+    assert "IMAGE SCAN COMPLETED" not in text
 
 
 def test_result_view_reports_targets_and_does_not_claim_online_status():
@@ -537,6 +560,80 @@ async def test_scan_selected_runs_the_existing_host_scanner(monkeypatch):
     assert scan["selected_method"] == "HOST_SCANNER"
     assert scan["status"] == "COMPLETED"
     assert all(link["status"] == "COMPLETED" for link in scan["links"])
+
+
+@pytest.mark.asyncio
+async def test_existing_host_scanner_returns_a_failed_result(monkeypatch):
+    from bot.handlers import scan_run, image_ops
+
+    async def broken_scan(*args, **kwargs):
+        raise RuntimeError("scanner exploded")
+
+    monkeypatch.setattr(scan_run, "scan_host", broken_scan)
+    q = FakeQuery()
+    result = await scan_run.run_single_scan(
+        image_ops._ScanUpdate(q), FakeContext(), "example.com", "auto", [],
+        job_id="SCAN-image-failure",
+    )
+    assert result == {"status": "FAILED", "job_id": "SCAN-image-failure"}
+
+
+@pytest.mark.asyncio
+async def test_scan_selected_marks_a_missing_scan_result_as_failed(monkeypatch):
+    scan_id = await store.create_scan(1001, "shot.png", "image/png", 10)
+    await store.save_targets(scan_id, _scan_payload()["targets"])
+    await store.update_scan(scan_id, status="COMPLETED")
+
+    async def no_result(update, context, target, mode, cats, job_id=None):
+        return None
+
+    from bot.handlers import scan_run, image_ops
+    monkeypatch.setattr(scan_run, "run_single_scan", no_result)
+    q = FakeQuery()
+    await image_ops.handle_image_callback(
+        q, FakeContext(), 1001, "image:scanall:%s" % scan_id,
+    )
+    scan = await store.load_scan(scan_id, 1001)
+    assert [link["status"] for link in scan["links"]] == ["FAILED"] * 3
+    summary = visible("\n".join(item[0] for item in q.message.edits))
+    assert "FAILED" in summary
+    assert "COMPLETED: 3" not in summary
+
+
+@pytest.mark.asyncio
+async def test_scan_selected_preserves_a_partial_host_scan(monkeypatch):
+    scan_id = await store.create_scan(1001, "shot.png", "image/png", 10)
+    await store.save_targets(scan_id, _scan_payload()["targets"])
+    await store.update_scan(scan_id, status="COMPLETED")
+
+    async def partial_scan(update, context, target, mode, cats, job_id=None):
+        return {"status": "PARTIAL", "job_id": job_id}
+
+    from bot.handlers import scan_run, image_ops
+    monkeypatch.setattr(scan_run, "run_single_scan", partial_scan)
+    q = FakeQuery()
+    await image_ops.handle_image_callback(
+        q, FakeContext(), 1001, "image:scanall:%s" % scan_id,
+    )
+    scan = await store.load_scan(scan_id, 1001)
+    assert [link["status"] for link in scan["links"]] == ["PARTIAL"] * 3
+    summary = visible("\n".join(item[0] for item in q.message.edits))
+    assert "PARTIAL: 3" in summary
+    assert "COMPLETED: 3" not in summary
+
+
+@pytest.mark.asyncio
+async def test_extracted_hosts_menu_opens_the_target_list():
+    scan_id = await store.create_scan(1001, "shot.png", "image/png", 10)
+    await store.save_targets(scan_id, _scan_payload()["targets"])
+    await store.update_scan(scan_id, status="COMPLETED")
+
+    from bot.handlers import image_ops
+    q = FakeQuery()
+    await image_ops.handle_image_callback(q, FakeContext(), 1001, "image:latest")
+    text = visible("\n".join(item[0] for item in q.message.edits))
+    assert "EXTRACTED HOSTS" in text
+    assert "IMAGE SCAN COMPLETED" not in text
 
 
 @pytest.mark.asyncio
