@@ -54,7 +54,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     for tool, cmd in (
         ("Host scanner", "/scan <target>"),
         ("Ports and services", "/ports <host> [ports]"),
-        ("Image Scanner", "UNVERIFIED · planned, not operational"),
+        ("Image Scanner", "/image · or send a screenshot"),
         ("WebSocket test", "/ws <endpoint>"),
         ("Subdomain discovery", "/discover <domain>"),
         ("Scan history", "/history"),

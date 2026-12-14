@@ -510,8 +510,13 @@ async def _persist_network_intel(db, job_id, host, discovery):
         logger.debug("network intelligence persistence skipped: %s", e)
 
 
-async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, target):
-    """Run one standalone discovery session and show its overview + dashboard."""
+async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, target,
+                        job_id=None):
+    """Run one standalone discovery session and show its overview + dashboard.
+
+    ``job_id`` lets an Image Scanner session create the link before discovery
+    starts, so cancelling the image scan can also signal its child discovery.
+    """
     tg_id = update.effective_user.id
     if await is_lockdown_active() and not await is_admin(tg_id):
         await denied(update, "System is in emergency lockdown.", title="Emergency Lockdown")
@@ -538,7 +543,7 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
         )
         return
     username = getattr(update.effective_user, "username", None)
-    job_id = _job_id()
+    job_id = job_id or _job_id()
     db = await get_db()
     await db.insert("discovery_sessions", {
         "session_id": job_id, "user_telegram_id": tg_id, "target": target,

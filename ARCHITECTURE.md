@@ -8,6 +8,7 @@
 - bot/: Telegram handlers, keyboards, middleware
 - scanner/: host scanner, SNI analyzer, WebSocket tester
 - discovery/: page extractor, subdomain discovery, recursive discovery, classification
+- image_scanner/: OCR, hostname extraction, image scan persistence and views
 - intelligence/: DNS, IP intel, CDN detection
 - registry/: automatic host registry
 - monitoring/: continuous monitoring, outage detection

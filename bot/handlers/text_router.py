@@ -23,6 +23,20 @@ async def text_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not text:
         return
 
+    if context.user_data.get("image_mode"):
+        # An upload prompt is for an image, not a hostname.  Clear the mode so
+        # ordinary text cannot silently start a different workflow.
+        context.user_data.pop("image_mode", None)
+        lines = [
+            design.category("🖼️", "Image Scanner"), "",
+            design.note("Send a screenshot as a photo or image document."),
+            design.note("Use Image Scanner → Upload Image to open the prompt again."),
+        ]
+        await update.message.reply_text(
+            render("\n".join(lines)), parse_mode="HTML", reply_markup=_menu_button(),
+        )
+        return
+
     if context.user_data.get("discovery_mode"):
         context.user_data.pop("discovery_mode", None)
         from bot.handlers.discover_ops import run_discovery

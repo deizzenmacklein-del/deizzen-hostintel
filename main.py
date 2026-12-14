@@ -80,6 +80,7 @@ def main():
     from bot.handlers.registry_views import registry_router
     from bot.handlers.requests import request_conversation
     from bot.handlers.text_router import text_router
+    from bot.handlers.image_ops import image_command, image_message_handler
     from bot.handlers.commands import (
         scan_command, sni_command, ws_command, discover_command,
         history_command, compare_command, account_command, help_command, admin_command,
@@ -97,6 +98,7 @@ def main():
     app.add_handler(CommandHandler("sni", sni_command))
     app.add_handler(CommandHandler("ws", ws_command))
     app.add_handler(CommandHandler("discover", discover_command))
+    app.add_handler(CommandHandler("image", image_command))
     app.add_handler(CommandHandler("history", history_command))
     app.add_handler(CommandHandler("notifications", notifications_command))
     app.add_handler(CommandHandler("compare", compare_command))
@@ -123,6 +125,12 @@ def main():
     app.add_handler(CallbackQueryHandler(notifications_callback, pattern=r"^notif:"))
     app.add_handler(CallbackQueryHandler(registry_router, pattern=r"^admin:registry"))
     app.add_handler(CallbackQueryHandler(callback_router))
+    # Image Scanner: a photo or image document is OCRed without requiring a
+    # command.  It is registered before the text router so an image is never
+    # mistaken for a scan target.
+    app.add_handler(MessageHandler(
+        filters.PHOTO | filters.Document.IMAGE, image_message_handler,
+    ))
     # Plain text: a typed host becomes a scan target after a scan mode is chosen.
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_router))
     app.add_error_handler(on_error)

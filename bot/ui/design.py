@@ -68,6 +68,8 @@ GLYPH = {
     "port_filtered": "🟠",
     "cdn": "☁️",
     "discovery": "🔍",
+    "image": "🖼️",
+    "ocr": "🔤",
     "candidates": "🎯",
     "verified": "✅",
     "failed": "❌",

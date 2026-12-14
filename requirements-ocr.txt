@@ -1,0 +1,4 @@
+# RapidOCR, installed with --no-deps because its metadata requires
+# opencv-python (the libGL build).  The actual runtime dependencies are pinned
+# in requirements.txt, including opencv-python-headless.
+rapidocr-onnxruntime==1.4.4

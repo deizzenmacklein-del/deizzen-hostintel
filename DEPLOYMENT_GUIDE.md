@@ -23,7 +23,7 @@ The deployment workflow requires these repository secrets: `DEPLOY_HOST`,
 
 1. Clone repo to /opt/deizzen-hostintel
 2. python3 -m venv .venv
-3. .venv/bin/pip install -r requirements.txt
+3. .venv/bin/pip install -r requirements.txt && .venv/bin/pip install --no-deps -r requirements-ocr.txt
 4. cp .env.example .env && edit .env
 5. .venv/bin/python main.py (test)
 

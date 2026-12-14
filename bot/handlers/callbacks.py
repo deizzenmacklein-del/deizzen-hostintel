@@ -359,6 +359,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not str(data or "").startswith("scan:"):
             state.pop("scan_mode", None)
             state.pop("scan_cats", None)
+        if not str(data or "").startswith("image:"):
+            state.pop("image_mode", None)
     logger.info(
         "callback: data=%s tg_id=%s chat=%s",
         data, tg_id, getattr(getattr(q, "message", None), "chat_id", None),
@@ -555,6 +557,22 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await handle_discovery_callback(q, context, tg_id, data)
         return
 
+    if data.startswith("image:"):
+        if not await user_actions_allowed(tg_id):
+            await page_message(
+                q, "Emergency Lockdown",
+                [design.warning("User actions are paused during lockdown.")],
+                emoji=design.GLYPH["security"],
+            )
+            return
+        allowed, reason = await check_scan_access(tg_id)
+        if not allowed:
+            await _deny(q, "Access Denied", f"Access not allowed: {reason}")
+            return
+        from bot.handlers.image_ops import handle_image_callback
+        await handle_image_callback(q, context, tg_id, data)
+        return
+
     # Route
     if data == "user:host_scanner":
         lines = [
@@ -601,16 +619,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             page_number = 1
         await show_user_reports(q, tg_id, page_number)
     elif data == "user:image":
-        await replace_screen(
-            q,
-            render("\n".join([
-                design.category("🖼️", "Image Scanner"), "",
-                design.field("Status", "UNVERIFIED"),
-                design.note("This planned module has no scanner implementation yet."),
-                design.note("Use Host Scanner or Subdomain Discovery for live checks."),
-            ])),
-            markup=back_to_user_menu(),
-        )
+        from bot.handlers.image_ops import show_image_menu
+        await show_image_menu(q, context, tg_id)
     elif data == "user:account":
         await show_account(q, tg_id)
     elif data == "user:help":
@@ -1199,7 +1209,8 @@ async def show_help(q):
         design.category("🎛️", "Custom and Bulk"),
         design.field("Ports", "/ports <host> [ports]"),
         design.category("🖼️", "Image Scanner"),
-        design.field("Status", "UNVERIFIED · planned, not operational"),
+        design.field("Command", "/image · or send a screenshot"),
+        design.field("Output", "OCR targets → Host Scanner / Subdomain Discovery"),
         design.category("🌐", "WebSocket Test"),
         design.field("Command", "/ws <wss://endpoint>"),
         design.category("🔍", "Subdomain Discovery"),
