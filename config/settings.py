@@ -47,7 +47,7 @@ class Config:
     PRIMARY_OWNER_ID: int = _int("PRIMARY_OWNER_ID", 0)
     BACKUP_OWNER_ID: int = _int("BACKUP_OWNER_ID", 0)
     # One configuration source for the administrator's Telegram profile link.
-    CONTACT_USERNAME: str = os.getenv("CONTACT_USERNAME", "@dzen")
+    CONTACT_USERNAME: str = os.getenv("CONTACT_USERNAME", "@deizzen")
 
     # Deployment
     DEPLOYMENT_MODE: str = os.getenv("DEPLOYMENT_MODE", "polling")  # polling or webhook

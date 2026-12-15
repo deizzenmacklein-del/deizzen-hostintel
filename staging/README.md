@@ -26,7 +26,7 @@ A staging token is only a placeholder, for example
 TELEGRAM_BOT_TOKEN=123456:STAGING_TOKEN_PLACEHOLDER
 PRIMARY_OWNER_ID=1001
 BACKUP_OWNER_ID=2002
-CONTACT_USERNAME=@YOUR_TELEGRAM_USERNAME
+CONTACT_USERNAME=@deizzen
 DEPLOYMENT_MODE=polling
 DATABASE_PATH=staging_test/instance1/data/staging.db
 BACKUP_DIR=staging_test/instance1/backups

@@ -76,21 +76,21 @@ def test_contact_link_is_a_telegram_profile():
     assert requests.contact_link(None) is None
 
 
-def test_default_contact_username_is_dzen(monkeypatch):
+def test_default_contact_username_is_deizzen(monkeypatch):
     from config.settings import Config
-    monkeypatch.setattr(Config, "CONTACT_USERNAME", "@dzen")
-    assert requests.configured_contact_username() == "dzen"
-    assert requests.contact_link("dzen") == "https://t.me/dzen"
+    monkeypatch.setattr(Config, "CONTACT_USERNAME", "@deizzen")
+    assert requests.configured_contact_username() == "deizzen"
+    assert requests.contact_link("deizzen") == "https://t.me/deizzen"
 
 
 async def test_configured_contact_handle_owns_the_profile_link(monkeypatch):
     from config.settings import Config
-    monkeypatch.setattr(Config, "CONTACT_USERNAME", "@dzen")
+    monkeypatch.setattr(Config, "CONTACT_USERNAME", "@deizzen")
     await _clean()
     await _user(1001, "owner_name")
     contact = await requests.resolve_admin_contact()
-    assert contact == {"telegram_id": 1001, "username": "dzen"}
-    assert requests.contact_link(contact["username"]) == "https://t.me/dzen"
+    assert contact == {"telegram_id": 1001, "username": "deizzen"}
+    assert requests.contact_link(contact["username"]) == "https://t.me/deizzen"
 
 
 async def test_primary_owner_username_wins_without_a_configured_handle(monkeypatch):

@@ -8,7 +8,7 @@ Required:
 
 Optional:
 - BACKUP_OWNER_ID: backup owner Telegram ID
-- CONTACT_USERNAME: admin contact (default @YOUR_TELEGRAM_USERNAME)
+- CONTACT_USERNAME: admin contact (default @deizzen; link https://t.me/deizzen)
 - DEPLOYMENT_MODE: polling or webhook
 - WEBHOOK_URL, WEBHOOK_PORT: for webhook mode
 - DATABASE_PATH: SQLite file path

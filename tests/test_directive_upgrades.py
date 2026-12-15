@@ -294,34 +294,60 @@ def test_scanner_settings_explain_the_address_bar_switch():
 
 # --- Phase 6: administration and contact ---------------------------------------
 
-def test_admin_panel_uses_crown_identity_and_contact_is_dzen():
+def test_admin_panel_uses_crown_identity_and_contact_is_deizzen():
     from bot.handlers import start
-    text = start.panel_text(True, admin_username="dzen")
+    text = start.panel_text(True, admin_username="deizzen")
     assert "👑 ADMIN CONTROL CENTER" in text
     assert "CONTACT" in text or "Administrator" in text
 
 
-def test_contact_default_is_dzen_and_link_is_correct(monkeypatch):
+def test_contact_default_is_deizzen_and_link_is_correct(monkeypatch):
     from bot.handlers import requests
     from config.settings import Config
-    monkeypatch.setattr(Config, "CONTACT_USERNAME", "@dzen")
+    monkeypatch.setattr(Config, "CONTACT_USERNAME", "@deizzen")
     username = requests.configured_contact_username()
-    assert username == "dzen"
-    assert requests.contact_link(username) == "https://t.me/dzen"
+    assert username == "deizzen"
+    assert requests.contact_link(username) == "https://t.me/deizzen"
 
 
 @pytest.mark.asyncio
-async def test_dashboard_contact_uses_configured_dzen_link(monkeypatch):
+async def test_dashboard_contact_uses_configured_deizzen_link(monkeypatch):
     from bot.handlers import start
     from bot.handlers.requests import resolve_admin_contact
 
     async def fake_resolve():
-        return {"telegram_id": 7101, "username": "dzen"}
+        return {"telegram_id": 7101, "username": "deizzen"}
 
     monkeypatch.setattr("bot.handlers.requests.resolve_admin_contact", fake_resolve)
     message = FakeMessage()
     await start.send_dashboard(message, False, admin_username="someone", approved=True)
-    assert "https://t.me/dzen" in message.replies[-1][0]
+    assert "https://t.me/deizzen" in message.replies[-1][0]
+
+
+def test_owner_contact_username_has_no_old_incorrect_references():
+    from pathlib import Path
+    from config.settings import Config
+    root = Path(__file__).resolve().parent.parent
+    banned = ["@" + "dzen", "@" + "Deizen", "t.me/" + "dzen", "t.me/" + "Deizen"]
+    suffixes = (".py", ".md", ".example", ".yml", ".yaml", ".sh", ".txt")
+    skipped_parts = {".git", ".venv", "data", "backups", "logs", "tests", "staging_test", "__pycache__"}
+    offenders = []
+    for path in root.rglob("*"):
+        if not path.is_file() or path.suffix not in suffixes:
+            continue
+        if any(part in skipped_parts for part in path.parts):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        for token in banned:
+            if token in text:
+                offenders.append(f"{path.relative_to(root)}: {token}")
+    assert offenders == []
+    settings_source = (root / "config" / "settings.py").read_text(encoding="utf-8")
+    assert 'os.getenv("CONTACT_USERNAME", "@deizzen")' in settings_source
+    assert Config.CONTACT_USERNAME == "@deizzen"
 
 
 # --- Statistics: persisted records are the source of truth ---------------------
