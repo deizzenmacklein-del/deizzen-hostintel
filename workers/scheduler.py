@@ -35,7 +35,17 @@ async def recover_interrupted_scans():
         "WHERE status IN ('RUNNING', 'PENDING', 'STARTED')",
         (now,),
     )
-    return {"scans": scans.rowcount or 0, "discoveries": sessions.rowcount or 0}
+    try:
+        from image_scanner.store import mark_interrupted as mark_images_interrupted
+        images = await mark_images_interrupted()
+    except Exception:
+        logger.warning("Could not mark interrupted image scans", exc_info=True)
+        images = 0
+    return {
+        "scans": scans.rowcount or 0,
+        "discoveries": sessions.rowcount or 0,
+        "images": images,
+    }
 
 
 def register_job_handler(job_type, handler):

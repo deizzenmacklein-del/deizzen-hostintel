@@ -305,6 +305,27 @@ async def test_run_host_scanner_button_hands_off_the_selected_host(monkeypatch):
     assert "SCAN-host" in report
 
 
+@pytest.mark.asyncio
+async def test_failed_single_inspection_is_not_recorded_as_a_handoff(monkeypatch):
+    payload = _payload([_candidate("www.wattex.com")])
+    cached = {"kind": "DISCOVERY", "user_id": 1001, "result": payload}
+
+    async def load_scan(job_id):
+        return cached
+
+    async def failed_scan(*args, **kwargs):
+        return {"status": "FAILED", "job_id": "SCAN-failed"}
+
+    monkeypatch.setattr("bot.scan_cache.get_scan", lambda job_id: cached)
+    monkeypatch.setattr("bot.scan_cache.load_scan", load_scan)
+    monkeypatch.setattr("bot.handlers.scan_run.run_single_scan", failed_scan)
+    q = _Query()
+    await discover_ops.handle_discovery_callback(
+        q, None, 1001, "dscan:SCAN-boundary:scan:1",
+    )
+    assert not payload.get("handoffs")
+
+
 def test_redirected_candidate_reports_its_real_final_destination():
     item = _candidate("www.wattex.com", http={
         "responded": True,

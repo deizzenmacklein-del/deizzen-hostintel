@@ -332,6 +332,7 @@ def verified_candidates(payload):
 def _counts(payload):
     result = discovery_result(payload)
     rows = candidates(payload)
+    provider = _provider_intel(payload)
     verified = [
         item for item in rows
         if str(item.get("status") or "").upper() == "LIVE" and not item.get("captive")
@@ -359,6 +360,9 @@ def _counts(payload):
             ((result.get("response_intel") or {}).get("captive_portal") or {}).get("status")
             or "NOT TESTED"
         ),
+        "provider_domains": provider.get("tested", 0),
+        "provider_reachable": provider.get("reachable", 0),
+        "provider_status": provider.get("status") or None,
     }
 
 
@@ -406,6 +410,16 @@ def dashboard(payload):
         f"{G['security']} Captive portal",
         counts["captive_status"],
     ))
+    if counts["provider_domains"]:
+        lines.append(design.field(
+            f"{G['provider']} Hotspot provider",
+            f"WISPMAN · {counts['provider_reachable']}/{counts['provider_domains']} answered",
+        ))
+        if counts["provider_status"]:
+            lines.append(design.field(
+                f"{G['status']} Provider correlation",
+                counts["provider_status"],
+            ))
     lines.append(design.field(
         f"{G['status']} Discovery status",
         "CANCELLED · partial evidence" if cancelled else "COMPLETED",
@@ -822,6 +836,22 @@ def _intel(payload):
     return value if isinstance(value, dict) else {}
 
 
+def _provider_intel(payload):
+    value = _intel(payload).get("provider_intel")
+    return value if isinstance(value, dict) else {}
+
+
+def _provider_mark(item):
+    """A green mark only for a successful provider response."""
+    status = (item or {}).get("status")
+    if status is None:
+        return G["failed"]
+    try:
+        return G["verified"] if 200 <= int(status) < 400 else G["warning"]
+    except (TypeError, ValueError):
+        return G["inconclusive"]
+
+
 def _graph(payload):
     value = discovery_result(payload).get("relationships")
     return value if isinstance(value, dict) else {}
@@ -890,6 +920,61 @@ def network_intelligence_text(payload, section="overview"):
         lines.append(design.note(
             "Only the target and its known contextual paths were requested. "
             "Extracted URLs are evidence, not automatic requests."
+        ))
+        lines.append("")
+        lines.extend(design.footer())
+        return "\n".join(lines)
+
+    if section == "provider":
+        provider = _provider_intel(payload)
+        lines.append(design.category(G["provider"], "Hotspot Provider Intelligence"))
+        if not provider:
+            lines.append(design.note(
+                "This target is not a local .spot or .wifi hotspot namespace, "
+                "so no provider investigation was performed."
+            ))
+            lines.append("")
+            lines.extend(design.footer())
+            return "\n".join(lines)
+        lines.append(design.field(f"{G['provider']} Provider",
+                                  provider.get("provider") or "WISPMAN"))
+        lines.append(design.field(f"{G['network']} Target namespace",
+                                  provider.get("namespace") or "LOCAL / NON-PUBLIC"))
+        lines.append(design.field(f"{G['status']} Correlation",
+                                  provider.get("status") or "INCONCLUSIVE"))
+        lines.append(design.field(
+            f"{G['request']} Provider domains",
+            f"{provider.get('reachable', 0)}/{provider.get('tested', 0)} answered",
+        ))
+        for item in provider.get("domains") or []:
+            if not isinstance(item, dict) or not item.get("host"):
+                continue
+            mark = _provider_mark(item)
+            detail = (
+                f"HTTP {item.get('status')}" if item.get("status") is not None
+                else "NO RESPONSE"
+            )
+            if item.get("title"):
+                detail += f" · {item.get('title')}"
+            if item.get("server"):
+                detail += f" · {item.get('server')}"
+            lines.append(design.field(f"{mark} Provider domain",
+                                      f"{item.get('host')} · {detail}"))
+            if item.get("final_url") and item.get("final_url") != item.get("url"):
+                lines.append(design.bullet(
+                    f"{G['destination']} {safe_url(item.get('final_url'))}"
+                ))
+            if item.get("relation"):
+                lines.append(design.bullet(f"{G['evidence']} {item.get('relation')}"))
+            if item.get("error"):
+                lines.append(design.bullet(f"{G['failed']} {safe_text(item.get('error'))}"))
+        lines.append(design.note(provider.get("note") or ""))
+        lines.append(design.note(
+            "Provider domains are public sites. The local hotspot name itself "
+            "still requires an authorized local vantage to verify."
+        ))
+        lines.append(design.note(
+            "Run Host Scanner on a provider domain for a full assessment."
         ))
         lines.append("")
         lines.extend(design.footer())
@@ -1219,6 +1304,40 @@ def full_report(payload):
             ))
             if resource.get("error"):
                 lines.append(design.bullet(f"{G['failed']} {safe_text(resource.get('error'))}"))
+        lines.append("")
+        next_section += 1
+
+    provider = intel.get("provider_intel") or {}
+    if provider:
+        lines.append(design.category(
+            G["provider"], f"{next_section}. Hotspot Provider Intelligence",
+        ))
+        lines.append(design.field(f"{G['provider']} Provider",
+                                  provider.get("provider") or "WISPMAN"))
+        lines.append(design.field(f"{G['network']} Target namespace",
+                                  provider.get("namespace") or "LOCAL / NON-PUBLIC"))
+        lines.append(design.field(f"{G['status']} Correlation",
+                                  provider.get("status") or "INCONCLUSIVE"))
+        lines.append(design.field(
+            f"{G['request']} Provider domains",
+            f"{provider.get('reachable', 0)}/{provider.get('tested', 0)} answered",
+        ))
+        for item in provider.get("domains") or []:
+            if not isinstance(item, dict) or not item.get("host"):
+                continue
+            mark = _provider_mark(item)
+            detail = (
+                f"HTTP {item.get('status')}" if item.get("status") is not None
+                else "NO RESPONSE"
+            )
+            if item.get("title"):
+                detail += f" · {item.get('title')}"
+            if item.get("server"):
+                detail += f" · {item.get('server')}"
+            lines.append(design.bullet(f"{mark} {item.get('host')} — {detail}"))
+            if item.get("relation"):
+                lines.append(design.bullet(f"{G['evidence']} {item.get('relation')}"))
+        lines.append(design.note(provider.get("note") or ""))
         lines.append("")
         next_section += 1
 

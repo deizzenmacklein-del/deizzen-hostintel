@@ -38,12 +38,13 @@ jobs:
           exit 1
 
       - name: Compile Python sources
-        run: python -m compileall -q bot config main.py reports tests
+        run: python -m compileall -q bot config main.py reports tests image_scanner
 
       - name: Install runtime and test dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt -r requirements-test.txt
+          python -m pip install --no-deps -r requirements-ocr.txt
 
       - name: Run test suite
         run: |

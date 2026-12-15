@@ -43,7 +43,7 @@ jobs:
           python-version: "3.11"
 
       - name: Compile Python sources
-        run: python -m compileall -q bot config main.py reports tests
+        run: python -m compileall -q bot config main.py reports tests image_scanner
 """
 
 

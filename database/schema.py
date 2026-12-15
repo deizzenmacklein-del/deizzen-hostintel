@@ -426,4 +426,70 @@ CREATE TABLE IF NOT EXISTS http_engine_health (
 );
 CREATE INDEX IF NOT EXISTS idx_engine_health_engine ON http_engine_health(engine, id);
 
+-- Image Scanner: one row per submitted image.  Extracted text and metadata
+-- are kept so a report can be reopened after a restart; the image bytes are
+-- never stored.
+CREATE TABLE IF NOT EXISTS image_scans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    image_scan_id TEXT UNIQUE NOT NULL,
+    user_telegram_id INTEGER NOT NULL,
+    filename TEXT,
+    mime_type TEXT,
+    size_bytes INTEGER,
+    width INTEGER,
+    height INTEGER,
+    status TEXT NOT NULL DEFAULT 'RUNNING',
+    extracted_text TEXT,
+    target_count INTEGER DEFAULT 0,
+    valid_count INTEGER DEFAULT 0,
+    root_domain_count INTEGER DEFAULT 0,
+    ip_count INTEGER DEFAULT 0,
+    selected_method TEXT,
+    cancel_flag INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    finished_at TEXT,
+    error TEXT,
+    result_json TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_image_scans_owner ON image_scans(user_telegram_id, id);
+
+CREATE TABLE IF NOT EXISTS image_scan_targets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    image_scan_id TEXT NOT NULL,
+    target_number INTEGER NOT NULL,
+    original TEXT,
+    normalized TEXT NOT NULL,
+    host_type TEXT,
+    root_domain TEXT,
+    path TEXT,
+    confidence REAL,
+    validation TEXT,
+    classification TEXT,
+    selected INTEGER NOT NULL DEFAULT 1,
+    occurrences TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE(image_scan_id, target_number),
+    FOREIGN KEY(image_scan_id) REFERENCES image_scans(image_scan_id)
+);
+CREATE INDEX IF NOT EXISTS idx_image_targets_scan ON image_scan_targets(image_scan_id, target_number);
+
+CREATE TABLE IF NOT EXISTS image_scan_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    image_scan_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    reference TEXT NOT NULL,
+    target TEXT,
+    status TEXT NOT NULL DEFAULT 'RUNNING',
+    created_at TEXT NOT NULL,
+    UNIQUE(image_scan_id, kind, reference),
+    FOREIGN KEY(image_scan_id) REFERENCES image_scans(image_scan_id)
+);
+CREATE INDEX IF NOT EXISTS idx_image_links_scan ON image_scan_links(image_scan_id, id);
+
+CREATE TABLE IF NOT EXISTS image_user_settings (
+    user_telegram_id INTEGER PRIMARY KEY,
+    top_region INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
 """

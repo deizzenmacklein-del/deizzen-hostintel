@@ -209,6 +209,22 @@ async def test_recovery_marks_interrupted_scans_and_discoveries():
     assert session["status"] == "INTERRUPTED"
 
 
+async def test_recovery_reports_an_image_recovery_failure(monkeypatch, caplog):
+    import image_scanner.store as image_store
+    from workers.scheduler import recover_interrupted_scans
+
+    async def broken():
+        raise RuntimeError("image tables unavailable")
+
+    monkeypatch.setattr(image_store, "mark_interrupted", broken)
+    with caplog.at_level("WARNING", logger="workers.scheduler"):
+        counts = await recover_interrupted_scans()
+
+    # Startup must continue, but the failure must be visible in the log.
+    assert counts["images"] == 0
+    assert "Could not mark interrupted image scans" in caplog.text
+
+
 async def test_reopening_a_running_scan_says_in_progress():
     from bot.handlers.callbacks import callback_router
 

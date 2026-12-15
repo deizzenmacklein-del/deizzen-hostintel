@@ -9,7 +9,7 @@ Interface: Telegram Bot. Deployment: Linux VPS. Standalone project, independent 
 - User registration with approval workflow
 - Host Scanner (DNS, HTTP/HTTPS, IP/hosting, server identification)
 - SNI Analyzer (TLS, certificates, protocol testing, basic WebSocket; available by command, not a primary menu entry)
-- Image Scanner (clearly labelled UNVERIFIED placeholder)
+- Image Scanner (OCR screenshot → validated hosts → Host Scanner or Subdomain Discovery)
 - WebSocket Tester (WS/WSS handshake)
 - Host Discovery & Network Intelligence (page extraction, subdomain discovery via crt.sh + DNS, recursive discovery, classification)
 - Automatic Host Intelligence Registry (horizontal table, sequential numbering, exports)
@@ -21,11 +21,11 @@ Interface: Telegram Bot. Deployment: Linux VPS. Standalone project, independent 
 
 ## Technology
 
-Python 3.12, python-telegram-bot 21.7, httpx, dnspython, reportlab, aiosqlite, cryptography.
+Python 3.11+, python-telegram-bot 21.7, httpx, dnspython, reportlab, aiosqlite, cryptography, RapidOCR/ONNX Runtime.
 
 ## Installation
 
-1. Create virtualenv: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
+1. Create virtualenv: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/pip install --no-deps -r requirements-ocr.txt`
 2. Copy `.env.example` to `.env` and fill values.
 3. Run: `.venv/bin/python main.py`
 
@@ -57,4 +57,4 @@ See SECURITY.md.
 
 ## Documentation
 
-ARCHITECTURE.md, IMPLEMENTATION_CHECKLIST.md, REVIEW_REPORT.md, TEST_REPORT.md, CONFIGURATION_GUIDE.md, DEPLOYMENT_GUIDE.md, docs/DELIVERY_AUTOMATION.md, PROVIDERS.md, SECURITY.md.
+ARCHITECTURE.md, IMPLEMENTATION_CHECKLIST.md, REVIEW_REPORT.md, TEST_REPORT.md, CONFIGURATION_GUIDE.md, DEPLOYMENT_GUIDE.md, docs/DELIVERY_AUTOMATION.md, docs/IMAGE_SCANNER.md, PROVIDERS.md, SECURITY.md.

@@ -520,8 +520,21 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
     isp_task = (
         asyncio.ensure_future(_isp_ledger_lookup(isp_candidate)) if isp_candidate else None
     )
+    # A .spot/.wifi name is a local hotspot namespace.  The provider sites are
+    # public, so they are checked separately from the unreachable local name.
+    try:
+        from discovery.response_intel.hotspot import is_hotspot_target
+        want_provider = bool(host) and is_hotspot_target(host)
+    except Exception:
+        want_provider = False
+    provider_task = (
+        asyncio.ensure_future(_provider_lookup(host)) if want_provider else None
+    )
     pending = [
-        t for t in (dns_task, registration_task, http_task, subdomain_task, isp_task)
+        t for t in (
+            dns_task, registration_task, http_task, subdomain_task, isp_task,
+            provider_task,
+        )
         if t is not None
     ]
     stage_map = {
@@ -530,6 +543,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
         http_task: (52, "HTTP and HTTPS probes complete"),
         subdomain_task: (66, "subdomain verification complete"),
         isp_task: (64, "priority candidate checked"),
+        provider_task: (68, "hotspot provider intelligence complete"),
     }
     try:
         remaining = set(pending)
@@ -556,7 +570,13 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
     http_result = http_task.result()
     subdomains = subdomain_task.result() if subdomain_task is not None else None
     isp_ledger = isp_task.result() if isp_task is not None else None
+    provider_intel = provider_task.result() if provider_task is not None else None
     result["subdomains"] = subdomains
+    if provider_intel:
+        result["provider_intel"] = provider_intel
+        result["coverage"]["hotspot_provider"] = (
+            "COMPLETED" if provider_intel.get("domains") else "NOT TESTED"
+        )
     if isp_ledger is not None:
         result["isp_ledger"] = isp_ledger
     if isinstance(subdomains, dict) and subdomains.get("error"):
@@ -565,6 +585,27 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
         result["errors"].append(f"DNS: {dns_result['error']}")
     result["dns"] = dns_result
     result["coverage"]["dns"] = "COMPLETED" if dns_result and not dns_result.get("error") else "PARTIALLY COMPLETED"
+    # A public NXDOMAIN is not proof that a local or custom namespace does not
+    # exist.  Keep the namespace with the result so the report can say so.
+    try:
+        from discovery.response_intel.namespace import namespace_for, namespace_note
+        if isinstance(dns_result, dict):
+            dns_addresses = []
+            for record in ("A", "AAAA"):
+                dns_addresses.extend((dns_result.get(record) or {}).get("values") or [])
+            # A missing AAAA record does not cancel a real A answer.  Only a
+            # failure with no address at all is used for the namespace state.
+            dns_error = None if dns_addresses else _dns_failure(dns_result)
+            result["namespace"] = namespace_for(host, dns_addresses, dns_error)
+            result["namespace_note"] = namespace_note(
+                host, result["namespace"], dns_error,
+            )
+        else:
+            result["namespace"] = None
+            result["namespace_note"] = None
+    except Exception:
+        result["namespace"] = None
+        result["namespace_note"] = None
     result["registration"] = registration
     if job_id is not None and db is not None and await is_scan_cancelled_async(db, job_id):
         result["status"] = "CANCELLED"
@@ -984,6 +1025,39 @@ async def _isp_ledger_lookup(candidate):
             "verified": False,
             "reason": str(e)[:160],
         }
+
+
+async def _provider_lookup(host):
+    """Public hotspot provider checks; never fails the host scan."""
+    try:
+        from discovery.response_intel.hotspot import investigate
+        return await asyncio.wait_for(investigate(host), timeout=30)
+    except asyncio.TimeoutError:
+        return {
+            "provider": "WISPMAN", "target": host, "domains": [],
+            "status": "NO PROVIDER RESPONSE",
+            "error": "provider investigation timed out",
+        }
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        return {
+            "provider": "WISPMAN", "target": host, "domains": [],
+            "status": "NO PROVIDER RESPONSE", "error": str(e)[:160],
+        }
+
+
+def _dns_failure(dns_result):
+    """The first real resolver failure, including per-record NXDOMAIN."""
+    if not isinstance(dns_result, dict):
+        return None
+    if dns_result.get("error"):
+        return dns_result.get("error")
+    for name in ("A", "AAAA", "CNAME"):
+        record = dns_result.get(name)
+        if isinstance(record, dict) and record.get("error"):
+            return record.get("error")
+    return None
 
 
 async def _dns_lookup(host, cancel_event):

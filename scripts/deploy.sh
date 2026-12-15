@@ -76,6 +76,11 @@ ln -sfn "$APP_DIR/.venv" "$RELEASE_DIR/.venv"
 echo "Installing or updating dependencies"
 "$APP_DIR/.venv/bin/python" -m pip install --quiet --upgrade pip
 "$APP_DIR/.venv/bin/python" -m pip install --quiet -r "$RELEASE_DIR/requirements.txt"
+# RapidOCR is installed separately with --no-deps so its opencv-python
+# dependency cannot replace the headless build pinned in requirements.txt.
+if [ -f "$RELEASE_DIR/requirements-ocr.txt" ]; then
+    "$APP_DIR/.venv/bin/python" -m pip install --quiet --no-deps -r "$RELEASE_DIR/requirements-ocr.txt"
+fi
 
 
 # Fixed journal window matches the read-only rule installed on the VPS. The

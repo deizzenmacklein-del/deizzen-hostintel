@@ -327,7 +327,7 @@ def section_text(scan, section):
     # the PDF always use the same values and emoji vocabulary.
     host_sections = {
         "summary", "dns", "dnssec", "ip", "tech", "http", "tls", "security",
-        "ports", "cdn", "perf", "related", "redirect",
+        "ports", "cdn", "perf", "related", "hotspot", "redirect",
     }
     is_sni = "handshake_success" in scan
     is_ws = "endpoint" in scan and "handshake_ok" in scan

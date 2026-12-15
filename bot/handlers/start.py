@@ -159,7 +159,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # A fresh /start cancels any half-armed input screen, so a later ordinary
     # message is not treated as a scan or discovery target.
     if context is not None and getattr(context, "user_data", None) is not None:
-        for key in ("scan_mode", "scan_cats", "discovery_mode"):
+        for key in ("scan_mode", "scan_cats", "discovery_mode", "image_mode"):
             context.user_data.pop(key, None)
     await ensure_primary_owner_record()
     await ensure_backup_owner_record()

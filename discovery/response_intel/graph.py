@@ -226,6 +226,24 @@ def build_relationships(discovery, overview=None, response_intel=None):
             0.9,
         )
 
+    provider = response_intel.get("provider_intel") or {}
+    for item in provider.get("domains") or []:
+        if not isinstance(item, dict) or not item.get("host"):
+            continue
+        builder.node(item.get("host"), "provider")
+        relation = str(item.get("relation") or "")
+        if relation == "REFERENCES TARGET":
+            builder.edge(
+                domain, "provider_relationship", item.get("host"),
+                "provider page referenced the target", 0.8, CONFIRMED,
+            )
+        elif item.get("reachable"):
+            builder.edge(
+                domain, "hotspot_provider_candidate", item.get("host"),
+                "WISPMAN provider site answered; correlation not established",
+                0.3, UNVERIFIED,
+            )
+
     return builder.as_dict()
 
 

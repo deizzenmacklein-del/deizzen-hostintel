@@ -91,6 +91,10 @@ def _source_counts(result):
 
 INSPECT_ALL_LIMIT = 20
 CANDIDATES_PER_PAGE = 8
+DISCOVERY_INTEL_SECTIONS = (
+    "overview", "resources", "relationships", "portal", "history",
+    "engines", "provider",
+)
 
 
 def _dashboard_menu(payload):
@@ -506,8 +510,13 @@ async def _persist_network_intel(db, job_id, host, discovery):
         logger.debug("network intelligence persistence skipped: %s", e)
 
 
-async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, target):
-    """Run one standalone discovery session and show its overview + dashboard."""
+async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, target,
+                        job_id=None):
+    """Run one standalone discovery session and show its overview + dashboard.
+
+    ``job_id`` lets an Image Scanner session create the link before discovery
+    starts, so cancelling the image scan can also signal its child discovery.
+    """
     tg_id = update.effective_user.id
     if await is_lockdown_active() and not await is_admin(tg_id):
         await denied(update, "System is in emergency lockdown.", title="Emergency Lockdown")
@@ -534,7 +543,7 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
         )
         return
     username = getattr(update.effective_user, "username", None)
-    job_id = _job_id()
+    job_id = job_id or _job_id()
     db = await get_db()
     await db.insert("discovery_sessions", {
         "session_id": job_id, "user_telegram_id": tg_id, "target": target,
@@ -972,7 +981,10 @@ def _intel_menu(job_id):
             InlineKeyboardButton("🛡️ Portal", callback_data=f"dscan:{job_id}:intel:portal"),
         ],
         [
+            InlineKeyboardButton("🏢 Provider", callback_data=f"dscan:{job_id}:intel:provider"),
             InlineKeyboardButton("🧰 Engines", callback_data=f"dscan:{job_id}:intel:engines"),
+        ],
+        [
             InlineKeyboardButton("🗂️ History", callback_data=f"dscan:{job_id}:intel:history"),
         ],
         [InlineKeyboardButton("📄 Full Report", callback_data=f"dscan:{job_id}:preview")],
@@ -1334,19 +1346,21 @@ async def handle_discovery_callback(q, context, tg_id, data):
             },
         )
         if isinstance(scan_result, dict) and scan_result.get("job_id"):
-            payload.setdefault("handoffs", []).append({
-                "host": host,
-                "job_id": scan_result.get("job_id"),
-                "discovery_ref": job_id,
-                "at": now_iso(),
-            })
-            await _persist_discovery_payload(job_id, payload, tg_id)
+            state = str(scan_result.get("status") or "").upper()
+            if state not in ("FAILED", "ERROR", "INTERRUPTED"):
+                payload.setdefault("handoffs", []).append({
+                    "host": host,
+                    "job_id": scan_result.get("job_id"),
+                    "discovery_ref": job_id,
+                    "at": now_iso(),
+                })
+                await _persist_discovery_payload(job_id, payload, tg_id)
         # The completed host report carries its own six actions, including
         # Back to Discovery Session.  No extra session menu is appended.
         return
 
     if action == "intel":
-        section = arg if arg in ("overview", "resources", "relationships", "portal", "history", "engines") else "overview"
+        section = arg if arg in DISCOVERY_INTEL_SECTIONS else "overview"
         await _screen(
             q, discovery_view.network_intelligence_text(payload, section),
             _intel_menu(job_id),
@@ -1402,6 +1416,13 @@ async def handle_discovery_callback(q, context, tg_id, data):
                 await asyncio.sleep(0)
                 continue
             state = str(scan.get("status") or "").upper()
+            if state in ("FAILED", "ERROR", "INTERRUPTED"):
+                records.append({
+                    "host": host, "state": "FAILED",
+                    "job_id": scan.get("job_id"),
+                })
+                await asyncio.sleep(0)
+                continue
             if state == "CANCELLED":
                 cancelled = True
                 records.append({

@@ -512,6 +512,34 @@ async def test_inspect_all_stops_after_a_cancelled_host(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_inspect_all_records_an_internal_failure_as_failed(monkeypatch):
+    from bot.handlers import discover_ops, scan_run
+    from bot.scan_cache import store_scan
+
+    payload = _verified_payload(2)
+    store_scan("SCAN-batch-failure", "DISCOVERY", payload,
+               user_id=1001, summary="", report_text="")
+
+    async def fake_scan(update, context, host, mode, cats, job_id=None,
+                        discovery_origin=None):
+        if host.startswith("host1."):
+            return {"status": "FAILED", "job_id": "SCAN-failed"}
+        return {"status": "SUCCESS", "job_id": "SCAN-ok"}
+
+    monkeypatch.setattr(scan_run, "run_single_scan", fake_scan)
+    q = _Query()
+    await discover_ops.handle_discovery_callback(
+        q, None, 1001, "dscan:SCAN-batch-failure:all",
+    )
+    batch = payload["inspections"][-1]
+    assert batch["failed"] == 1
+    assert batch["inspected"] == 1
+    states = {row["host"]: row["state"] for row in batch["results"]}
+    assert states["host1.wattex.com"] == "FAILED"
+    assert states["host2.wattex.com"] == "INSPECTED"
+
+
+@pytest.mark.asyncio
 async def test_inspect_all_never_exceeds_the_server_side_limit(monkeypatch):
     from bot.handlers import discover_ops, scan_run
     from bot.scan_cache import store_scan

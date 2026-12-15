@@ -11,7 +11,8 @@ def _file_rows(job_id):
     ]
 
 
-def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None):
+def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None,
+                     provider=False):
     # A Discovery handoff is a separate workflow.  Its report offers the six
     # agreed actions only; the normal Host Scanner section menu stays out.
     if kind == "HOST_SCAN" and discovery:
@@ -79,11 +80,17 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None
             InlineKeyboardButton("🔍 Subdomains", callback_data=f"scanview:{job_id}:related"),
             InlineKeyboardButton("🔗 Redirects", callback_data=f"scanview:{job_id}:redirect"),
         ],
+    ]
+    if provider:
+        rows.append([InlineKeyboardButton(
+            "🏢 Hotspot Provider", callback_data=f"scanview:{job_id}:hotspot",
+        )])
+    rows.extend([
         [InlineKeyboardButton("🔄 Rescan", callback_data=f"scanview:{job_id}:rescan")],
         [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
         _file_rows(job_id),
         nav_row("user:host_scanner"),
-    ]
+    ])
     if cancellable:
         rows.append([InlineKeyboardButton("❌ Cancel Scan", callback_data=f"scan_cancel:{job_id}:host")])
     return InlineKeyboardMarkup(rows)

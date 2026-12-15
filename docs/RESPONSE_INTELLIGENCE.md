@@ -41,6 +41,24 @@ it does not replace either workflow and it never executes downloaded content.
   through `security/ssrf.py` with DNS validation, redirect validation, size
   limits and timeouts.
 
+## Hotspot provider intelligence
+
+A `.spot` or `.wifi` name is a local hotspot namespace.  The production VPS
+cannot resolve or route to it, so the Host Scanner reports it as
+`LOCAL / NON-PUBLIC` instead of `NXDOMAIN · the domain does not exist`.  The
+scan and the discovery overview still check the public WISPMAN provider sites
+`wispman.africa`, `wispman.net` and `wispman.co.ke` with real HTTP requests and
+record the status, title, server and redirects.
+
+A provider page answering is not proof that the submitted hotspot name belongs
+to that provider.  Correlation requires the full target host or a distinctive
+target label; generic portal words such as `login`, `portal` or `wifi` do not
+count.  Otherwise the report says
+`PROVIDERS REACHABLE · CORRELATION UNCONFIRMED`.  The local name still needs an
+authorized local vantage to verify.  Provider evidence is shown in the Host
+Scanner report, the ``Hotspot Provider`` submenu and the discovery dashboard
+and Network Intelligence view.
+
 ## Discovery views
 
 The dashboard adds a **Network Intelligence** view with separate screens for
