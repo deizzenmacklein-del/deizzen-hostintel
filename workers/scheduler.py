@@ -39,6 +39,7 @@ async def recover_interrupted_scans():
         from image_scanner.store import mark_interrupted as mark_images_interrupted
         images = await mark_images_interrupted()
     except Exception:
+        logger.warning("Could not mark interrupted image scans", exc_info=True)
         images = 0
     return {
         "scans": scans.rowcount or 0,

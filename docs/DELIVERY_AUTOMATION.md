@@ -40,7 +40,17 @@ The `deploy` label starts a delivery only when all of these are true:
 - the label was applied by the repository owner (`github.repository_owner`);
 - the pull request targets the production branch;
 - the pull request comes from this repository, not a fork;
-- the pull request is open and not a draft.
+- the pull request is open and not a draft;
+- the pull request has no merge conflict (GitHub does not start
+  `pull_request` workflows for a conflicting pull request, so the label would
+  do nothing).
+
+Production uses squash merges, so the squash commit is not an ancestor of the
+task branch. When a later task commit changes lines the squashed work also
+changed (for example both append to `database/schema.py` or
+`requirements.txt`), GitHub reports `mergeable_state: dirty`. Check that the
+pull request is mergeable before applying the label; if it is not, merge the
+production branch into the task branch first.
 
 The workflow tests the exact authorized head SHA. The merge step re-checks the
 state, base branch and head SHA immediately before merging, and
