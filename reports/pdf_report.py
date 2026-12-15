@@ -1,0 +1,493 @@
+"""Modern PDF dashboard for DEIZZEN HOSTINTEL intelligence reports.
+
+The report is built from the scan result itself, not from the plain-text
+export.  It uses colour, clear sections, clickable links and real emoji glyphs
+from an embedded Noto Emoji subset, so no default-font squares appear.
+"""
+import io
+import os
+import re
+from xml.sax.saxutils import escape
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import (
+    BaseDocTemplate,
+    CondPageBreak,
+    Frame,
+    PageTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle,
+)
+
+FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+EMOJI_FONT = "NotoEmoji"
+
+NAVY = colors.HexColor("#0E1B2E")
+BLUE = colors.HexColor("#1E5AA8")
+TEAL = colors.HexColor("#0FA3A3")
+GREEN = colors.HexColor("#12A150")
+RED = colors.HexColor("#D93F3F")
+AMBER = colors.HexColor("#B77900")
+GRAY = colors.HexColor("#5C6675")
+LIGHT = colors.HexColor("#F3F7FC")
+BORDER = colors.HexColor("#DCE4EF")
+WHITE = colors.white
+
+PAGE_W, PAGE_H = A4
+MARGIN = 36
+CONTENT_W = PAGE_W - 2 * MARGIN
+
+_FONT_READY = False
+
+# Emoji and symbol blocks used by the interface.
+_EMOJI_TOKEN = re.compile(
+    "([\u2139\U0001F000-\U0001FAFF\u2190-\u21FF\u2300-\u23FF"
+    "\u25A0-\u27BF\u2B00-\u2BFF])"
+)
+_CHAR_MAP = {
+    "\ufe0f": "", "\u200d": "", "\u2501": "-", "\u25ac": "-",
+    "\u00b7": "|", "\u2014": "-", "\u2013": "-", "\u2026": "...",
+    "\u2022": "*", "\u2264": "<=", "\u2265": ">=", "\u00a0": " ",
+}
+
+
+def _register_font():
+    """Register the bundled emoji font once."""
+    global _FONT_READY
+    if _FONT_READY:
+        return
+    path = os.path.join(FONT_DIR, "NotoEmoji-Subset.ttf")
+    if os.path.exists(path):
+        try:
+            pdfmetrics.registerFont(TTFont(EMOJI_FONT, path))
+        except Exception:
+            pass
+    _FONT_READY = True
+
+
+def _emoji_face():
+    try:
+        return pdfmetrics.getFont(EMOJI_FONT).face
+    except Exception:
+        return None
+
+
+def _supports(ch):
+    face = _emoji_face()
+    if face is None:
+        return False
+    return ord(ch) in getattr(face, "charToGlyph", {})
+
+
+def _clean(text):
+    text = str(text).translate({ord(k): v for k, v in _CHAR_MAP.items()})
+    out = []
+    for ch in text:
+        if ch.isascii():
+            out.append(ch)
+        else:
+            out.append("-")
+    return "".join(out)
+
+
+def _rich(text, emoji_size=None):
+    """Escape text for ReportLab markup and wrap emoji in the emoji font."""
+    parts = []
+    for chunk in _EMOJI_TOKEN.split(str(text)):
+        if not chunk:
+            continue
+        if _EMOJI_TOKEN.fullmatch(chunk) and _supports(chunk[0]):
+            size = f' size="{emoji_size}"' if emoji_size else ""
+            parts.append(f'<font name="{EMOJI_FONT}"{size}>{chunk}</font>')
+        else:
+            parts.append(escape(_clean(chunk)))
+    return "".join(parts)
+
+
+def _value_text(value):
+    if value is None:
+        return "-"
+    if isinstance(value, (list, tuple, set)):
+        text = ", ".join(str(v) for v in value if str(v).strip())
+        return text or "-"
+    if isinstance(value, dict):
+        text = ", ".join(f"{k}: {v}" for k, v in value.items() if str(v).strip())
+        return text or "-"
+    text = str(value).strip()
+    return text or "-"
+
+
+_URL_RE = re.compile(r"^https?://[^\s]+$")
+_DOMAIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]+\.[A-Za-z]{2,}(/\S*)?$")
+
+
+def _link(value):
+    """Return (label, href) when a value can be opened, else None."""
+    text = _value_text(value)
+    if _URL_RE.match(text):
+        return text, text
+    if _DOMAIN_RE.match(text):
+        return text, "https://" + text
+    return None
+
+
+def _value_para(value, style, color=None):
+    link = _link(value)
+    if link:
+        label, href = link
+        return Paragraph(f'<a href="{escape(href)}" color="#1E5AA8"><u>{escape(label)}</u></a>', style)
+    markup = _rich(_value_text(value))
+    if color:
+        markup = f'<font color="{color}">{markup}</font>'
+    return Paragraph(markup, style)
+
+
+def _styles():
+    return {
+        "brand": ParagraphStyle("brand", fontName="Helvetica-Bold", fontSize=17,
+                                leading=20, textColor=WHITE),
+        "title": ParagraphStyle("title", fontName="Helvetica-Bold", fontSize=11,
+                                leading=14, textColor=colors.HexColor("#9FD9D9")),
+        "section": ParagraphStyle("section", fontName="Helvetica-Bold", fontSize=11.5,
+                                  leading=14, textColor=NAVY),
+        "label": ParagraphStyle("label", fontName="Helvetica-Bold", fontSize=7.6,
+                                leading=10, textColor=GRAY),
+        "value": ParagraphStyle("value", fontName="Helvetica", fontSize=8.8,
+                                leading=11.4, textColor=colors.HexColor("#1B2430")),
+        "note": ParagraphStyle("note", fontName="Helvetica-Oblique", fontSize=8,
+                               leading=11, textColor=GRAY),
+        "stat_value": ParagraphStyle("stat_value", fontName="Helvetica-Bold", fontSize=9.5,
+                                     leading=12, textColor=NAVY),
+        "stat_label": ParagraphStyle("stat_label", fontName="Helvetica-Bold", fontSize=6.6,
+                                     leading=9, textColor=GRAY),
+    }
+
+
+def _header(canvas, doc):
+    """Draw the brand band on every page."""
+    canvas.saveState()
+    first = doc.page == 1
+    band = 104 if first else 56
+    canvas.setFillColor(NAVY)
+    canvas.rect(0, PAGE_H - band, PAGE_W, band, stroke=0, fill=1)
+    canvas.setFillColor(TEAL)
+    canvas.rect(0, PAGE_H - band - 3, PAGE_W, 3, stroke=0, fill=1)
+    _draw_rich(canvas, MARGIN, PAGE_H - 34, "⚡ DEIZZEN HOSTINTEL",
+               "Helvetica-Bold", 17 if first else 12.5, WHITE)
+    meta = getattr(doc, "deizzen_meta", {})
+    if first:
+        _draw_rich(canvas, MARGIN, PAGE_H - 54, meta.get("report_title", "HOST INTELLIGENCE REPORT"),
+                   "Helvetica-Bold", 10.5, colors.HexColor("#8FD3D3"))
+        canvas.setFont("Helvetica", 8.4)
+        canvas.setFillColor(colors.HexColor("#BECBDB"))
+        canvas.drawString(MARGIN, PAGE_H - 72, "TARGET  " + _clean(meta.get("target", "-")))
+        observed = "OBSERVED  " + _clean(meta.get("timestamp", "-"))
+        if meta.get("reference"):
+            observed += "  |  REF  " + _clean(meta.get("reference"))
+        canvas.drawString(MARGIN, PAGE_H - 84, observed)
+        # Status pill on the right.
+        live = meta.get("state") == "LIVE"
+        label = f"{'🟢' if live else '🔴'} {meta.get('state', 'DEAD')}"
+        pill_w = 74
+        pill_x = PAGE_W - MARGIN - pill_w
+        pill_y = PAGE_H - 82
+        canvas.setFillColor(GREEN if live else RED)
+        canvas.roundRect(pill_x, pill_y, pill_w, 18, 9, stroke=0, fill=1)
+        _draw_rich(canvas, pill_x + 12, pill_y + 5.5, label, "Helvetica-Bold", 8.6, WHITE)
+    else:
+        canvas.setFont("Helvetica", 8.4)
+        canvas.setFillColor(colors.HexColor("#BECBDB"))
+        canvas.drawRightString(
+            PAGE_W - MARGIN, PAGE_H - 32,
+            _clean(meta.get("target", "-")) + "  |  " + meta.get("state", "DEAD"),
+        )
+    # Footer
+    canvas.setStrokeColor(BORDER)
+    canvas.setLineWidth(0.6)
+    canvas.line(MARGIN, 38, PAGE_W - MARGIN, 38)
+    _draw_rich(canvas, MARGIN, 26, "⚡ POWERED BY DEIZZEN 001", "Helvetica", 7.6, GRAY)
+    canvas.setFont("Helvetica", 7.6)
+    canvas.setFillColor(GRAY)
+    canvas.drawRightString(PAGE_W - MARGIN, 26, f"Page {doc.page}")
+    canvas.restoreState()
+
+
+def _draw_rich(canvas, x, y, text, font="Helvetica", size=9, color=NAVY):
+    """Draw a string that mixes normal characters and emoji."""
+    canvas.setFillColor(color)
+    for chunk in _EMOJI_TOKEN.split(str(text)):
+        if not chunk:
+            continue
+        if _EMOJI_TOKEN.fullmatch(chunk) and _supports(chunk[0]):
+            canvas.setFont(EMOJI_FONT, size)
+            canvas.drawString(x, y, chunk)
+            x += pdfmetrics.stringWidth(chunk, EMOJI_FONT, size)
+        else:
+            safe = _clean(chunk)
+            canvas.setFont(font, size)
+            canvas.drawString(x, y, safe)
+            x += pdfmetrics.stringWidth(safe, font, size)
+
+
+def _section(title, rows, accent, styles):
+    """A coloured section card with label / value rows.
+
+    The heading is the first table row, so a page break repeats it above the
+    rows that continue on the next page.
+    """
+    if not rows:
+        return []
+    data = [[Paragraph(_rich(title, emoji_size=14), styles["section"]), ""]]
+    for row in rows:
+        label, value = row[0], row[1]
+        color = row[2] if len(row) > 2 else None
+        data.append([
+            Paragraph(_rich(str(label).upper(), emoji_size=9), styles["label"]),
+            _value_para(value, styles["value"], color),
+        ])
+    body = Table(
+        data,
+        colWidths=[CONTENT_W * 0.28, CONTENT_W * 0.72],
+        repeatRows=1,
+    )
+    style = [
+        ("SPAN", (0, 0), (-1, 0)),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 9),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("BACKGROUND", (0, 0), (-1, 0), LIGHT),
+        ("LINEBEFORE", (0, 0), (0, -1), 4, accent),
+        ("TOPPADDING", (0, 0), (-1, 0), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, 0), 5),
+        ("TEXTCOLOR", (0, 1), (0, -1), GRAY),
+        ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
+        ("BACKGROUND", (0, 1), (0, -1), colors.HexColor("#FAFCFF")),
+    ]
+    for index in range(1, len(data) - 1):
+        style.append(("LINEBELOW", (0, index), (-1, index), 0.4, colors.HexColor("#E8EEF6")))
+    body.setStyle(TableStyle(style))
+    # Start a new page only when the section head would be left alone.
+    return [CondPageBreak(96), body, Spacer(1, 10)]
+
+
+def _stats(scan, styles):
+    """Four headline values at the top of the report."""
+    http = scan.get("http") or {}
+    dns = scan.get("dns") or {}
+    state = _state(scan)
+    addresses = _addresses(dns) or ([scan.get("ip")] if scan.get("ip") else [])
+    code = http.get("https_status")
+    if code is None:
+        code = http.get("http_status")
+    response = http.get("response_time_ms")
+    cells = [
+        ("STATUS", f"{'🟢' if state == 'LIVE' else '🔴'} {state}"),
+        ("IP ADDRESS", _short_addresses(addresses)),
+        ("HTTP", str(code) if code is not None else "-"),
+        ("RESPONSE", f"{response} ms" if response is not None else "-"),
+    ]
+    data = [[Paragraph(_rich(value, emoji_size=11), styles["stat_value"]) for _, value in cells],
+            [Paragraph(escape(label), styles["stat_label"]) for label, _ in cells]]
+    table = Table(data, colWidths=[CONTENT_W / 4] * 4)
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), LIGHT),
+        ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
+        ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E8EEF6")),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, 0), 7),
+        ("BOTTOMPADDING", (0, 1), (-1, 1), 7),
+        ("BOTTOMPADDING", (0, 0), (-1, 0), 0),
+        ("TOPPADDING", (0, 1), (-1, 1), 1),
+    ]))
+    return [table, Spacer(1, 10)]
+
+
+def _short_addresses(addresses):
+    """The first address and a count, so a long IPv6 never wraps mid-address."""
+    if not addresses:
+        return "-"
+    if len(addresses) == 1:
+        return str(addresses[0])
+    return f"{addresses[0]} +{len(addresses) - 1}"
+
+
+def _addresses(dns):
+    out = []
+    for rtype in ("A", "AAAA"):
+        out.extend((dns.get(rtype) or {}).get("values") or [])
+    return out
+
+
+def _state(scan):
+    http = scan.get("http") or {}
+    dns = scan.get("dns") or {}
+    if (scan.get("status") or "").upper() in ("CANCELLED", "ERROR", "FAILED"):
+        return "DEAD"
+    if http.get("http_status") is not None or http.get("https_status") is not None:
+        return "LIVE"
+    if _addresses(dns) or scan.get("ip"):
+        return "LIVE"
+    return "DEAD"
+
+
+def _story(scan, styles):
+    """Build the PDF from the same sections as the Telegram Full Report.
+
+    The PDF never re-implements report wording: it renders the shared field
+    values, so a section cannot drift between the bot and the export.
+    """
+    from bot.ui.host_report import section_definitions
+
+    scan = scan or {}
+    story = []
+    story.extend(_stats(scan, styles))
+    sections = [item for item in section_definitions(scan, full=True) if item["available"]]
+    for index, section in enumerate(sections, start=1):
+        rows = []
+        for kind, label, value in section.get("rows") or []:
+            if kind == "field" and value not in (None, "", [], {}):
+                rows.append((str(label), value))
+            elif kind == "bullet" and value not in (None, "", [], {}):
+                rows.append(("•", value))
+            elif kind == "note" and value not in (None, "", [], {}):
+                rows.append(("Note", value))
+        story.extend(_section(
+            f"{section['emoji']} {index}. {section['title']}",
+            rows,
+            BLUE if index % 2 else TEAL,
+            styles,
+        ))
+    errors = [
+        str(error) for error in
+        list(scan.get("errors") or []) + list((scan.get("http") or {}).get("errors") or [])
+        if str(error).strip()
+    ]
+    if errors:
+        story.extend(_section(
+            "⚠️ WARNINGS",
+            [(f"Note {i + 1}", error[:220]) for i, error in enumerate(errors[:5])],
+            AMBER, styles,
+        ))
+    story.append(Spacer(1, 4))
+    story.append(Paragraph(_rich("👑 Project Owner: Deizzen"), styles["note"]))
+    story.append(Paragraph(_rich("🛠️ Developed by: Team Deizzen"), styles["note"]))
+    story.append(Paragraph(_rich("⚡ POWERED BY DEIZZEN 001"), styles["note"]))
+    return story
+
+
+def host_scan_pdf(scan, job_id=None, title="DEIZZEN HOSTINTEL"):
+    """Build the host intelligence PDF and return the bytes."""
+    _register_font()
+    styles = _styles()
+    scan = scan or {}
+    buf = io.BytesIO()
+    doc = BaseDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=MARGIN,
+        rightMargin=MARGIN,
+        topMargin=124,
+        bottomMargin=52,
+        title=_clean(title) + (f" {job_id}" if job_id else ""),
+        author="Team Deizzen",
+        subject="Host Intelligence Report",
+        pageCompression=0,
+    )
+    doc.deizzen_meta = {
+        "report_title": "HOST INTELLIGENCE REPORT",
+        "target": scan.get("host") or scan.get("target") or "-",
+        "timestamp": scan.get("timestamp") or scan.get("started_at") or "-",
+        "reference": scan.get("job_id"),
+        "state": _state(scan),
+    }
+    frame = Frame(
+        doc.leftMargin, doc.bottomMargin, doc.width, doc.height,
+        id="body", leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0,
+    )
+    doc.addPageTemplates([PageTemplate(id="main", frames=[frame], onPage=_header)])
+    doc.build(_story(scan, styles))
+    return buf.getvalue()
+
+
+def _text_story(text, styles):
+    """Render a composed plain-text report with its headings and emoji."""
+    from bot.ui import design
+
+    story = []
+    for raw in str(text or "").splitlines():
+        line = design.unstyle(raw).replace("**", "").rstrip()
+        if not line.strip():
+            story.append(Spacer(1, 4))
+            continue
+        letters = [char for char in line if char.isalpha()]
+        is_heading = (
+            len(line) <= 78
+            and ":" not in line
+            and len(letters) >= 3
+            and all(not char.islower() for char in letters)
+        )
+        style = styles["section"] if is_heading else styles["value"]
+        story.append(Paragraph(_rich(line), style))
+        if is_heading:
+            story.append(Spacer(1, 3))
+    return story
+
+
+def text_report_pdf(title, text, target="-", reference=None):
+    """Build an emoji-capable PDF from a composed report."""
+    _register_font()
+    styles = _styles()
+    buf = io.BytesIO()
+    doc = BaseDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=MARGIN,
+        rightMargin=MARGIN,
+        topMargin=124,
+        bottomMargin=52,
+        title=_clean(title) + (f" {reference}" if reference else ""),
+        author="Team Deizzen",
+        subject="Host Intelligence Report",
+        pageCompression=0,
+    )
+    doc.deizzen_meta = {
+        "report_title": str(title).upper(),
+        "target": target or "-",
+        "timestamp": "-",
+        "reference": reference,
+        "state": "LIVE",
+    }
+    frame = Frame(
+        doc.leftMargin, doc.bottomMargin, doc.width, doc.height,
+        id="body", leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0,
+    )
+    doc.addPageTemplates([PageTemplate(id="main", frames=[frame], onPage=_header)])
+    story = _text_story(text, styles)
+    story.append(Spacer(1, 8))
+    story.append(Paragraph(_rich("👑 Project Owner: Deizzen"), styles["note"]))
+    story.append(Paragraph(_rich("🛠️ Developed by: Team Deizzen"), styles["note"]))
+    story.append(Paragraph(_rich("⚡ POWERED BY DEIZZEN 001"), styles["note"]))
+    doc.build(story)
+    return buf.getvalue()
+
+
+def discovery_pdf(payload, text=None):
+    """Build the discovery report PDF with the same emoji font as host scans."""
+    from bot.ui.discovery_view import full_report
+
+    payload = payload if isinstance(payload, dict) else {}
+    result = payload.get("discovery") or {}
+    target = result.get("domain") or payload.get("domain") or "-"
+    text = text or full_report(payload)
+    return text_report_pdf(
+        "SUBDOMAIN DISCOVERY REPORT", text,
+        target=target, reference=payload.get("job_id"),
+    )

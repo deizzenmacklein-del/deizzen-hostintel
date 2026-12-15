@@ -1,0 +1,243 @@
+"""Start command, welcome message and dashboard entry."""
+import logging
+import time
+from datetime import datetime, timezone
+try:
+    from zoneinfo import ZoneInfo
+except Exception:  # pragma: no cover
+    ZoneInfo = None
+
+from telegram import Update
+from telegram.ext import ContextTypes
+
+from security.auth import (
+    create_user,
+    is_admin,
+    is_primary_owner,
+    ensure_primary_owner_record,
+    ensure_backup_owner_record,
+)
+from security.audit import log_audit
+from security.lockdown import is_lockdown_active
+from bot.ui import design
+from bot.ui.formatting import render
+from config.settings import Config
+
+logger = logging.getLogger(__name__)
+
+# A repeated tap on the entry button must not repeat the welcome message.
+_last_welcome = {}
+WELCOME_REPEAT_WINDOW = 30
+
+
+async def system_online_line():
+    """Online line shown only when the application is actually ready."""
+    try:
+        if await is_lockdown_active():
+            return "🔴 EMERGENCY LOCKDOWN"
+    except Exception as e:
+        logger.error("status check failed: %s", e)
+        return "⚪ STATUS UNKNOWN"
+    try:
+        from database.db import get_db
+        db = await get_db()
+        await db.fetchone("SELECT 1")
+    except Exception as e:
+        logger.error("readiness check failed: %s", e)
+        return "⚪ STATUS UNKNOWN"
+    return "🟢 DEIZZEN SYSTEM ONLINE"
+
+
+def _greeting_for_now():
+    tzname = getattr(Config, "TIMEZONE", "UTC") or "UTC"
+    try:
+        tz = ZoneInfo(tzname) if ZoneInfo is not None else timezone.utc
+    except Exception:
+        tz = timezone.utc
+    hour = datetime.now(tz).hour
+    if hour < 12:
+        return "☀️ Good morning"
+    if hour < 17:
+        return "🌤️ Good afternoon"
+    return "🌙 Good evening"
+
+
+async def welcome_text(user):
+    name = (getattr(user, "first_name", None) or "").strip()
+    if not name:
+        name = (getattr(user, "full_name", None) or "").strip()
+    if not name:
+        name = "there"
+    greeting = _greeting_for_now()
+    lines = []
+    lines.append(await system_online_line())
+    lines.append("")
+    lines.append(f"{greeting}, {name}!")
+    lines.append("")
+    lines.append("⚡ Welcome to DEIZZEN HOSTINTEL.")
+    lines.append("")
+    lines.append("🌐 Your host intelligence assistant is ready.")
+    lines.append("")
+    lines.append("I can investigate hosts, domains and network infrastructure.")
+    lines.append("")
+    lines.append("🔎 Host and domain scanning")
+    lines.append("🌐 DNS and network intelligence")
+    lines.append("🛡️ Web security and TLS inspection")
+    lines.append("⚙️ Technology and hosting detection")
+    lines.append("📄 Detailed intelligence reports")
+    lines.append("")
+    lines.append(design.OWNER_LINE)
+    lines.append(design.DEV_LINE)
+    lines.append(design.SIGNATURE)
+    return render("\n".join(lines))
+
+
+def _admin_username_display(admin_username=None):
+    if admin_username:
+        value = str(admin_username).strip()
+        if value and not value.startswith("@"):
+            value = "@" + value
+        if value:
+            return value
+    contact = getattr(Config, "CONTACT_USERNAME", "") or ""
+    contact = contact.strip()
+    if contact and contact != "@YOUR_TELEGRAM_USERNAME":
+        return contact
+    primary = getattr(Config, "PRIMARY_OWNER_ID", 0)
+    if primary:
+        return f"ID {primary}"
+    return "—"
+
+
+def panel_text(admin, admin_username=None, contact_link=None):
+    if admin:
+        lines = [
+            "⚡ DEIZZEN CONTROL CENTER",
+            design.RULE,
+            design.OWNER_LINE,
+            design.DEV_LINE,
+            design.SIGNATURE,
+            "🔐 Administrator access only.",
+            "📋 All administrative actions are recorded.",
+            "",
+            "👤 Admin: " + _admin_username_display(admin_username),
+        ]
+        if contact_link:
+            lines.append("📩 Contact → " + contact_link)
+        return render("\n".join(lines))
+    lines = [
+        "👥 DEIZZEN HOSTINTEL · USER ACCESS",
+        design.RULE,
+        design.OWNER_LINE,
+        design.DEV_LINE,
+        design.SIGNATURE,
+        "",
+        design.note("Choose a tool. Your completed reports stay available."),
+        "",
+    ]
+    if contact_link:
+        lines.append("📩 Contact Admin → " + contact_link)
+    else:
+        lines.append(design.note("📝 Use Send Request to reach the administrator."))
+    return render("\n".join(lines))
+
+
+async def send_dashboard(update_or_message, admin, admin_username=None, approved=False):
+    from bot.handlers.requests import contact_link as contact_url, resolve_admin_contact
+    from bot.keyboards.user_kb import main_panel_kb
+    contact = await resolve_admin_contact()
+    markup = main_panel_kb(admin, approved=approved)
+    return await update_or_message.reply_text(
+        panel_text(admin, admin_username=admin_username, contact_link=contact_url(contact["username"])),
+        reply_markup=markup, parse_mode="HTML",
+    )
+
+
+async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    tg_id = user.id
+    # A fresh /start cancels any half-armed input screen, so a later ordinary
+    # message is not treated as a scan or discovery target.
+    if context is not None and getattr(context, "user_data", None) is not None:
+        for key in ("scan_mode", "scan_cats", "discovery_mode", "image_mode"):
+            context.user_data.pop(key, None)
+    await ensure_primary_owner_record()
+    await ensure_backup_owner_record()
+    u = await create_user(tg_id, username=user.username, display_name=user.full_name)
+    state = u["state"] if u else "PENDING"
+    if is_primary_owner(tg_id):
+        from security.auth import set_user_state
+        if state != "APPROVED":
+            await set_user_state(tg_id, "APPROVED", actor_id=tg_id, reason="primary owner")
+        state = "APPROVED"
+    if state == "PENDING":
+        try:
+            await notify_admins_new_registration(context, tg_id, user.username, user.full_name)
+        except Exception as e:
+            logger.error("notify admins failed: %s", e)
+        status_line = await system_online_line()
+        await update.message.reply_text(
+            f"{status_line}\n\n"
+            "💙 Your access request has been received!\n\n"
+            "Our administrator will review your request shortly.\n\n"
+            "⏳ Thank you for your patience. You'll be notified when access is approved.\n\n"
+            "Your registration has been submitted and is pending approval.\n"
+            f"Contact: {Config.CONTACT_USERNAME}"
+        )
+        await log_audit(tg_id, "registration_submitted", "user", tg_id)
+        return
+    if state in ("REJECTED", "SUSPENDED", "BLOCKED", "REVOKED"):
+        await update.message.reply_text(
+            "🚫 Your access has been restricted.\n"
+            f"📩 Contact: {Config.CONTACT_USERNAME}"
+        )
+        return
+
+    admin = await is_admin(tg_id)
+    now = time.time()
+    last = _last_welcome.get(tg_id, 0)
+    if now - last > WELCOME_REPEAT_WINDOW:
+        _last_welcome[tg_id] = now
+        text = await welcome_text(user)
+        chat_id = getattr(getattr(update, "effective_chat", None), "id", None)
+        logger.info("start: greeting tg_id=%s chat=%s", tg_id, chat_id)
+        try:
+            await update.message.reply_text(text, parse_mode="HTML")
+        except Exception as e:
+            logger.error("welcome send failed: %s", e)
+            await update.message.reply_text(text.replace("<b>", "").replace("</b>", "").replace("<i>", "").replace("</i>", "").replace("<code>", "").replace("</code>", "").replace("&amp;", "&"))
+    logger.info("start: dashboard tg_id=%s admin=%s", tg_id, admin)
+    await send_dashboard(update.message, admin, admin_username=user.username, approved=(state == "APPROVED" and not admin))
+
+
+async def notify_admins_new_registration(context, tg_id, username, full_name):
+    from database.db import get_db
+    db = await get_db()
+    admins = await db.fetchall("SELECT telegram_id FROM administrators WHERE active=1")
+    ids = set([a["telegram_id"] for a in admins])
+    ids.add(Config.PRIMARY_OWNER_ID)
+    for aid in ids:
+        # Store first (history + dedupe: one pending alert per applicant),
+        # then deliver. A delivery failure never blocks or reverses the
+        # registration, and the stored row keeps the request visible.
+        try:
+            from notifications.centre import add
+            from notifications.notification_queue import enqueue_notification
+            await add(aid, "USER_REQUESTS", "request_received", subject="New registration request", detail=f"{tg_id} @{username or '-'} {full_name or ''}".strip(), dedupe_key=f"registration:{tg_id}:PENDING")
+        except Exception as e:
+            logger.error("notify admins: store failed for %s: %s", aid, e)
+        try:
+            await enqueue_notification(
+                aid,
+                "NEW_REGISTRATION",
+                {"text": (
+                    "📝 New registration request\n"
+                    f"🆔 Telegram ID: {tg_id}\n"
+                    f"👤 Username: @{username}\n"
+                    f"🏷️ Name: {full_name}\n"
+                    "✅ Use the admin panel to approve or reject."
+                ), "target": str(aid)},
+                notification_id=f"registration:{aid}:PENDING",
+            )
+        except Exception as e:
+            logger.warning("notify admins: delivery failed for %s: %s", aid, e)

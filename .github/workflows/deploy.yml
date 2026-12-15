@@ -1,0 +1,175 @@
+name: Deploy DEIZZEN HOSTINTEL
+
+on:
+  push:
+    branches:
+      - freebuff/aca499fa7a22c75412d6f4cf
+  # Manual redeploy, recovery or verification run from the production branch.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+# One production deployment at a time; later pushes queue — they never
+# cancel a deployment that is already running.
+concurrency:
+  group: hostintel-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Syntax check and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Guard — production branch only
+        if: github.ref_name != 'freebuff/aca499fa7a22c75412d6f4cf'
+        run: |
+          echo "::error::Refusing to run for branch ${{ github.ref_name }}. Production deploys only from freebuff/aca499fa7a22c75412d6f4cf."
+          exit 1
+
+      - name: Compile Python sources
+        run: python -m compileall -q bot config main.py reports tests image_scanner
+
+      - name: Install runtime and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-test.txt
+          python -m pip install --no-deps -r requirements-ocr.txt
+
+      - name: Run test suite
+        run: |
+          mkdir -p test-results
+          python -m pytest -q tests --junitxml=test-results/pytest.xml
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-report
+          path: test-results/pytest.xml
+          if-no-files-found: warn
+
+  deploy:
+    name: Deploy to VPS
+    needs: test
+    runs-on: ubuntu-latest
+    # GitHub Environment: put this environment behind required reviewers in
+    # repo Settings → Environments → production if you want a manual
+    # approval gate. With no reviewers configured it runs automatically
+    # after the `deploy` label authorizes the merge.
+    environment:
+      name: production
+      url: https://github.com/deizzenmacklein-del/deizzen-hostintel/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ secrets.DEPLOY_PORT }}
+          script_stop: true
+          script: |
+            set -e
+            APP_DIR=/opt/deizzen-hostintel
+            mkdir -p "$APP_DIR"
+            TMP_SCRIPT="$(mktemp "$APP_DIR/.deploy.sh.XXXXXX")"
+            trap 'rm -f "$TMP_SCRIPT"' EXIT
+            curl -fsSL "https://raw.githubusercontent.com/deizzenmacklein-del/deizzen-hostintel/${{ github.sha }}/scripts/deploy.sh" -o "$TMP_SCRIPT"
+            test -s "$TMP_SCRIPT"
+            bash -n "$TMP_SCRIPT"
+            chmod 755 "$TMP_SCRIPT"
+            mv -f "$TMP_SCRIPT" "$APP_DIR/deploy.sh"
+            trap - EXIT
+            bash "$APP_DIR/deploy.sh" ${{ github.sha }}
+
+      - name: Verify the live deployment
+        id: verify
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ secrets.DEPLOY_PORT }}
+          script_stop: true
+          script: |
+            set -e
+            APP_DIR=/opt/deizzen-hostintel
+            TMP_SCRIPT="$(mktemp /tmp/hostintel-verify.XXXXXX)"
+            trap 'rm -f "$TMP_SCRIPT"' EXIT
+            curl -fsSL "https://raw.githubusercontent.com/deizzenmacklein-del/deizzen-hostintel/${{ github.sha }}/scripts/verify_deploy.sh" -o "$TMP_SCRIPT"
+            test -s "$TMP_SCRIPT"
+            bash -n "$TMP_SCRIPT"
+            bash "$TMP_SCRIPT" "${{ github.sha }}"
+
+      - name: Roll back after failed verification
+        if: failure() && steps.verify.outcome == 'failure'
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ secrets.DEPLOY_PORT }}
+          script_stop: true
+          script: |
+            set -e
+            APP_DIR=/opt/deizzen-hostintel
+            TMP_SCRIPT="$(mktemp /tmp/hostintel-rollback.XXXXXX)"
+            trap 'rm -f "$TMP_SCRIPT"' EXIT
+            curl -fsSL "https://raw.githubusercontent.com/deizzenmacklein-del/deizzen-hostintel/${{ github.sha }}/scripts/rollback.sh" -o "$TMP_SCRIPT"
+            test -s "$TMP_SCRIPT"
+            bash -n "$TMP_SCRIPT"
+            bash "$TMP_SCRIPT"
+
+      - name: Report deployment failure clearly
+        if: failure()
+        run: |
+          echo "::error::Production deployment FAILED for commit ${{ github.sha }}. If the deploy step failed, scripts/deploy.sh keeps the previous release when its own health check fails. If post-deploy verification failed, scripts/rollback.sh was attempted. Check the step logs; if the rollback also failed, production needs manual attention."
+          {
+            echo "### DEIZZEN HOSTINTEL deployment failed"
+            echo ""
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Destination branch: \`${{ github.ref_name }}\`"
+            echo "- Failed at (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "- Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "- Check the step logs. If scripts/rollback.sh also failed, production needs manual attention."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Write delivery report
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ github.sha }}
+          DESTINATION_BRANCH: ${{ github.ref_name }}
+          TRIGGER: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          merge_status="$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA/pulls" \
+            --jq 'if length == 0 then "direct push (no pull request)" else .[0] | "pull request #\(.number) merged at \(.merged_at)" end' \
+            2>/dev/null || echo "not available")"
+          {
+            echo "### DEIZZEN HOSTINTEL deployment report"
+            echo ""
+            echo "| Item | Result |"
+            echo "| --- | --- |"
+            echo "| Commit | \`$COMMIT_SHA\` |"
+            echo "| Destination branch | \`$DESTINATION_BRANCH\` |"
+            echo "| Push status | \`$TRIGGER\` event received on the production branch |"
+            echo "| Merge status | $merge_status |"
+            echo "| Tests | passed before deployment |"
+            echo "| VPS deployment | succeeded |"
+            echo "| Live health check | passed (release matches commit, systemd active; deploy log gate passed) |"
+            echo "| Verified at (UTC) | $(date -u +%Y-%m-%dT%H:%M:%SZ) |"
+            echo "| Workflow run | $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID |"
+          } >> "$GITHUB_STEP_SUMMARY"

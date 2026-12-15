@@ -1,0 +1,1 @@
+from intelligence.url_intelligence.url_extractor import *  # noqa
