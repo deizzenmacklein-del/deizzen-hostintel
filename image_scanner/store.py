@@ -147,6 +147,25 @@ async def history(tg_id, page=1, per_page=_HISTORY_PAGE):
         "ORDER BY id DESC LIMIT ? OFFSET ?",
         (tg_id, per_page, (page - 1) * per_page),
     )
+    for row in rows:
+        root_rows = await db.fetchall(
+            "SELECT root_domain, MIN(target_number) AS first_seen "
+            "FROM image_scan_targets WHERE image_scan_id=? "
+            "AND root_domain IS NOT NULL AND root_domain != '' "
+            "AND classification NOT LIKE '%LOCAL%' "
+            "GROUP BY root_domain ORDER BY first_seen",
+            (row.get("image_scan_id"),),
+        )
+        row["root_domains"] = [r.get("root_domain") for r in root_rows]
+        links = await db.fetchall(
+            "SELECT kind, status, COUNT(*) AS total FROM image_scan_links "
+            "WHERE image_scan_id=? GROUP BY kind, status",
+            (row.get("image_scan_id"),),
+        )
+        counts = {}
+        for link in links:
+            counts[link.get("status")] = counts.get(link.get("status"), 0) + int(link.get("total") or 0)
+        row["link_status_counts"] = counts
     return rows, page, pages, total
 
 

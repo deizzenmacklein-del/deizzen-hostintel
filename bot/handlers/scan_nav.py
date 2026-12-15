@@ -73,21 +73,67 @@ def host_status(scan):
     return "UNKNOWN"
 
 
+HOST_WORKING = "WORKING / REACHABLE"
+HOST_DNS_ONLY = "DNS RESOLVED / HTTP UNAVAILABLE"
+HOST_DEAD = "DEAD / NON-RESOLVING"
+HOST_INCONCLUSIVE = "INCONCLUSIVE"
+
+DEAD_HOST_MESSAGE = (
+    "The requested hostname is currently non-resolving or unavailable. "
+    "Further host-level investigation cannot proceed using this hostname. "
+    "For additional investigation, kindly proceed to Subdomain Discovery "
+    "to identify and verify alternative hostnames."
+)
+
+
+def host_classification(scan):
+    """One shared host state used by every report and menu.
+
+    A DNS answer alone is not proof that the service works.  Only a real
+    application response is WORKING.  A bare DNS answer is reported as
+    DNS RESOLVED / HTTP UNAVAILABLE, a failed check is DEAD / NON-RESOLVING,
+    and a missing or cancelled check is INCONCLUSIVE rather than dead.
+    """
+    status = host_status(scan)
+    if status == "REACHABLE":
+        return HOST_WORKING
+    if status == "RESOLVES":
+        return HOST_DNS_ONLY
+    if status == "UNREACHABLE":
+        return HOST_DEAD
+    return HOST_INCONCLUSIVE
+
+
+def host_is_dead(scan):
+    """True only when the evidence conclusively shows a dead host."""
+    return host_classification(scan) == HOST_DEAD
+
+
 def _scan_alive(scan):
     """Backward-compatible helper: True only when the host is REACHABLE."""
     return host_status(scan) == "REACHABLE"
 
 
 def host_state(scan):
-    """Display status in two words only: LIVE or DEAD."""
-    return "LIVE" if host_status(scan) in ("REACHABLE", "RESOLVES") else "DEAD"
+    """LIVE only for a working host, DEAD for a non-resolving one."""
+    state = host_classification(scan)
+    if state == HOST_WORKING:
+        return "LIVE"
+    if state == HOST_DEAD:
+        return "DEAD"
+    return "UNKNOWN"
 
 
 def host_state_line(scan):
-    """Status field value with its indicator."""
-    if host_state(scan) == "LIVE":
+    """Status field value with its indicator and real state."""
+    state = host_classification(scan)
+    if state == HOST_WORKING:
         return f"{GLYPH['ok']} LIVE"
-    return f"{GLYPH['bad']} DEAD"
+    if state == HOST_DNS_ONLY:
+        return f"{GLYPH['partial']} {HOST_DNS_ONLY}"
+    if state == HOST_DEAD:
+        return f"{GLYPH['bad']} {HOST_DEAD}"
+    return f"{GLYPH['unknown']} {state}"
 
 
 def scan_completion_summary(scan):
@@ -115,13 +161,19 @@ def scan_completion_summary(scan):
     final_url = final_url or "—"
     server = http.get("server_header") or "—"
     status = str(scan.get("status") or "").upper()
-    # A partial scan produced evidence but not the complete picture.  It must
-    # not be announced as a fully successful completion.
-    heading = (
-        f"{GLYPH['done']} SCAN COMPLETED · PARTIAL EVIDENCE"
-        if status == "PARTIAL"
-        else f"{GLYPH['done']} SCAN COMPLETED SUCCESSFULLY"
-    )
+    # A partial scan produced evidence but not the complete picture.  A dead
+    # or DNS-only host must not be announced as a full success.
+    state = host_classification(scan)
+    if status == "PARTIAL":
+        heading = f"{GLYPH['done']} SCAN COMPLETED · PARTIAL EVIDENCE"
+    elif state == HOST_WORKING:
+        heading = f"{GLYPH['done']} SCAN COMPLETED SUCCESSFULLY"
+    elif state == HOST_DNS_ONLY:
+        heading = f"{GLYPH['partial']} SCAN COMPLETED · {HOST_DNS_ONLY}"
+    elif state == HOST_DEAD:
+        heading = f"{GLYPH['bad']} HOST NOT REACHABLE · {HOST_DEAD}"
+    else:
+        heading = f"{GLYPH['unknown']} SCAN COMPLETED · {state}"
     return "\n".join([
         heading,
         "",

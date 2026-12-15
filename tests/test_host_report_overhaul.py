@@ -481,13 +481,13 @@ def test_com_discovery_tests_www_and_isp_ledger_but_hides_the_special_host():
         "domain": "wattex.com",
         "candidates": [
             {"host": "www.wattex.com", "status": "UNRESOLVED", "addresses": []},
-            {"host": "proxybackup.ispledger.com", "status": "UNVERIFIED", "addresses": ["158.220.103.122"]},
+            {"host": "api.wattex.com", "status": "LIVE", "addresses": ["203.0.113.10"]},
         ],
         "special_candidates": ["wattex.ispledger.com"],
     })
     text = design.unstyle(section_text(scan, "related"))
     assert "www.wattex.com" in text
-    assert "proxybackup.ispledger.com" in text
+    assert "api.wattex.com" in text
     assert "wattex.ispledger.com" not in text
     assert "INVESTIGATION FINDING" in text
     # The special candidate is evidence, not an ordinary discovery result.

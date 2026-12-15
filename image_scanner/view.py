@@ -39,6 +39,18 @@ def upload_text():
     ])
 
 
+def auto_upload_text():
+    return "\n".join([
+        design.category("⚡", "Image Scanner · Automatic Scan"), "",
+        design.note("Send one image. OCR extracts the targets, then the bot investigates them."),
+        design.note("Selected hosts run through Host Scanner (up to 10 per batch)."),
+        design.note("Each public root domain runs Subdomain Discovery (up to 3 per batch)."),
+        design.note("You receive one consolidated investigation summary."),
+        "",
+        design.note("Nothing is assumed alive: each host needs real evidence."),
+    ])
+
+
 def processing_text(scan_id, filename, percent, stage):
     return "\n".join([
         design.category(IMAGE_GLYPH, "Image Scanner · Processing"), "",
@@ -138,18 +150,33 @@ def targets_text(scan, page=1, per_page=8):
     page = min(max(1, int(page or 1)), total)
     start = (page - 1) * per_page
     shown = targets[start:start + per_page]
+    roots = discovery_roots(targets)
+    grouped = group_targets_by_root(targets)
+    hostnames = len([t for t in targets if t.get("host_type") in ("hostname", "subdomain", "root domain")])
+    urls = len([t for t in targets if t.get("path") or str(t.get("original") or "").lower().startswith(("http://", "https://"))])
+    ipv4 = len([t for t in targets if t.get("host_type") == "ipv4"])
+    ipv6 = len([t for t in targets if t.get("host_type") == "ipv6"])
+    selected = len([t for t in targets if t.get("selected")])
     lines = [
-        design.category(TARGET_GLYPH, "Extracted Hosts"), "",
+        design.category(TARGET_GLYPH, "Extracted Targets"), "",
         design.field("Scan reference", scan.get("image_scan_id")),
-        design.field("Targets", "%d · page %d/%d" % (len(targets), page, total)),
+        design.field("Image", scan.get("filename") or "image"),
+        design.field("Total targets", len(targets)),
+        design.field("Root domains", len(roots)),
+        design.field("Hostnames", hostnames),
+        design.field("URLs", urls),
+        design.field("IPv4", ipv4),
+        design.field("IPv6", ipv6),
+        design.field("Selected", selected),
+        design.field("Page", "%d/%d" % (page, total)),
         "",
     ]
     if not shown:
         lines.append(design.warning("No targets were extracted from this image."))
     for item in shown:
-        selected = "☑️" if item.get("selected") else "⬜"
+        selected_mark = "☑️" if item.get("selected") else "⬜"
         lines += [
-            design.bullet("%s %s" % (selected, _target_short(item))),
+            design.bullet("%s %s" % (selected_mark, _target_short(item))),
             design.note(
                 "  %s · %s · %s" % (
                     item.get("original") or "-",
@@ -158,6 +185,13 @@ def targets_text(scan, page=1, per_page=8):
                 )
             ),
         ]
+    if roots:
+        lines += ["", design.category("🌐", "Root-domain groups")]
+        for root in roots:
+            hosts = grouped.get(root) or []
+            lines.append(design.bullet(
+                "%s: %s" % (root, ", ".join(str(h.get("normalized")) for h in hosts))
+            ))
     return "\n".join(lines)
 
 
@@ -219,6 +253,16 @@ def roots_text(scan):
     return "\n".join(lines)
 
 
+def _history_title(row):
+    roots = list(row.get("root_domains") or [])
+    name = "Photo" if str(row.get("filename") or "").lower() in ("", "photo.jpg", "image") else "Photo"
+    if not roots:
+        return "%s — (no public domain)" % name
+    if len(roots) == 1:
+        return "%s — (%s)" % (name, roots[0])
+    return "%s — (%s + %d more)" % (name, roots[0], len(roots) - 1)
+
+
 def history_text(rows, page, pages, total):
     lines = [
         design.category(design.GLYPH["history"], "Image Scan History"), "",
@@ -227,15 +271,63 @@ def history_text(rows, page, pages, total):
     ]
     if not rows:
         lines.append(design.note("No image scans yet. Send a screenshot to start one."))
-    for row in rows:
-        lines.append(design.bullet(
-            "%s · %s · %s · %s" % (
-                row.get("image_scan_id"), row.get("filename") or "image",
-                row.get("status") or "UNKNOWN", row.get("created_at") or "-",
+    for index, row in enumerate(rows, start=1):
+        lines.append(design.bullet("%d. 🖼️ %s" % (index, _history_title(row))))
+        lines.append(design.note(
+            "  %s · Status: %s · Targets: %s" % (
+                row.get("image_scan_id"), row.get("status") or "UNKNOWN",
+                row.get("target_count") or 0,
             )
         ))
-        lines.append(design.note("  %s target(s)" % (row.get("target_count") or 0)))
+        if row.get("created_at"):
+            lines.append(design.note(
+                "  Date: %s" % str(row.get("created_at"))[:10]
+            ))
     return "\n".join(lines)
+
+
+def results_text(scan):
+    links = scan.get("links") or []
+    targets = scan.get("targets") or []
+    lines = [
+        design.category("📊", "Scan Results"), "",
+        design.field("Scan reference", scan.get("image_scan_id")),
+        design.field("Image status", scan.get("status")),
+        design.field("Extracted targets", len(targets)),
+        "",
+        design.category("🖼️", "Image Extraction"),
+        design.bullet("%d target(s) extracted · %d root domain(s)" % (
+            len(targets), len(discovery_roots(targets)),
+        )),
+    ]
+    kinds = (("HOST_SCAN", "🖥️ Host Scanner"), ("DISCOVERY", "🔎 Subdomain Discovery"))
+    for kind, title in kinds:
+        rows = [link for link in links if link.get("kind") == kind]
+        lines += ["", design.category("🔗", title)]
+        if not rows:
+            lines.append(design.note("Not investigated."))
+            continue
+        for link in rows:
+            lines.append(design.bullet(
+                "%s · %s · %s" % (
+                    link.get("target") or "-", link.get("reference"), link.get("status"),
+                )
+            ))
+    lines.append("")
+    lines.append(design.note("Open an investigation reference below for its full report."))
+    return "\n".join(lines)
+
+
+def reports_text(scan):
+    return "\n".join([
+        design.category("📄", "Image Reports"), "",
+        design.field("Scan reference", scan.get("image_scan_id")),
+        design.field("Image", scan.get("filename") or "image"),
+        design.field("Status", scan.get("status")),
+        design.field("Linked investigations", len(scan.get("links") or [])),
+        "",
+        design.note("The report contains extraction evidence and linked investigation references."),
+    ])
 
 
 def settings_text(settings):
@@ -244,11 +336,13 @@ def settings_text(settings):
         design.category("⚙️", "Image Scanner Settings"), "",
         design.field("OCR engine", detail),
         design.field("Engine status", "READY" if available else "UNAVAILABLE"),
-        design.field("Address-bar pass", "ON" if settings.get("top_region") else "OFF"),
+        design.field("Address-bar OCR pass", "ON" if settings.get("top_region") else "OFF"),
         design.field("Image limit", "%d MP · %d MB" % (MAX_PIXELS // 1_000_000, MAX_BYTES // (1024 * 1024))),
         "",
-        design.note("The address-bar pass OCRs the top of the image at a larger size."),
-        design.note("Turning it off can speed up full-page screenshots."),
+        design.category("🔤", "Address-bar OCR pass"),
+        design.bullet("ON: an additional OCR pass reads the top 30% of the image at a larger size, so browser address bars are read even when page text is small."),
+        design.bullet("OFF: that separate pass is skipped; OCR still runs on the full image."),
+        design.note("Scope: this account only. The next image scan uses the saved value."),
     ])
 
 
@@ -260,24 +354,41 @@ def summary_report(scan):
     public_roots = set(discovery_roots(targets))
     grouped = {root: hosts for root, hosts in grouped.items() if root in public_roots}
     text = scan.get("extracted_text") or ""
+    root_domains = discovery_roots(targets)
+    hostnames = len([t for t in targets if t.get("host_type") in ("hostname", "subdomain", "root domain")])
+    urls = len([t for t in targets if t.get("path") or str(t.get("original") or "").lower().startswith(("http://", "https://"))])
+    ipv4 = len([t for t in targets if t.get("host_type") == "ipv4"])
+    ipv6 = len([t for t in targets if t.get("host_type") == "ipv6"])
     lines = [
-        "DEIZZEN HOSTINTEL - IMAGE INTELLIGENCE REPORT",
+        "🖼️ DEIZZEN HOSTINTEL",
+        "IMAGE INTELLIGENCE REPORT",
+        design.SIGNATURE,
+        design.RULE,
         "",
-        "IMAGE SCAN",
+        design.category("🧾", "Section 1 - General Information"),
         design.field("Scan reference", scan.get("image_scan_id")),
-        design.field("Status", scan.get("status")),
+        design.field("Scan date", scan.get("created_at") or "Data unavailable"),
+        design.field("Completed", scan.get("finished_at") or "Not completed"),
+        design.field("Scan owner", scan.get("user_telegram_id") or "Data unavailable"),
+        design.field("Overall status", scan.get("status")),
         design.field("Image", scan.get("filename") or "image"),
         design.field("MIME type", scan.get("mime_type") or "-"),
         design.field("Image size", "%s x %s" % (scan.get("width") or "-", scan.get("height") or "-")),
         design.field("File size", "%s bytes" % (scan.get("size_bytes") or 0)),
-        design.field("Submitted", scan.get("created_at")),
-        design.field("Completed", scan.get("finished_at") or "-"),
-        design.field("Extracted characters", len(text)),
-        design.field("Targets", len(targets)),
-        design.field("Root domains", len(discovery_roots(targets))),
-        design.field("Selected method", scan.get("selected_method") or "-"),
         "",
-        "EXTRACTED TARGETS",
+        design.category("📊", "Section 2 - Scan Statistics"),
+        design.field("Total extracted targets", len(targets)),
+        design.field("Total root domains", len(root_domains)),
+        design.field("Hostnames", hostnames),
+        design.field("URLs", urls),
+        design.field("IPv4 addresses", ipv4),
+        design.field("IPv6 addresses", ipv6),
+        design.field("Investigated hosts", len([l for l in links if l.get("kind") == "HOST_SCAN"])),
+        design.field("Discovery operations", len([l for l in links if l.get("kind") == "DISCOVERY"])),
+        design.field("Extracted characters", len(text)),
+        "",
+        design.category("🎯", "Section 3 - Extracted Intelligence"),
+        design.category("🌐", "Extracted domains and URLs"),
     ]
     if not targets:
         lines.append("- No host, URL or IP address was extracted.")
@@ -294,21 +405,51 @@ def summary_report(scan):
                 item.get("classification") or "-",
             ),
         ]
-    lines += ["", "ROOT DOMAIN GROUPS"]
+    lines += ["", design.category("🏷️", "Root-domain classification")]
     if not grouped:
         lines.append("- No public root domain groups.")
     for root, hosts in grouped.items():
         lines.append("- %s: %s" % (root, ", ".join(str(h.get("normalized")) for h in hosts)))
-    lines += ["", "LINKED INVESTIGATIONS"]
-    if not links:
-        lines.append("- No Host Scanner or Subdomain Discovery run was started.")
-    for link in links:
-        lines.append(
-            "- %s | %s | %s | %s" % (
-                link.get("kind"), link.get("target") or "-",
-                link.get("reference"), link.get("status"),
-            )
-        )
+    lines += ["", design.category("🖥️", "Section 4 - Host Investigation")]
+    host_links = [l for l in links if l.get("kind") == "HOST_SCAN"]
+    if not host_links:
+        lines.append("- Not investigated.")
+    for link in host_links:
+        lines.append("- %s | Reference: %s | Status: %s" % (
+            link.get("target") or "-", link.get("reference"), link.get("status"),
+        ))
+    lines += ["", design.category("🔎", "Section 5 - Subdomain Discovery")]
+    discovery_links = [l for l in links if l.get("kind") == "DISCOVERY"]
+    if not discovery_links:
+        lines.append("- Not investigated.")
+    for link in discovery_links:
+        lines.append("- Root domain: %s | Reference: %s | Status: %s" % (
+            link.get("target") or "-", link.get("reference"), link.get("status"),
+        ))
+    lines += [
+        "",
+        design.category("🏢", "Section 6 - Provider Intelligence"),
+        "- Provider relationships are reported inside each linked investigation; unverified candidates are not provider findings.",
+        "",
+        design.category("⚠️", "Section 7 - Failed and Partial Investigations"),
+    ]
+    problem = [l for l in links if str(l.get("status")).upper() in ("FAILED", "PARTIAL", "CANCELLED", "INTERRUPTED")]
+    if not problem:
+        lines.append("- None recorded.")
+    for link in problem:
+        lines.append("- %s | %s | %s | %s" % (
+            link.get("kind"), link.get("target") or "-",
+            link.get("reference"), link.get("status"),
+        ))
+    lines += [
+        "",
+        design.category("🏁", "Section 8 - Final Summary"),
+        design.field("Overall result", scan.get("status")),
+        design.field("Extracted targets", len(targets)),
+        design.field("Verified usable hosts", len([l for l in host_links if l.get("status") == "COMPLETED"])),
+        design.field("Outstanding investigations", len([l for l in links if str(l.get("status")).upper() in ("RUNNING", "PENDING", "PARTIAL", "INTERRUPTED")])),
+        "- Recommended next action: open a linked investigation report for its evidence, or run Host Scanner on selected targets.",
+    ]
     text_label = "EXTRACTED OCR TEXT"
     if len(text) > 6000:
         text_label += " (FIRST 6000 CHARACTERS)"

@@ -76,7 +76,26 @@ def test_contact_link_is_a_telegram_profile():
     assert requests.contact_link(None) is None
 
 
-async def test_primary_owner_username_wins():
+def test_default_contact_username_is_dzen(monkeypatch):
+    from config.settings import Config
+    monkeypatch.setattr(Config, "CONTACT_USERNAME", "@dzen")
+    assert requests.configured_contact_username() == "dzen"
+    assert requests.contact_link("dzen") == "https://t.me/dzen"
+
+
+async def test_configured_contact_handle_owns_the_profile_link(monkeypatch):
+    from config.settings import Config
+    monkeypatch.setattr(Config, "CONTACT_USERNAME", "@dzen")
+    await _clean()
+    await _user(1001, "owner_name")
+    contact = await requests.resolve_admin_contact()
+    assert contact == {"telegram_id": 1001, "username": "dzen"}
+    assert requests.contact_link(contact["username"]) == "https://t.me/dzen"
+
+
+async def test_primary_owner_username_wins_without_a_configured_handle(monkeypatch):
+    from config.settings import Config
+    monkeypatch.setattr(Config, "CONTACT_USERNAME", "")
     await _clean()
     await _user(1001, "owner_name")
     await _user(2002, "backup_name")
@@ -84,7 +103,9 @@ async def test_primary_owner_username_wins():
     assert contact == {"telegram_id": 1001, "username": "owner_name"}
 
 
-async def test_active_administrator_is_used_when_owner_has_no_username():
+async def test_active_administrator_is_used_when_owner_has_no_username(monkeypatch):
+    from config.settings import Config
+    monkeypatch.setattr(Config, "CONTACT_USERNAME", "")
     await _clean()
     await _user(1001, None)
     await _user(3003, "delegated")
@@ -93,7 +114,9 @@ async def test_active_administrator_is_used_when_owner_has_no_username():
     assert contact == {"telegram_id": 3003, "username": "delegated"}
 
 
-async def test_contact_without_username_has_no_link():
+async def test_contact_without_username_has_no_link(monkeypatch):
+    from config.settings import Config
+    monkeypatch.setattr(Config, "CONTACT_USERNAME", "")
     await _clean()
     await _user(1001, None)
     contact = await requests.resolve_admin_contact()

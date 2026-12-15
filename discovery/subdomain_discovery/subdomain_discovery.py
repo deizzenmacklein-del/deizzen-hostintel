@@ -43,7 +43,7 @@ DEFAULT_LABELS = [
 # Infrastructure labels tried against related domains.  These name the services
 # that commonly share a certificate or an address with a submitted host.
 INFRA_LABELS = [
-    "www", "proxybackup", "proxy", "backup", "captive", "portal", "login",
+    "www", "proxy", "backup", "captive", "portal", "login",
     "vpn", "gateway", "origin", "edge", "mirror", "intranet", "admin",
 ]
 
@@ -80,18 +80,17 @@ SOURCE_LEVELS = {
     SOURCE_PORTAL: 3,
 }
 
-# Priority candidates.  A ``.co.ke`` target checks its captive portal and its
-# www host first; every ``.com`` target checks its own ISP Ledger service and
-# the shared ISP Ledger backup host, whatever the domain is associated with.
+# Priority candidates.  A ``.co.ke`` target checks its www and login hosts
+# first; every ``.com`` target checks its own ISP Ledger service first,
+# whatever the domain is associated with.
 ISP_LEDGER_DOMAIN = "ispledger.com"
-PROXYBACKUP_HOST = "proxybackup." + ISP_LEDGER_DOMAIN
 CO_KE_SUFFIX = "co.ke"
 
 # ISP Ledger service names used as discovery seeds when the submitted target is
 # the provider itself.  They are candidates, never guaranteed services.
 ISP_LEDGER_SEEDS = (
     "register", "networkdesign", "whatsapp", "vpn", "sms", "blog",
-    "referrals", "demo", "ispregister", "register4", "proxybackup",
+    "referrals", "demo", "ispregister", "register4",
 )
 
 # Kinds that are always tested before the wider label list.
@@ -148,11 +147,11 @@ def isp_ledger_candidate(host):
 def priority_candidates(host):
     """Ordered priority candidates for one submitted host.
 
-    ``.co.ke`` targets check ``www`` and ``captive`` on the registrable root
-    domain.  Every ``.com`` target checks ``www``, its own ISP Ledger service
-    host and the shared ISP Ledger backup host.  The ISP Ledger service host is
-    marked ``special``: it is verified separately and never listed as an
-    ordinary subdomain result.
+    ``.co.ke`` targets check ``www``, ``login`` and ``captive`` on the
+    registrable root domain.  Every ``.com`` target checks its own ISP Ledger
+    service host first, then ``www``.  The ISP Ledger service host is marked
+    ``special``: it is verified separately and never listed as an ordinary
+    subdomain result.
     """
     domain = normalise_host(host)
     root = registrable_domain(domain)
@@ -181,12 +180,10 @@ def priority_candidates(host):
         add("login." + root, "priority", "priority login host for a .co.ke domain")
         add("captive." + root, "priority", "priority captive portal host for a .co.ke domain")
     if root.endswith(".com"):
-        add("www." + root, "priority", "priority host for a .com domain")
         special = isp_ledger_candidate(domain)
         if special:
             add(special, "isp_ledger", "ISP Ledger service for a .com domain", special=True)
-        if root != ISP_LEDGER_DOMAIN:
-            add(PROXYBACKUP_HOST, "priority", "ISP Ledger backup host for a .com domain")
+        add("www." + root, "priority", "priority host for a .com domain")
     return candidates
 
 
@@ -225,7 +222,7 @@ def candidate_hostnames(domain, related_domains=(), labels=None, infra_labels=No
     domain = normalise_host(domain)
     labels = list(labels if labels is not None else DEFAULT_LABELS)
     infra_labels = list(infra_labels if infra_labels is not None else INFRA_LABELS)
-    # Service labels such as captive or proxybackup are tried on the submitted
+    # Service labels such as captive or backup are tried on the submitted
     # domain's own registrable domain as well, never on unrelated domains.
     home_labels = labels + [label for label in infra_labels if label not in labels]
     candidates = {}

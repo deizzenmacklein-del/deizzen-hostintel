@@ -19,7 +19,7 @@ def test_wattex_candidates_cover_the_related_patterns():
     candidates = _candidates("wattex.com", related=["ispledger.com"])
     assert "www.wattex.com" in candidates
     assert "wattex.ispledger.com" in candidates
-    assert "proxybackup.ispledger.com" in candidates
+    assert "backup.ispledger.com" in candidates
     assert "ispledger.com" in candidates
     # every candidate keeps its link to the submitted host
     assert all(record["parent"] == "wattex.com" for record in candidates.values())
@@ -59,12 +59,12 @@ async def test_discover_subdomains_reports_each_state(monkeypatch):
         return {"www.wattex.com"}
 
     def fake_brute(domain, wordlist=None):
-        return {"proxybackup.ispledger.com"}
+        return {"old.wattex.com"}
 
     answers = {
         "wattex.com": (["203.0.113.10"], None),
         "www.wattex.com": (["203.0.113.11"], None),
-        "proxybackup.ispledger.com": ([], "nxdomain"),
+        "old.wattex.com": ([], "nxdomain"),
         "captive.skytrix.co.ke": ([], "lifetimeTimeout"),
     }
 
@@ -83,11 +83,11 @@ async def test_discover_subdomains_reports_each_state(monkeypatch):
     assert by_host["www.wattex.com"] == sd.LIVE
     # The submitted root is not returned as one of its own discovered hosts.
     assert "wattex.com" not in by_host
-    assert by_host["proxybackup.ispledger.com"] == sd.UNRESOLVED
+    assert by_host["old.wattex.com"] == sd.UNRESOLVED
     assert result["confirmed"] == ["www.wattex.com"]
-    assert "proxybackup.ispledger.com" in result["unresolved"]
+    assert "old.wattex.com" in result["unresolved"]
     # a speculative candidate is never listed as confirmed
-    assert "proxybackup.ispledger.com" not in result["confirmed"]
+    assert "old.wattex.com" not in result["confirmed"]
 
 
 @pytest.mark.asyncio
@@ -157,7 +157,7 @@ def test_section_dedup_is_case_insensitive():
 
 def test_subdomain_section_is_concise_and_labelled():
     result = {"candidates": [
-        {"host": "proxybackup.ispledger.com", "status": "UNVERIFIED"},
+        {"host": "backup.ispledger.com", "status": "UNVERIFIED"},
         {"host": "captive.skytrix.co.ke", "status": "LIVE"},
         {"host": "www.skytrix.co.ke", "status": "LIVE"},
         {"host": "old.skytrix.co.ke", "status": "UNRESOLVED"},
@@ -184,7 +184,7 @@ def test_subdomain_section_is_empty_without_results():
 def test_host_glyph_is_contextual():
     assert host_glyph("www.wattex.com") == "🌍"
     assert host_glyph("captive.skytrix.co.ke") == "🔐"
-    assert host_glyph("proxybackup.ispledger.com") == "🏢"
+    assert host_glyph("backup.ispledger.com") == "🏢"
 
 
 def test_host_intelligence_report_carries_the_section():
@@ -194,7 +194,7 @@ def test_host_intelligence_report_carries_the_section():
         "http": {"http_status": 200, "https_status": 200, "final_url": "https://wattex.com/", "server_header": "nginx"},
         "subdomains": {"candidates": [
             {"host": "www.wattex.com", "status": "LIVE"},
-            {"host": "proxybackup.ispledger.com", "status": "UNVERIFIED"},
+            {"host": "staging.wattex.com", "status": "UNVERIFIED"},
         ]},
     }
     text = scan_nav.summary_for("HOST_SCAN", scan)
@@ -205,7 +205,7 @@ def test_host_intelligence_report_carries_the_section():
     assert "🌍 IP:" in visible
     assert "🖥️ SERVER:" in visible
     # The host report lists only names that actually answered.
-    assert "proxybackup.ispledger.com" not in visible
+    assert "staging.wattex.com" not in visible
     assert "2 checked · 1 verified working" in visible
 
 

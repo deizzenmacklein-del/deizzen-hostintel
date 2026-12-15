@@ -112,7 +112,7 @@ def _admin_username_display(admin_username=None):
 def panel_text(admin, admin_username=None, contact_link=None):
     if admin:
         lines = [
-            "⚡ DEIZZEN CONTROL CENTER",
+            "👑 ADMIN CONTROL CENTER",
             design.RULE,
             design.OWNER_LINE,
             design.DEV_LINE,

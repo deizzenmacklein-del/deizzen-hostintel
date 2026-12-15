@@ -11,7 +11,6 @@ HOST_GLYPHS = (
     ("captive.", "🔐"),
     ("admin.", "🔐"),
     ("portal.", "🔐"),
-    ("proxybackup.", "🏢"),
     ("proxy.", "🏢"),
     ("backup.", "🏢"),
     ("origin.", "🏢"),

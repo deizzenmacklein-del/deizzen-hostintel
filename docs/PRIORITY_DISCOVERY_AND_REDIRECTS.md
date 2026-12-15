@@ -12,7 +12,7 @@ priority list for every scanned host:
 | Target | Priority candidates (in order) |
 | --- | --- |
 | `.co.ke` | `www.<root>`, `login.<root>`, `captive.<root>` |
-| `.com` | `www.<root>`, `<brand>.ispledger.com` (special), `proxybackup.ispledger.com` |
+| `.com` | `<brand>.ispledger.com` (special, first), `www.<root>` |
 
 `<root>` is the registrable domain, so `login.skytrix.co.ke` yields
 `www.skytrix.co.ke`, `login.skytrix.co.ke` is skipped because it is the

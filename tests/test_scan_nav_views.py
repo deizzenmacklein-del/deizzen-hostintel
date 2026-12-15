@@ -54,9 +54,10 @@ def test_scan_alive_not_fabricated_from_status():
 def test_scan_completion_summary_dead_host():
     scan = {"host": "dead.example", "status": "SUCCESS", "http": {}, "dns": {}, "ip": None}
     text = scan_completion_summary(scan)
-    assert "SCAN COMPLETED SUCCESSFULLY" in text
+    assert "SCAN COMPLETED SUCCESSFULLY" not in text
+    assert "SUCCESSFULLY" not in text
     assert "Save it as PDF or TXT" in text
-    assert "Status: 🔴 DEAD" in text
+    assert "Status: 🔴 DEAD / NON-RESOLVING" in text
     assert "IP: —" in text
     assert "HTTP: —" in text
 

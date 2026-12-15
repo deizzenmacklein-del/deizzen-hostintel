@@ -46,7 +46,8 @@ class Config:
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     PRIMARY_OWNER_ID: int = _int("PRIMARY_OWNER_ID", 0)
     BACKUP_OWNER_ID: int = _int("BACKUP_OWNER_ID", 0)
-    CONTACT_USERNAME: str = os.getenv("CONTACT_USERNAME", "@YOUR_TELEGRAM_USERNAME")
+    # One configuration source for the administrator's Telegram profile link.
+    CONTACT_USERNAME: str = os.getenv("CONTACT_USERNAME", "@dzen")
 
     # Deployment
     DEPLOYMENT_MODE: str = os.getenv("DEPLOYMENT_MODE", "polling")  # polling or webhook

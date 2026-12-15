@@ -7,22 +7,25 @@ from bot.keyboards.user_kb import MAIN_DASHBOARD, nav_row
 def image_menu_kb():
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("🖼️ Upload Image", callback_data="image:upload"),
-            InlineKeyboardButton("🔍 Scan Automatically", callback_data="image:auto"),
+            InlineKeyboardButton("📤 Upload Image", callback_data="image:upload"),
+            InlineKeyboardButton("⚡ Automatic Image Scan", callback_data="image:auto"),
         ],
         [
+            InlineKeyboardButton("🎯 Extracted Targets", callback_data="image:latest"),
             InlineKeyboardButton("🖥️ Host Scanner", callback_data="image:host_scanner"),
-            InlineKeyboardButton("🔎 Subdomain Discovery", callback_data="image:discovery"),
         ],
         [
-            InlineKeyboardButton("🎯 Extracted Hosts", callback_data="image:latest"),
+            InlineKeyboardButton("🔎 Subdomain Discovery", callback_data="image:discovery"),
             InlineKeyboardButton("📊 Scan Results", callback_data="image:results"),
         ],
         [
-            InlineKeyboardButton("📜 Image Scan History", callback_data="image:history"),
-            InlineKeyboardButton("⚙️ Scanner Settings", callback_data="image:settings"),
+            InlineKeyboardButton("📄 Image Reports", callback_data="image:reports"),
+            InlineKeyboardButton("🗂️ Image Scan History", callback_data="image:history"),
         ],
-        [InlineKeyboardButton("❌ Cancel Current Scan", callback_data="image:cancel")],
+        [
+            InlineKeyboardButton("⚙️ Scanner Settings", callback_data="image:settings"),
+            InlineKeyboardButton("❌ Cancel Current Scan", callback_data="image:cancel"),
+        ],
         [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
     ])
 
@@ -66,7 +69,7 @@ def image_result_kb(scan):
         )])
         rows.append([
             InlineKeyboardButton(
-                "🎯 Extracted Hosts", callback_data="image:targets:%s:1" % scan_id,
+                "🎯 Extracted Targets", callback_data="image:targets:%s:1" % scan_id,
             ),
             InlineKeyboardButton(
                 "📄 Image Report", callback_data="image:report:%s" % scan_id,
@@ -131,15 +134,28 @@ def image_targets_kb(scan, page=1, per_page=8):
             ))
         rows.append(nav)
     if targets:
+        selected = [item for item in targets if item.get("selected")]
         rows.append([
             InlineKeyboardButton(
-                "🖥️ Scan Selected",
+                "🔍 Scan Selected (%d)" % len(selected),
                 callback_data="image:scanselected:%s" % scan_id,
             ),
             InlineKeyboardButton(
-                "🖥️ Scan All", callback_data="image:scanall:%s" % scan_id,
+                "🔎 Scan All (%d)" % len(targets),
+                callback_data="image:scanall:%s" % scan_id,
             ),
         ])
+        rows.append([
+            InlineKeyboardButton(
+                "☑️ Select All", callback_data="image:selectall:%s" % scan_id,
+            ),
+            InlineKeyboardButton(
+                "❌ Clear Selection", callback_data="image:clearselection:%s" % scan_id,
+            ),
+        ])
+        rows.append([InlineKeyboardButton(
+            "🔎 Discover Subdomains", callback_data="image:roots:%s" % scan_id,
+        )])
     rows.append(nav_row("image:open:%s" % scan_id))
     return InlineKeyboardMarkup(rows)
 
@@ -187,11 +203,48 @@ def image_roots_kb(scan, selected_roots):
     return InlineKeyboardMarkup(rows)
 
 
+def image_reports_kb(scan_id):
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(
+            "📄 View Image Report", callback_data="image:report:%s" % scan_id,
+        )],
+        [
+            InlineKeyboardButton("📕 PDF", callback_data="image:export:%s:pdf" % scan_id),
+            InlineKeyboardButton("📝 TXT", callback_data="image:export:%s:txt" % scan_id),
+        ],
+        nav_row("image:open:%s" % scan_id),
+    ])
+
+
+def image_results_kb(scan):
+    scan_id = scan.get("image_scan_id")
+    rows = []
+    for link in scan.get("links") or []:
+        if link.get("kind") == "DISCOVERY":
+            callback = "dscan:%s:menu" % link.get("reference")
+            label = "🔎 %s · %s" % (link.get("target") or "-", link.get("status"))
+        else:
+            callback = "scanview:%s:menu" % link.get("reference")
+            label = "🖥️ %s · %s" % (link.get("target") or "-", link.get("status"))
+        rows.append([InlineKeyboardButton(label[:60], callback_data=callback)])
+    rows.append([InlineKeyboardButton(
+        "🎯 Extracted Targets", callback_data="image:targets:%s:1" % scan_id,
+    )])
+    rows.append(nav_row("image:open:%s" % scan_id))
+    return InlineKeyboardMarkup(rows)
+
+
 def image_history_kb(rows, page, pages):
     buttons = []
     for row in rows:
+        roots = row.get("root_domains") or []
+        suffix = ""
+        if roots:
+            suffix = " · %s" % roots[0]
+            if len(roots) > 1:
+                suffix += " +%d" % (len(roots) - 1)
         buttons.append([InlineKeyboardButton(
-            "🖼️ %s · %s" % (row.get("image_scan_id"), str(row.get("filename") or "image")[:24]),
+            "🖼️ %s%s" % (row.get("image_scan_id"), suffix[:34]),
             callback_data="image:open:%s" % row.get("image_scan_id"),
         )])
     if pages > 1:

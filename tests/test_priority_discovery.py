@@ -33,28 +33,27 @@ def test_co_ke_root_target_still_gets_all_priority_hosts():
 def test_com_candidates_always_include_the_isp_ledger_service():
     items = sd.priority_candidates("wattex.com")
     assert _hosts(items) == [
-        "www.wattex.com",
         "wattex.ispledger.com",
-        "proxybackup.ispledger.com",
+        "www.wattex.com",
     ]
     special = [item for item in items if item["special"]]
     assert [item["host"] for item in special] == ["wattex.ispledger.com"]
-    assert items[1]["kind"] == "isp_ledger"
+    assert items[0]["kind"] == "isp_ledger"
 
 
 def test_every_com_host_gets_the_candidate_without_a_known_association():
     for target in ("login.wattex.com", "api.random-brand.com", "WWW.Mixed-Case.COM"):
-        assert "ispledger.com" in sd.priority_candidates(target)[1]["host"]
+        assert "ispledger.com" in sd.priority_candidates(target)[0]["host"]
     assert sd.isp_ledger_candidate("login.random-brand.com") == "random-brand.ispledger.com"
     assert sd.isp_ledger_candidate("wattex.co.ke") is None
     assert sd.isp_ledger_candidate("wattex.example") is None
 
 
 def test_isp_ledger_names_are_not_nested_into_themselves():
-    for target in ("ispledger.com", "proxybackup.ispledger.com", "login.ispledger.com"):
+    for target in ("ispledger.com", "login.ispledger.com"):
         assert sd.isp_ledger_candidate(target) is None
         assert "ispledger.ispledger.com" not in _hosts(sd.priority_candidates(target))
-    assert _hosts(sd.priority_candidates("proxybackup.ispledger.com")) == [
+    assert _hosts(sd.priority_candidates("ispledger.com")) == [
         "www.ispledger.com",
     ]
 
@@ -83,7 +82,6 @@ async def test_scanner_discovery_keeps_the_special_candidate_out_of_results(monk
     hosts = _hosts(result["candidates"])
     assert "wattex.ispledger.com" not in hosts
     assert "www.wattex.com" in hosts
-    assert "proxybackup.ispledger.com" in hosts
     assert result["special_candidates"] == ["wattex.ispledger.com"]
     # Priority names come before the conventional labels within one status.
     assert hosts[0] == "www.wattex.com"

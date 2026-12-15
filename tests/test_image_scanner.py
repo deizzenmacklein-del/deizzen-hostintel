@@ -332,7 +332,7 @@ def test_result_view_reports_targets_and_does_not_claim_online_status():
 
 def test_targets_view_leads_with_hostname_and_shows_evidence():
     text = design.unstyle(view.targets_text(_scan_payload()))
-    assert "EXTRACTED HOSTS" in text
+    assert "EXTRACTED TARGETS" in text
     assert "www.example.com" in text
     assert "VALID" in text
     assert "PUBLIC NAME" in text
@@ -632,7 +632,7 @@ async def test_extracted_hosts_menu_opens_the_target_list():
     q = FakeQuery()
     await image_ops.handle_image_callback(q, FakeContext(), 1001, "image:latest")
     text = visible("\n".join(item[0] for item in q.message.edits))
-    assert "EXTRACTED HOSTS" in text
+    assert "EXTRACTED TARGETS" in text
     assert "IMAGE SCAN COMPLETED" not in text
 
 
@@ -691,7 +691,7 @@ async def test_host_scanner_and_discovery_menu_entries_open_the_latest_scan():
 
     q = FakeQuery()
     await image_ops.handle_image_callback(q, FakeContext(), 1001, "image:host_scanner")
-    assert "EXTRACTED HOSTS" in visible("\n".join(item[0] for item in q.message.edits))
+    assert "EXTRACTED TARGETS" in visible("\n".join(item[0] for item in q.message.edits))
     q = FakeQuery()
     await image_ops.handle_image_callback(q, FakeContext(), 1001, "image:discovery")
     output = "\n".join(

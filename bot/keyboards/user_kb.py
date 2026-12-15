@@ -102,7 +102,7 @@ def main_panel_kb(admin=False, approved=False):
     """
     row = [InlineKeyboardButton("👤 User Panel", callback_data="user:menu")]
     if admin:
-        row.append(InlineKeyboardButton("🛡️ Admin Panel", callback_data="admin:menu"))
+        row.append(InlineKeyboardButton("👑 Admin Control Center", callback_data="admin:menu"))
     elif approved:
         row.append(InlineKeyboardButton("📂 Full User Menu", callback_data="user:usermenu"))
     else:

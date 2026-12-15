@@ -12,7 +12,14 @@ def _file_rows(job_id):
 
 
 def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None,
-                     provider=False):
+                     provider=False, dead=False):
+    # A conclusively dead host has no reachable service to investigate.  Its
+    # menu offers Subdomain Discovery and the main dashboard only.
+    if kind == "HOST_SCAN" and dead and not discovery:
+        return InlineKeyboardMarkup([
+            [InlineKeyboardButton("🔎 Subdomain Discovery", callback_data="user:discovery")],
+            [InlineKeyboardButton("🏠 Back to Main Dashboard", callback_data="user:menu")],
+        ])
     # A Discovery handoff is a separate workflow.  Its report offers the six
     # agreed actions only; the normal Host Scanner section menu stays out.
     if kind == "HOST_SCAN" and discovery:

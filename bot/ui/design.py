@@ -154,7 +154,7 @@ def signature(title=None, meta=None):
 def admin_signature(title):
     """Level 1 heading for an administrative message."""
     return [
-        "🛡️ DEIZZEN HOSTINTEL · CONTROL",
+        "👑 DEIZZEN HOSTINTEL · ADMIN CONTROL CENTER",
         ADMIN_RULE,
         display(str(title).upper()),
     ]

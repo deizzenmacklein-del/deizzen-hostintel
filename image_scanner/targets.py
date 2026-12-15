@@ -68,7 +68,7 @@ KNOWN_HOST_LABELS = {
     "www", "api", "mail", "login", "app", "admin", "backend", "portal", "cdn",
     "static", "dev", "staging", "test", "shop", "blog", "vpn", "gateway",
     "captive", "register", "demo", "support", "docs", "status", "auth",
-    "dashboard", "proxy", "proxybackup", "hotspot", "billing",
+    "dashboard", "proxy", "hotspot", "billing",
 }
 CONNECTOR_WORDS = ("and", "or", "to", "via", "at", "on", "with", "the")
 

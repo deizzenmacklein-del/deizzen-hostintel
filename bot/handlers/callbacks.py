@@ -733,8 +733,32 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Every screen it produces returns there, never to Host Scanner's
         # Automatic/Custom menu.
         discovery = scan.get("discovery_origin") or None
-        from bot.handlers.scan_nav import section_pages, clamp_page, exec_summary
+        from bot.handlers.scan_nav import (
+            section_pages, clamp_page, exec_summary, host_is_dead, DEAD_HOST_MESSAGE,
+        )
         from bot.keyboards.scan_nav_kb import section_nav
+        from telegram import InlineKeyboardMarkup
+        dead_host = (
+            cached.get("kind") == "HOST_SCAN" and not discovery
+            and host_is_dead(scan)
+        )
+        if dead_host and section not in ("menu", "full"):
+            # A stale button from a dead-host report must not open an
+            # investigation that needs a reachable service.
+            await page_message(
+                q, "Host Not Reachable",
+                [design.warning(DEAD_HOST_MESSAGE)],
+                markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton(
+                        "🔎 Subdomain Discovery", callback_data="user:discovery",
+                    )],
+                    [InlineKeyboardButton(
+                        "🏠 Back to Main Dashboard", callback_data="user:menu",
+                    )],
+                ]),
+                emoji=design.GLYPH["bad"],
+            )
+            return
         if section == "menu":
             cancellable = cached.get("kind") in ("HOST_SCAN", "PORT_SCAN") and cached.get("result", {}).get("status") in ("RUNNING", "PENDING", "STARTED")
             await replace_report(
@@ -742,6 +766,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 markup=scan_result_menu(
                     job_id, cached.get("kind"), cancellable=cancellable,
                     discovery=discovery, provider=bool(scan.get("provider_intel")),
+                    dead=dead_host,
                 ),
             )
             return
@@ -1239,19 +1264,38 @@ def admin_page(title, lines, footer_lines=None):
 
 async def admin_overview(q):
     from database.db import get_db
+    from bot.statistics import system_statistics
     db = await get_db()
-    users = await db.fetchone("SELECT COUNT(*) c FROM users")
-    approved = await db.fetchone("SELECT COUNT(*) c FROM users WHERE state='APPROVED'")
-    pending = await db.fetchone("SELECT COUNT(*) c FROM users WHERE state='PENDING'")
     hosts = await db.fetchone("SELECT COUNT(*) c FROM registry_entries")
     scans = await db.fetchone("SELECT COUNT(*) c FROM scan_jobs")
+    stats = await system_statistics()
+    users = stats["users"]
+    images = stats["image_scans"]
+    host_scans = stats["host_scans"]
+    discovery = stats["discovery"]
     lines = [
         design.category("📊", "Platform Totals"),
-        design.field("Total users", users["c"]),
-        design.field("Approved", approved["c"]),
-        design.field("Pending", pending["c"]),
+        design.field("Total users", users["total"]),
+        design.field("Approved", users["approved"]),
+        design.field("Pending", users["pending"]),
+        design.field("Rejected", users["rejected"]),
+        design.field("Blocked", users["blocked"]),
+        design.field("Active users", users["active"]),
         design.field("Registry hosts", hosts["c"]),
         design.field("Total scans", scans["c"]),
+        "",
+        design.category("🖼️", "Image Scanner"),
+        design.field("Total image scans", images["total"]),
+        design.field("Completed", images["completed"]),
+        design.field("Partial", images["partial"]),
+        design.field("Failed", images["failed"]),
+        design.field("Cancelled", images["cancelled"]),
+        "",
+        design.category("🖥️", "Host Scanner and Discovery"),
+        design.field("Host scans", host_scans["total"]),
+        design.field("Completed", host_scans["completed"]),
+        design.field("Discovery operations", discovery["total"]),
+        design.field("Verified discovered hosts", discovery["verified_hosts"]),
     ]
     await say(q, admin_page("System Overview", lines), markup=back_to_admin_menu())
 

@@ -19,7 +19,7 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     from bot.keyboards.admin_kb import admin_main_menu
     await update.message.reply_text(
-        "⚡ DEIZZEN CONTROL CENTER\n" + design.RULE + "\n" + design.OWNER_LINE + "\n" + design.DEV_LINE + "\n" + design.SIGNATURE,
+        "👑 ADMIN CONTROL CENTER\n" + design.RULE + "\n" + design.OWNER_LINE + "\n" + design.DEV_LINE + "\n" + design.SIGNATURE,
         reply_markup=admin_main_menu(),
     )
 

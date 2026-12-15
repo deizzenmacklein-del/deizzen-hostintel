@@ -29,15 +29,37 @@ ASKING = 1
 MAX_REQUEST = 3500
 
 
+def configured_contact_username():
+    """The configured administrator handle, or None when no real handle is set.
+
+    One configuration source (Config.CONTACT_USERNAME) owns the public profile
+    link, so every panel and button opens the same administrator account.
+    """
+    raw = str(getattr(Config, "CONTACT_USERNAME", "") or "").strip().lstrip("@")
+    if not raw or raw.upper() == "YOUR_TELEGRAM_USERNAME":
+        return None
+    return raw
+
+
 async def resolve_admin_contact():
     """The administrator a user should write to.
 
-    The primary owner wins when that account has a username.  Otherwise the
-    first active administrator with a username is used.  An account without a
-    username is still a valid destination, but it has no profile link.
+    The configured contact handle owns the profile link.  The delivery
+    destination is the primary owner, or the first active administrator.
+    A configured handle is used even when the database has no username.
     """
     db = await get_db()
     primary = getattr(Config, "PRIMARY_OWNER_ID", 0)
+    configured = configured_contact_username()
+    if configured:
+        if primary:
+            return {"telegram_id": primary, "username": configured}
+        rows = await db.fetchall(
+            "SELECT telegram_id FROM administrators WHERE active=1 ORDER BY id ASC"
+        )
+        if rows:
+            return {"telegram_id": rows[0]["telegram_id"], "username": configured}
+        return {"telegram_id": None, "username": configured}
     if primary:
         row = await db.fetchone("SELECT username FROM users WHERE telegram_id=?", (primary,))
         if row and row["username"]:

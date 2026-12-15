@@ -8,7 +8,9 @@ from bot.ui import design
 from bot.ui.formatting import render, render_pages
 from scanner.host_scanner.host_scanner import scan_host, format_host_report
 from bot.scan_cache import store_scan
-from bot.handlers.scan_nav import exec_summary, scan_completion_summary, host_state_line
+from bot.handlers.scan_nav import (
+    exec_summary, scan_completion_summary, host_state_line, host_is_dead,
+)
 from bot.keyboards.scan_nav_kb import scan_result_menu
 from bot.keyboards.user_kb import back_to_user_menu, scan_running_kb
 from bot.ui.subdomain_view import isp_ledger_alert
@@ -298,7 +300,10 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
                     page,
                     parse_mode="HTML",
                     reply_markup=(
-                        scan_result_menu(job_id, provider=bool(scan.get("provider_intel")))
+                        scan_result_menu(
+                            job_id, provider=bool(scan.get("provider_intel")),
+                            dead=host_is_dead(scan),
+                        )
                         if last else None
                     ),
                 )

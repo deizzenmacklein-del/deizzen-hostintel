@@ -4,16 +4,25 @@ The Image Scanner turns a screenshot into validated host targets, then hands
 selected targets to the existing Host Scanner or Subdomain Discovery. It is an
 entry point and orchestration layer, not a second scanner.
 
+## Menu responsibilities
+
+- **📤 Upload Image** — submit an image, run OCR and show the extraction result. No investigation starts until the user chooses one.
+- **⚡ Automatic Image Scan** — submit an image, run OCR, then run Host Scanner on the selected targets (up to 10) and Subdomain Discovery on the public root domains (up to 3). One consolidated investigation summary reports the real COMPLETED / PARTIAL / FAILED / CANCELLED state.
+- **🎯 Extracted Targets** — show the stored targets, counts, root-domain groups and selection controls.
+- **🖥️ Host Scanner** — open the target selection and run the existing Host Scanner on selected hosts.
+- **🔎 Subdomain Discovery** — choose public root domains and run the existing Subdomain Discovery engine.
+- **📊 Scan Results** — list linked Host Scanner and Subdomain Discovery operations and open their reports.
+- **📄 Image Reports** — view, download PDF or download TXT for the image intelligence report.
+- **🗂️ Image Scan History** — numbered, newest-first saved scans identified by their main root domain; opens one stored scan only.
+- **⚙️ Scanner Settings** — per-user settings that change the next scan.
+
 ## User flow
 
 1. Send a photo or image document, or open **Image Scanner → Upload Image**.
-2. The image is validated and OCRed. The top 30% gets a dedicated, upscaled
-   pass so a browser address bar is read even when page text is small.
+2. The image is validated and OCRed. When the address-bar pass is ON (default), the top 30% gets a dedicated, upscaled pass so a browser address bar is read even when page text is small. Turning it OFF skips only that extra pass.
 3. Every distinct hostname, URL and IP address is extracted with its OCR
    confidence and source region.
-4. The result screen shows counts and targets. Targets can be toggled, opened
-   individually, scanned with the existing Host Scanner, or grouped into root
-   domains for Subdomain Discovery.
+4. The result screen shows counts and targets. Targets can be selected with Scan Selected (count shown), Select All, Clear Selection, or scanned with the existing Host Scanner, or grouped into root domains for Subdomain Discovery.
 5. Each investigation is linked to the image scan. Host Scanner and discovery
    keep their own references, progress, cancellation and reports.
 6. Image Scan History reopens stored extraction results; PDF and TXT exports
