@@ -10,7 +10,9 @@ from zoneinfo import ZoneInfo
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot import app_info
-from bot.keyboards.admin_kb import feature_section_menu, submenu_kb
+from bot.keyboards.admin_kb import (
+    feature_section_menu, submenu_kb, admin_export_items, admin_export_row,
+)
 from bot.operations import new_id
 from bot.ui import design
 from bot.ui.formatting import render
@@ -172,6 +174,7 @@ async def dashboard(q, tg_id):
         ((_emoji_get('ui.data_retention_b14a7f', '🧹') + " Data Retention"), "admin:sys:retention"),
         ((_emoji_get('ui.maintenance_recovery_de50e1', '🛠️') + " Maintenance & Recovery"), "admin:sys:maintenance"),
         ("ℹ️ Application Information", "admin:sys:app"),
+        *admin_export_items("system", "config"),
     ])
     await _screen(q, "\n".join(lines), markup)
 
@@ -328,6 +331,7 @@ async def security_policies(q, tg_id):
     else:
         lines += ["", design.note("No security actions recorded yet.")]
     await _screen(q, "\n".join(lines), feature_section_menu("system", [
+        *admin_export_items("system", "security"),
         ((_emoji_get('ui.audit_logs_cf5fd5', '📜') + " Audit Logs"), "admin:sys:audit:security:1"),
         ((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), "admin:sys:security"),
     ]))
@@ -1058,6 +1062,10 @@ async def audit_logs(q, tg_id, filter_key="all", page=1, query=None, range_key="
         InlineKeyboardButton((_emoji_get('ui.search_f8298a', '🔍') + " Search"), callback_data="admin:sys:audit:search:%s" % filter_key),
         InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data="admin:sys:audit:%s:%d:%s" % (filter_key, page, range_key)),
     ])
+    export_view = "events" if filter_key == "all" else filter_key
+    kb.append(admin_export_row(
+        "audit", export_view, query=query, range_key=range_key or "all",
+    ))
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:security", kb))
 
 
@@ -1143,6 +1151,7 @@ async def backups_screen(q, tg_id):
                 (_emoji_get('ui.restore_7a1dd7', '♻️') + " Restore"), callback_data="admin:sys:backups:restore:%s" % row.get("id"),
             ))
         kb.append(actions)
+    kb.append(admin_export_row("system", "backup"))
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:maintenance", kb))
 
 
@@ -1461,6 +1470,7 @@ async def maintenance_screen(q, tg_id):
         [InlineKeyboardButton((_emoji_get('ui.failed_operations_1da5fe', '🛠️') + " Failed Operations"), callback_data="admin:ops:failures")],
         [InlineKeyboardButton((_emoji_get('ui.worker_recovery_558a13', '👷') + " Worker Recovery"), callback_data="admin:sys:maint:workers")],
         [InlineKeyboardButton((_emoji_get('ui.database_diagnostics_f12e32', '🗄️') + " Database Diagnostics"), callback_data="admin:sys:db")],
+        admin_export_row("system", "maintenance"),
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:maintenance", kb))
 
@@ -1469,14 +1479,24 @@ async def maintenance_stale(q, tg_id):
     db = await get_db()
     stale_cutoff = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
     rows = await db.fetchall(
-        "SELECT * FROM scan_jobs WHERE status IN ('RUNNING','STARTED') AND COALESCE(started_at, created_at) < ? ORDER BY id DESC LIMIT 30",
+        "SELECT * FROM scan_jobs WHERE status IN ('RUNNING','STARTED') "
+        "AND scan_type != 'DISCOVERY' "
+        "AND COALESCE(started_at, created_at) < ? ORDER BY id DESC LIMIT 30",
         (stale_cutoff,),
     )
+    discovery_row = await db.fetchone(
+        "SELECT COUNT(*) c FROM scan_jobs WHERE status IN ('RUNNING','STARTED') "
+        "AND scan_type = 'DISCOVERY' AND COALESCE(started_at, created_at) < ?",
+        (stale_cutoff,),
+    )
+    protected_discovery = int((discovery_row or {}).get("c") or 0)
     lines = [
         design.admin_signature("Stale Scans")[0], design.ADMIN_RULE,
         design.display("STALE SCAN INSPECTION"), "",
         design.field("Stale scans", len(rows)),
+        design.field("Protected Discovery scans", protected_discovery),
         design.note("A scan is listed here when it is still marked running more than one hour after it started."),
+        design.note("Subdomain Discovery scans follow their own session lifecycle and are not listed or changed here."),
         "",
     ]
     for row in rows:
@@ -1498,24 +1518,62 @@ async def maintenance_stale_confirm(q, tg_id):
     if not (is_primary_owner(tg_id) or await _permitted(tg_id, PERM_DATABASE_OPS) or await _permitted(tg_id, "system_operations")):
         await _denied(q, "System operations permission required.")
         return
+    from workers.foreground_jobs import active_foreground_jobs
     db = await get_db()
     stale_cutoff = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
-    rows = await db.fetchall(
-        "SELECT job_id FROM scan_jobs WHERE status IN ('RUNNING','STARTED') AND COALESCE(started_at, created_at) < ?",
+    all_rows = await db.fetchall(
+        "SELECT job_id, cancel_flag FROM scan_jobs WHERE status IN ('RUNNING','STARTED') "
+        "AND scan_type != 'DISCOVERY' AND COALESCE(started_at, created_at) < ?",
         (stale_cutoff,),
     )
+    discovery_row = await db.fetchone(
+        "SELECT COUNT(*) c FROM scan_jobs WHERE status IN ('RUNNING','STARTED') "
+        "AND scan_type = 'DISCOVERY' AND COALESCE(started_at, created_at) < ?",
+        (stale_cutoff,),
+    )
+    protected_discovery = int((discovery_row or {}).get("c") or 0)
+    active = active_foreground_jobs()
+    import json as _json
+    background = await db.fetchall(
+        "SELECT payload FROM background_jobs WHERE status IN "
+        "('PENDING','QUEUED','RUNNING','STARTED','PAUSED','RETRYING')"
+    )
+    for bg in background:
+        try:
+            payload = _json.loads(bg.get("payload") or "{}")
+        except Exception:
+            payload = {}
+        if isinstance(payload, dict) and payload.get("scan_job_id"):
+            active.add(str(payload["scan_job_id"]))
+    skipped_active = sum(1 for row in all_rows if str(row.get("job_id")) in active)
+    rows = [row for row in all_rows if str(row.get("job_id")) not in active]
     now = now_iso()
+    interrupted = 0
+    cancelled = 0
     for row in rows:
-        await db.update("scan_jobs", {
-            "status": "INTERRUPTED", "finished_at": now,
-            "error": "Marked interrupted by administrator recovery: no progress for over one hour.",
-        }, "job_id=?", (row["job_id"],))
+        if row.get("cancel_flag"):
+            await db.update("scan_jobs", {
+                "status": "CANCELLED", "finished_at": now,
+                "error": "Cancellation preserved by administrator recovery; partial results kept.",
+            }, "job_id=?", (row["job_id"],))
+            cancelled += 1
+        else:
+            await db.update("scan_jobs", {
+                "status": "INTERRUPTED", "finished_at": now,
+                "error": "Marked interrupted by administrator recovery: no progress for over one hour.",
+            }, "job_id=?", (row["job_id"],))
+            interrupted += 1
     await log_audit(tg_id, "stale_scans_interrupted", "scan_job", "bulk",
-                    "count=%d" % len(rows), severity="WARNING")
+                    "interrupted=%d cancelled=%d skipped_active=%d protected_discovery=%d" % (
+                        interrupted, cancelled, skipped_active, protected_discovery,
+                    ), severity="WARNING")
     await _screen(q, "\n".join([
         design.category(design.GLYPH["ok"], "Stale Scans Recovered"), "",
-        design.field("Scans marked INTERRUPTED", len(rows)),
-        design.note("The action was logged in Audit Logs."),
+        design.field("Scans marked INTERRUPTED", interrupted),
+        design.field("Scans marked CANCELLED", cancelled),
+        design.field("Active scans protected", skipped_active),
+        design.field("Discovery scans protected", protected_discovery),
+        design.note("Active scans and Subdomain Discovery scans were not interrupted. The action was logged in Audit Logs."),
     ]), submenu_kb("admin:sys:maintenance", [[
         InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Maintenance'), callback_data="admin:sys:maintenance"),
     ]]))

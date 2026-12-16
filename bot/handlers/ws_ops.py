@@ -16,6 +16,8 @@ from bot.keyboards.user_kb import back_to_user_menu
 from bot.scan_cache import store_scan
 from scanner.websocket_tester.websocket_tester import test_websocket, format_ws_report
 from bot.handlers.scan_ref import new_scan_ref
+from workers.foreground_jobs import register_foreground_job, unregister_foreground_job
+from bot.services.cancel_service import await_with_cancel, is_scan_cancelled_async
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +72,7 @@ async def ws_run(update: Update, context: ContextTypes.DEFAULT_TYPE, endpoint):
         "job_id": job_id, "user_telegram_id": tg_id, "scan_type": "WS_TEST",
         "target": endpoint, "status": "RUNNING", "mode": "auto", "created_at": now_iso(), "started_at": now_iso(),
     })
+    register_foreground_job(job_id)
     running = [
         design.category((_emoji_get('ui.glyph_globe_with_meridians_c21061', '🌐')), "WebSocket Test Running"), "",
         design.field("Endpoint", endpoint),
@@ -77,7 +80,34 @@ async def ws_run(update: Update, context: ContextTypes.DEFAULT_TYPE, endpoint):
     ]
     msg = await message.reply_text(render("\n".join(running)), parse_mode="HTML")
     try:
-        r = await test_websocket(endpoint)
+        cancelled, r = await await_with_cancel(test_websocket(endpoint), db, job_id)
+        if cancelled:
+            update_data = {
+                "status": "CANCELLED", "finished_at": now_iso(),
+                "error": "Cancelled by request; partial results preserved.",
+            }
+            if r is not None:
+                try:
+                    import json as _json
+                    update_data["result_json"] = _json.dumps(r)
+                except Exception:
+                    pass
+            await db.update("scan_jobs", update_data, "job_id=?", (job_id,))
+            try:
+                from notifications.centre import notify_scan_lifecycle
+                await notify_scan_lifecycle(tg_id, job_id, "WS_TEST", endpoint, "CANCELLED")
+            except Exception:
+                pass
+            await msg.edit_text(
+                render("\n".join([
+                    design.category(design.GLYPH["warning"], "WebSocket Test Cancelled"), "",
+                    design.field("Endpoint", endpoint),
+                    design.field("Scan ID", job_id),
+                    design.note("Partial results were kept."),
+                ])),
+                parse_mode="HTML",
+            )
+            return
         report = format_ws_report(r)
         await db.insert("websocket_results", {
             "job_id": job_id, "endpoint": endpoint, "protocol": r.get("scheme"),
@@ -121,6 +151,29 @@ async def ws_run(update: Update, context: ContextTypes.DEFAULT_TYPE, endpoint):
                 reply_markup=scan_result_menu(job_id, "WS_TEST") if last else None,
             )
     except Exception as e:
+        if await is_scan_cancelled_async(db, job_id):
+            logger.info("ws scan %s ended after cancellation", job_id)
+            await db.update(
+                "scan_jobs",
+                {"status": "CANCELLED", "finished_at": now_iso(),
+                 "error": "Cancelled by request; partial results preserved."},
+                "job_id=?", (job_id,),
+            )
+            try:
+                from notifications.centre import notify_scan_lifecycle
+                await notify_scan_lifecycle(tg_id, job_id, "WS_TEST", endpoint, "CANCELLED")
+            except Exception:
+                pass
+            await msg.edit_text(
+                render("\n".join([
+                    design.category(design.GLYPH["warning"], "WebSocket Test Cancelled"), "",
+                    design.field("Endpoint", endpoint),
+                    design.field("Scan ID", job_id),
+                    design.note("Partial results were kept."),
+                ])),
+                parse_mode="HTML",
+            )
+            return
         logger.exception("ws failed")
         await db.update("scan_jobs", {"status": "FAILED", "finished_at": now_iso(), "error": str(e)}, "job_id=?", (job_id,))
         try:
@@ -137,3 +190,5 @@ async def ws_run(update: Update, context: ContextTypes.DEFAULT_TYPE, endpoint):
             parse_mode="HTML",
             reply_markup=back_to_user_menu(),
         )
+    finally:
+        unregister_foreground_job(job_id)

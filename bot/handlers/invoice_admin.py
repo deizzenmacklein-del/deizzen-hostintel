@@ -10,7 +10,9 @@ from billing import invoices as inv
 from bot.handlers.invoice_ops import (
     _amt, status_glyph, status_label, show_invoice_view,
 )
-from bot.keyboards.admin_kb import back_to_admin_menu, submenu_kb
+from bot.keyboards.admin_kb import (
+    back_to_admin_menu, submenu_kb, admin_export_row,
+)
 from bot.ui import design
 from bot.ui.formatting import render
 from database.db import get_db, now_iso
@@ -178,6 +180,7 @@ async def dashboard(q, tg_id):
             callback_data="admin:inv:proofs",
         )],
         [InlineKeyboardButton((_emoji_get('ui.invoice_history_d76925', '📜') + " Invoice History"), callback_data="admin:invx:history:1")],
+        admin_export_row("invoices", "all"),
     ])
     await _screen(q, "\n".join(lines), markup)
 
@@ -234,6 +237,7 @@ async def status_list(q, tg_id, key, page=1):
     if nav:
         kb.append(nav)
     kb.append([InlineKeyboardButton((_emoji_get('ui.invoice_management_189b49', '🧾') + " Invoice Management"), callback_data="admin:invoices")])
+    kb.append(admin_export_row("invoices", key))
     await _screen(q, "\n".join(lines), _nav(kb))
 
 
@@ -285,6 +289,7 @@ async def payment_records(q, tg_id, page=1):
     if nav:
         kb.append(nav)
     kb.append([InlineKeyboardButton((_emoji_get('ui.invoice_management_189b49', '🧾') + " Invoice Management"), callback_data="admin:invoices")])
+    kb.append(admin_export_row("invoices", "payments"))
     await _screen(q, "\n".join(lines), _nav(kb))
 
 

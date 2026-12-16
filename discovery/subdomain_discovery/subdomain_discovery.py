@@ -20,12 +20,15 @@ carries one of four statuses:
 ``UNAVAILABLE``  the DNS lookup failed (timeout, servfail, no resolver)
 """
 import asyncio
+import logging
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import dns.resolver
 from config.settings import Config
+
+logger = logging.getLogger(__name__)
 
 # Suffixes that take two labels before the registrable domain starts.
 MULTI_LABEL_SUFFIXES = {
@@ -837,11 +840,27 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
     await _emit_progress(progress, 20, "collecting discovery candidates")
     # Sources are independent and network-bound: run them together and keep
     # blocking DNS lookups off the event loop.
-    raw_crt, dnsbf, wildcard = await asyncio.gather(
+    gathered = await asyncio.gather(
         crtsh_subdomains(domain),
         asyncio.to_thread(dns_bruteforce_subdomains, domain),
         asyncio.to_thread(wildcard_addresses, domain),
+        return_exceptions=True,
     )
+    source_names = ("certificate transparency", "dns brute force", "wildcard probe")
+    source_errors = []
+    cleaned_sources = []
+    for name, value in zip(source_names, gathered):
+        if isinstance(value, BaseException):
+            if isinstance(value, asyncio.CancelledError):
+                raise value
+            source_errors.append({"source": name, "error": str(value)[:200]})
+            logger.warning("discovery source %s failed: %s", name, value)
+            cleaned_sources.append(None)
+        else:
+            cleaned_sources.append(value)
+    raw_crt = set(cleaned_sources[0] or ())
+    dnsbf = set(cleaned_sources[1] or ())
+    wildcard = list(cleaned_sources[2] or [])
     page = {
         normalise_host(host) for host in (page_hosts or [])
         if normalise_host(host) and _in_domain(normalise_host(host), root)
@@ -952,6 +971,7 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
         "candidates": list(candidates.values()),
         "special_candidates": special_evidence,
         "rejected": rejected,
+        "source_errors": source_errors,
         "wildcard": bool(wildcard),
         "wildcard_addresses": wildcard,
         "cancelled": cancelled,

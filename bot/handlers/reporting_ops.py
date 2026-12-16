@@ -11,7 +11,9 @@ from datetime import datetime, timedelta, timezone
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot import evidence as evidence_store
-from bot.keyboards.admin_kb import feature_section_menu, submenu_kb
+from bot.keyboards.admin_kb import (
+    feature_section_menu, submenu_kb, admin_export_items, admin_export_row,
+)
 from bot.operations import new_id, record_failure
 from bot.ui import design
 from bot.ui.formatting import render
@@ -152,6 +154,7 @@ async def dashboard(q, tg_id, range_key="all"):
         ("%s Report Templates" % emoji_get("reports.templates", (_emoji_get('ui.glyph_clipboard_acb0f4', '📋'))), "admin:rep:templates"),
         ("%s Export Management" % emoji_get("reports.exports", (_emoji_get('ui.glyph_outbox_tray_c96c4f', '📤'))), "admin:rep:exports:1"),
         ("%s Scheduled Reports" % emoji_get("reports.schedules", (_emoji_get('ui.glyph_spiral_calendar_pad_07d246', '🗓️'))), "admin:rep:schedules"),
+        *admin_export_items("reports", "analytics", range_key=range_key),
     ])
     range_row = [
         InlineKeyboardButton(
@@ -194,6 +197,7 @@ async def analytics(q, tg_id, range_key="all"):
         ((_emoji_get('ui.scan_statistics_cf92c9', '🔢') + " Scan Statistics"), "admin:rep:scans:%s" % range_key),
         ((_emoji_get('ui.user_activity_analytics_98e82d', '👥') + " User Activity Analytics"), "admin:rep:users:%s" % range_key),
         ((_emoji_get('ui.report_archive_569898', '🗄️') + " Report Archive"), "admin:rep:archive:1"),
+        *admin_export_items("reports", "analytics", range_key=range_key),
     ]))
 
 
@@ -244,6 +248,7 @@ async def scan_statistics(q, tg_id, range_key="all"):
     await _screen(q, "\n".join(lines), feature_section_menu("reports", [
         ((_emoji_get('ui.user_activity_analytics_98e82d', '👥') + " User Activity Analytics"), "admin:rep:users:%s" % range_key),
         ((_emoji_get('ui.analytics_dashboard_7e2b4d', '📊') + " Analytics Dashboard"), "admin:rep:analytics:%s" % range_key),
+        *admin_export_items("reports", "statistics", range_key=range_key),
     ]))
 
 
@@ -277,6 +282,7 @@ async def user_analytics(q, tg_id, range_key="all"):
     await _screen(q, "\n".join(lines), feature_section_menu("reports", [
         ((_emoji_get('ui.scan_statistics_cf92c9', '🔢') + " Scan Statistics"), "admin:rep:scans:%s" % range_key),
         ((_emoji_get('ui.report_archive_569898', '🗄️') + " Report Archive"), "admin:rep:archive:1"),
+        *admin_export_items("reports", "users", range_key=range_key),
     ]))
 
 
@@ -321,6 +327,7 @@ async def source_analytics(q, tg_id, range_key="all"):
     await _screen(q, "\n".join(lines), feature_section_menu("reports", [
         ((_emoji_get('ui.report_archive_569898', '🗄️') + " Report Archive"), "admin:rep:archive:1"),
         ((_emoji_get('ui.analytics_dashboard_7e2b4d', '📊') + " Analytics Dashboard"), "admin:rep:home:%s" % range_key),
+        *admin_export_items("reports", "sources"),
     ]))
 
 
@@ -331,60 +338,11 @@ async def report_archive(q, tg_id, page=1):
     except (TypeError, ValueError):
         page = 1
     per_page = 6
-    # Build archive from actual scans, image scans and recorded reports.
-    scans = await db.fetchall(
-        "SELECT job_id, scan_type, target, user_telegram_id, status, created_at "
-        "FROM scan_jobs WHERE status IN ('COMPLETED','SUCCESS','PARTIAL','FAILED') ORDER BY id DESC LIMIT 200"
-    )
-    images = await db.fetchall(
-        "SELECT image_scan_id, filename, user_telegram_id, status, created_at "
-        "FROM image_scans WHERE status IN ('COMPLETED','PARTIAL','FAILED') ORDER BY id DESC LIMIT 200"
-    )
-    records = await db.fetchall(
-        "SELECT * FROM report_records ORDER BY id DESC LIMIT 100"
-    )
-    items = []
-    for row in scans:
-        items.append({
-            "report_id": "RPT-" + str(row["job_id"]),
-            "report_type": row.get("scan_type"),
-            "reference": row.get("job_id"),
-            "target": row.get("target"),
-            "owner": row.get("user_telegram_id"),
-            "created_at": row.get("created_at"),
-            "format": "PDF/TXT/CSV/XLSX",
-            "status": "FAILED" if str(row.get("status")).upper() == "FAILED" else "READY",
-            "available": str(row.get("status")).upper() != "FAILED",
-            "scan": True,
-        })
-    for row in images:
-        items.append({
-            "report_id": "RPT-" + str(row["image_scan_id"]),
-            "report_type": "IMAGE_SCAN",
-            "reference": row.get("image_scan_id"),
-            "target": row.get("filename"),
-            "owner": row.get("user_telegram_id"),
-            "created_at": row.get("created_at"),
-            "format": "PDF/TXT/CSV/XLSX",
-            "status": "FAILED" if str(row.get("status")).upper() == "FAILED" else "READY",
-            "available": str(row.get("status")).upper() != "FAILED",
-            "scan": False,
-        })
-    for row in records:
-        items.append({
-            "report_id": row.get("report_id"),
-            "report_type": row.get("report_type"),
-            "reference": row.get("reference"),
-            "target": row.get("target"),
-            "owner": row.get("owner_telegram_id"),
-            "created_at": row.get("created_at"),
-            "format": row.get("format"),
-            "status": row.get("status"),
-            "available": row.get("status") != "FAILED",
-            "scan": str(row.get("reference") or "").startswith("SCAN-"),
-            "error": row.get("error"),
-        })
-    items.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+    # Build archive from the shared bounded archive helper so the screen and
+    # export show identical records and truncation information.
+    from reports.admin_export import collect_archive
+    data = await collect_archive()
+    items = data["items"]
     total = len(items)
     pages = max(1, (total + per_page - 1) // per_page)
     page = min(page, pages)
@@ -392,8 +350,11 @@ async def report_archive(q, tg_id, page=1):
     lines = [
         design.admin_signature("Report Archive")[0], design.ADMIN_RULE,
         design.display("REPORT ARCHIVE"), "",
-        design.field("Records", "%d · page %d/%d" % (total, page, pages)), "",
+        design.field("Records", "%d · page %d/%d" % (total, page, pages)),
     ]
+    if data["truncated_any"]:
+        lines.append(design.warning(data["limit_message"]))
+    lines.append("")
     kb = []
     for item in shown:
         glyph, _ = design.status_word(item["status"])
@@ -425,6 +386,7 @@ async def report_archive(q, tg_id, page=1):
     if nav:
         kb.append(nav)
     kb.append([InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Generate Report"), callback_data="admin:rep:generate")])
+    kb.append(admin_export_row("reports", "archive"))
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
 
@@ -1179,6 +1141,7 @@ async def show_exports(q, tg_id, page=1):
         kb.append([InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:rep:exports:%d" % (page - 1))])
     if page < pages:
         kb.append([InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:rep:exports:%d" % (page + 1))])
+    kb.append(admin_export_row("reports", "export_history"))
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
 

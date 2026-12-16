@@ -17,6 +17,7 @@ from bot.keyboards.user_kb import back_to_user_menu, scan_running_kb
 from bot.ui.subdomain_view import isp_ledger_alert
 from registry.registry import update_from_scan
 from bot.handlers.scan_ref import new_scan_ref
+from workers.foreground_jobs import register_foreground_job, unregister_foreground_job
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +132,7 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
         "cancelled_by": None,
         "cancel_reason": None,
     })
+    register_foreground_job(job_id)
     state = {"percent": 0, "stage": "starting direct checks", "last": 0.0}
 
     def _progress_text():
@@ -358,3 +360,5 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
             ),
         )
         return {"status": "FAILED", "job_id": job_id}
+    finally:
+        unregister_foreground_job(job_id)

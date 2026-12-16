@@ -146,3 +146,33 @@ def back_to_features(parent_callback="admin:features"):
         ],
         [InlineKeyboardButton(dashboard_text(), callback_data="user:menu")],
     ])
+
+
+def _export_callback(section, view, fmt, query=None, range_key=None):
+    callback = "admin:export:%s:%s:%s" % (section, view, fmt)
+    if query:
+        from reports.admin_export import encode_admin_query
+        callback += ":%s:%s" % (range_key or "all", encode_admin_query(query))
+    elif range_key:
+        callback += ":%s" % range_key
+    return callback
+
+
+def admin_export_items(section, view="overview", query=None, range_key=None):
+    """CSV/XLSX choices for one dataset, preserving active filters."""
+    return [
+        ("%s Export CSV" % emoji.get("admin.export", "📤"),
+         _export_callback(section, view, "csv", query=query, range_key=range_key)),
+        ("%s Export XLSX" % emoji.get("reports.excel", "📊"),
+         _export_callback(section, view, "xlsx", query=query, range_key=range_key)),
+    ]
+
+
+def admin_export_row(section, view="overview", query=None, range_key=None):
+    """One row of CSV and XLSX buttons for submenu keyboards."""
+    return [
+        InlineKeyboardButton(text, callback_data=callback)
+        for text, callback in admin_export_items(
+            section, view, query=query, range_key=range_key,
+        )
+    ]

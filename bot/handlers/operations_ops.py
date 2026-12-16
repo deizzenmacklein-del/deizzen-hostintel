@@ -8,7 +8,9 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from bot.app_info import (
     database_info, git_info, runtime_info, service_health, system_metrics,
 )
-from bot.keyboards.admin_kb import feature_section_menu, submenu_kb
+from bot.keyboards.admin_kb import (
+    feature_section_menu, submenu_kb, admin_export_items, admin_export_row,
+)
 from bot.operations import (
     bulletin_items, list_bulk_operations, list_failures, list_workers,
 )
@@ -345,6 +347,7 @@ async def scans_dashboard(q, tg_id):
         ((_emoji_get('ui.bulk_operations_39aa59', '📦') + " Bulk Operations"), "admin:ops:bulk"),
         ((_emoji_get('ui.worker_management_95769c', '👷') + " Worker Management"), "admin:ops:workers"),
         ((_emoji_get('ui.operation_failures_caf787', '🛠️') + " Operation Failures"), "admin:ops:failures"),
+        *admin_export_items("scans", "all"),
     ])
     await _screen(q, "\n".join(lines), markup)
 
@@ -407,6 +410,7 @@ async def show_scan_list(q, tg_id, view="all", page=1):
     if nav:
         kb.append(nav)
     kb.append([InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data="admin:ops:list:%s:%d" % (view, page))])
+    kb.append(admin_export_row("scans", view))
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:scans", kb))
 
 
@@ -646,6 +650,7 @@ async def show_workers(q, tg_id):
     await _screen(q, "\n".join(lines), feature_section_menu("scans", [
         ((_emoji_get('ui.operation_failures_caf787', '🛠️') + " Operation Failures"), "admin:ops:failures"),
         ((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), "admin:ops:workers"),
+        *admin_export_items("scans", "workers"),
     ]))
 
 
@@ -668,4 +673,5 @@ async def show_failures(q, tg_id):
     await _screen(q, "\n".join(lines), feature_section_menu("scans", [
         ((_emoji_get('ui.all_scans_1e5a31', '📋') + " All Scans"), "admin:ops:list:all:1"),
         ((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), "admin:ops:failures"),
+        *admin_export_items("scans", "failures"),
     ]))

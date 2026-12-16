@@ -15,21 +15,96 @@ logger = logging.getLogger(__name__)
 _JOB_HANDLERS = {}
 
 
+def _parse_payload(raw):
+    import json
+    try:
+        payload = json.loads(raw or "{}")
+    except Exception:
+        payload = {}
+    return payload if isinstance(payload, dict) else {}
+
+
+async def _background_linked_scan_ids(db, include_cancelled=True):
+    sql = (
+        "SELECT payload FROM background_jobs WHERE status IN "
+        "('PENDING','QUEUED','RUNNING','STARTED','PAUSED','RETRYING')"
+    )
+    if not include_cancelled:
+        sql += " AND COALESCE(cancel_requested,0)=0"
+    rows = await db.fetchall(sql)
+    ids = set()
+    for row in rows:
+        payload = _parse_payload(row.get("payload"))
+        scan_job_id = payload.get("scan_job_id")
+        if scan_job_id:
+            ids.add(str(scan_job_id))
+    return ids
+
+
+async def _close_linked_scan(db, payload, status, now, error):
+    """Update an active linked scan without overwriting worker or result data."""
+    scan_job_id = payload.get("scan_job_id") if isinstance(payload, dict) else None
+    if not scan_job_id:
+        return 0
+    cur = await db.execute(
+        "UPDATE scan_jobs SET status=?, finished_at=?, error=COALESCE(error, ?) "
+        "WHERE job_id=? AND status IN ('RUNNING','STARTED','PENDING')",
+        (status, now, error, str(scan_job_id)),
+    )
+    return cur.rowcount or 0
+
+
+async def _requeue_linked_scan(db, payload):
+    """Keep a queued retry's linked scan compatible with its PENDING job."""
+    scan_job_id = payload.get("scan_job_id") if isinstance(payload, dict) else None
+    if not scan_job_id:
+        return 0
+    cur = await db.execute(
+        "UPDATE scan_jobs SET status='PENDING', started_at=NULL, finished_at=NULL, error=NULL "
+        "WHERE job_id=? AND status IN ('RUNNING','STARTED','PENDING','INTERRUPTED') "
+        "AND COALESCE(cancel_flag,0)=0",
+        (str(scan_job_id),),
+    )
+    return cur.rowcount or 0
+
+
 async def recover_interrupted_scans():
     """Close scans a restart could not finish.
 
     The bot executes scans inside its own process, so a RUNNING row at boot is
     stale.  Marking it INTERRUPTED keeps Scan History honest and prevents a
-    cancelled or partially collected job from looking completed.
+    cancelled or partially collected job from looking completed.  Queued or
+    active non-cancelled background retry scans are protected because their
+    worker still has to execute them.
     """
     db = await get_db()
     now = now_iso()
-    scans = await db.execute(
-        "UPDATE scan_jobs SET status='INTERRUPTED', finished_at=?, "
-        "error=COALESCE(error, 'interrupted by service restart') "
-        "WHERE status IN ('RUNNING', 'PENDING', 'STARTED')",
+    protected = await _background_linked_scan_ids(db, include_cancelled=False)
+    cancelled = await db.execute(
+        "UPDATE scan_jobs SET status='CANCELLED', finished_at=?, "
+        "error=COALESCE(error, 'cancelled before service restart') "
+        "WHERE status IN ('RUNNING', 'PENDING', 'STARTED') "
+        "AND COALESCE(cancel_flag, 0)=1",
         (now,),
     )
+    if protected:
+        placeholders = ",".join("?" for _ in protected)
+        scans = await db.execute(
+            "UPDATE scan_jobs SET status='INTERRUPTED', finished_at=?, "
+            "error=COALESCE(error, 'interrupted by service restart') "
+            "WHERE status IN ('RUNNING', 'PENDING', 'STARTED') "
+            "AND COALESCE(cancel_flag, 0)=0 "
+            "AND job_id NOT IN (%s)" % placeholders,
+            (now,) + tuple(sorted(protected)),
+        )
+    else:
+        scans = await db.execute(
+            "UPDATE scan_jobs SET status='INTERRUPTED', finished_at=?, "
+            "error=COALESCE(error, 'interrupted by service restart') "
+            "WHERE status IN ('RUNNING', 'PENDING', 'STARTED') "
+            "AND COALESCE(cancel_flag, 0)=0",
+            (now,),
+        )
     sessions = await db.execute(
         "UPDATE discovery_sessions SET status='INTERRUPTED', finished_at=? "
         "WHERE status IN ('RUNNING', 'PENDING', 'STARTED')",
@@ -43,6 +118,7 @@ async def recover_interrupted_scans():
         images = 0
     return {
         "scans": scans.rowcount or 0,
+        "cancelled": cancelled.rowcount or 0,
         "discoveries": sessions.rowcount or 0,
         "images": images,
     }
@@ -50,6 +126,221 @@ async def recover_interrupted_scans():
 
 def register_job_handler(job_type, handler):
     _JOB_HANDLERS[job_type] = handler
+
+
+
+
+async def recover_background_jobs_on_start():
+    """Recover jobs left behind by a previous process without resuming cancellations.
+
+    Cancelled RUNNING, PENDING and PAUSED jobs stay cancelled and their linked
+    scans become CANCELLED (never INTERRUPTED or COMPLETED).  Active non-cancelled
+    jobs are requeued with compatible linked scan state, preserving partial
+    results and existing worker attribution.
+    """
+    db = await get_db()
+    now = now_iso()
+    cancelled_rows = await db.fetchall(
+        "SELECT job_id, payload FROM background_jobs WHERE status IN "
+        "('RUNNING','PENDING','PAUSED') AND cancel_requested=1"
+    )
+    cancelled = 0
+    for row in cancelled_rows:
+        updated = await db.update(
+            "background_jobs",
+            {"status": "CANCELLED", "finished_at": now,
+             "error": "cancelled before service restart"},
+            "job_id=? AND status IN ('RUNNING','PENDING','PAUSED')",
+            (row["job_id"],),
+        )
+        if updated:
+            cancelled += 1
+        await _close_linked_scan(
+            db, _parse_payload(row.get("payload")), "CANCELLED", now,
+            "cancelled before service restart",
+        )
+    resumed_rows = await db.fetchall(
+        "SELECT job_id FROM background_jobs WHERE status='RUNNING' "
+        "AND COALESCE(cancel_requested,0)=0"
+    )
+    resumed = 0
+    for row in resumed_rows:
+        updated = await db.update(
+            "background_jobs",
+            {"status": "PENDING", "started_at": None,
+             "error": "recovered after restart"},
+            "job_id=? AND status='RUNNING' AND COALESCE(cancel_requested,0)=0",
+            (row["job_id"],),
+        )
+        if updated:
+            resumed += 1
+    paused_rows = await db.fetchall(
+        "SELECT job_id FROM background_jobs WHERE status='PAUSED' "
+        "AND COALESCE(cancel_requested,0)=0 "
+        "AND COALESCE((SELECT active FROM lockdown_state WHERE id=1),0)=0"
+    )
+    paused = 0
+    for row in paused_rows:
+        updated = await db.update(
+            "background_jobs", {"status": "PENDING"},
+            "job_id=? AND status='PAUSED' AND COALESCE(cancel_requested,0)=0",
+            (row["job_id"],),
+        )
+        if updated:
+            paused += 1
+    pending_rows = await db.fetchall(
+        "SELECT payload FROM background_jobs WHERE status IN ('PENDING','QUEUED') "
+        "AND COALESCE(cancel_requested,0)=0"
+    )
+    requeued_scans = 0
+    for row in pending_rows:
+        requeued_scans += await _requeue_linked_scan(
+            db, _parse_payload(row.get("payload"))
+        )
+    return {
+        "cancelled": cancelled,
+        "resumed": resumed,
+        "paused": paused,
+        "requeued_scans": requeued_scans,
+    }
+
+
+def _iso_age_seconds(value):
+    if not value:
+        return None
+    try:
+        text = str(value).replace("Z", "+00:00")
+        parsed = datetime.fromisoformat(text)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - parsed).total_seconds()
+    except Exception:
+        return None
+
+
+async def recover_stale_background_jobs(active_job_ids=(), grace_seconds=30):
+    """Interrupt RUNNING background jobs that have no live task in this worker.
+
+    Active jobs in ``active_job_ids`` are never touched, so long scans are not
+    falsely detected.  Cancelled, completed and failed rows are not changed.
+    Partial scan results are kept and the linked scan job is marked INTERRUPTED.
+    """
+    import json
+    db = await get_db()
+    active = set(str(job_id) for job_id in (active_job_ids or ()))
+    rows = await db.fetchall(
+        "SELECT * FROM background_jobs WHERE status IN ('RUNNING','STARTED')"
+    )
+    now = now_iso()
+    recovered = []
+    for row in rows:
+        job_id = str(row.get("job_id"))
+        if job_id in active:
+            continue
+        age = _iso_age_seconds(row.get("started_at") or row.get("created_at"))
+        if age is not None and age < max(0, int(grace_seconds)):
+            continue
+        if row.get("cancel_requested"):
+            await db.update("background_jobs", {
+                "status": "CANCELLED", "finished_at": now,
+                "error": "cancelled; worker is no longer active",
+            }, "job_id=?", (job_id,))
+            payload = {}
+            try:
+                payload = json.loads(row.get("payload") or "{}")
+            except Exception:
+                payload = {}
+            scan_job_id = payload.get("scan_job_id") if isinstance(payload, dict) else None
+            if scan_job_id:
+                linked = await db.fetchone(
+                    "SELECT status FROM scan_jobs WHERE job_id=?", (scan_job_id,)
+                )
+                if linked and str(linked.get("status") or "").upper() in (
+                    "RUNNING", "STARTED", "PENDING",
+                ):
+                    await db.update("scan_jobs", {
+                        "status": "CANCELLED", "finished_at": now,
+                        "error": "cancelled; worker is no longer active; partial results kept",
+                    }, "job_id=?", (scan_job_id,))
+            recovered.append((job_id, "CANCELLED"))
+            continue
+        await db.update("background_jobs", {
+            "status": "INTERRUPTED", "finished_at": now,
+            "error": "worker is no longer active; marked interrupted, not completed",
+        }, "job_id=?", (job_id,))
+        payload = {}
+        try:
+            payload = json.loads(row.get("payload") or "{}")
+        except Exception:
+            payload = {}
+        scan_job_id = payload.get("scan_job_id") if isinstance(payload, dict) else None
+        if scan_job_id:
+            linked = await db.fetchone(
+                "SELECT status FROM scan_jobs WHERE job_id=?", (scan_job_id,)
+            )
+            if linked and str(linked.get("status") or "").upper() in (
+                "RUNNING", "STARTED", "PENDING",
+            ):
+                await db.update("scan_jobs", {
+                    "status": "INTERRUPTED", "finished_at": now,
+                    "error": "worker became inactive; marked INTERRUPTED; partial results kept",
+                }, "job_id=?", (scan_job_id,))
+        recovered.append((job_id, "INTERRUPTED"))
+    return recovered
+
+
+async def recover_stale_foreground_scans(active_job_ids=(), grace_seconds=30):
+    """Close foreground scans whose execution task is no longer alive.
+
+    Discovery and background retry scan rows are handled by their own paths
+    and are never changed here.  Live foreground tasks and queued/running
+    background jobs are protected.  Cancellation stays CANCELLED, partial
+    results are preserved, and a second pass is idempotent.
+    """
+    import json
+    from workers.foreground_jobs import active_foreground_jobs
+
+    db = await get_db()
+    active = {str(job_id) for job_id in active_foreground_jobs()}
+    active.update(str(job_id) for job_id in (active_job_ids or ()))
+    background = await db.fetchall(
+        "SELECT payload FROM background_jobs WHERE status IN "
+        "('PENDING','QUEUED','RUNNING','STARTED','PAUSED','RETRYING')"
+    )
+    for row in background:
+        try:
+            payload = json.loads(row.get("payload") or "{}")
+        except Exception:
+            payload = {}
+        if isinstance(payload, dict) and payload.get("scan_job_id"):
+            active.add(str(payload["scan_job_id"]))
+    rows = await db.fetchall(
+        "SELECT * FROM scan_jobs WHERE status IN ('RUNNING','STARTED','PENDING') "
+        "AND scan_type != 'DISCOVERY' "
+        "AND (worker_id IS NULL OR worker_id='')"
+    )
+    now = now_iso()
+    recovered = []
+    for row in rows:
+        job_id = str(row.get("job_id"))
+        if job_id in active:
+            continue
+        age = _iso_age_seconds(row.get("started_at") or row.get("created_at"))
+        if age is not None and age < max(0, int(grace_seconds)):
+            continue
+        if row.get("cancel_flag"):
+            await db.update("scan_jobs", {
+                "status": "CANCELLED", "finished_at": now,
+                "error": "cancelled; foreground task is no longer active",
+            }, "job_id=?", (job_id,))
+            recovered.append((job_id, "CANCELLED"))
+            continue
+        await db.update("scan_jobs", {
+            "status": "INTERRUPTED", "finished_at": now,
+            "error": "foreground task is no longer active; marked INTERRUPTED; partial results kept",
+        }, "job_id=?", (job_id,))
+        recovered.append((job_id, "INTERRUPTED"))
+    return recovered
 
 
 class Scheduler:
@@ -60,6 +351,7 @@ class Scheduler:
         self.tasks = []
         self.job_semaphore = asyncio.Semaphore(Config.MAX_CONCURRENCY)
         self._stop_event = asyncio.Event()
+        self._active_jobs = {}
 
     async def start(self):
         if self.running:
@@ -74,10 +366,16 @@ class Scheduler:
             INSERT INTO recovery_state (id, recovery_code_replacement_required) VALUES (1, 0)
             ON CONFLICT(id) DO NOTHING
         """)
-        # recover interrupted jobs
-        await db.execute("UPDATE background_jobs SET status='PENDING', error='recovered after restart' WHERE status='RUNNING'")
-        await db.execute("UPDATE background_jobs SET status='PENDING' WHERE status='PAUSED' AND (SELECT active FROM lockdown_state WHERE id=1)=0")
+        # Recover interrupted jobs without resuming cancellation requests.
+        await recover_background_jobs_on_start()
         await recover_interrupted_scans()
+        try:
+            from bot.operations import heartbeat_worker
+            await heartbeat_worker(
+                self.worker_id, name="scheduler", status="ONLINE", active_tasks=0,
+            )
+        except Exception:
+            logger.debug("initial worker heartbeat skipped", exc_info=True)
         try:
             from notifications.notification_queue import recover_pending
             await recover_pending()
@@ -101,6 +399,7 @@ class Scheduler:
             asyncio.create_task(self._backup_loop(), name="backup_loop"),
             asyncio.create_task(self._daily_summary_loop(), name="daily_summary_loop"),
             asyncio.create_task(self._job_worker_loop(), name="job_worker_loop"),
+            asyncio.create_task(self._heartbeat_loop(), name="heartbeat_loop"),
             asyncio.create_task(self._notification_loop(), name="notification_loop"),
             asyncio.create_task(self._scheduled_reports_loop(), name="scheduled_reports_loop"),
         ]
@@ -113,6 +412,14 @@ class Scheduler:
             t.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
         self.tasks = []
+        try:
+            from bot.operations import heartbeat_worker
+            await heartbeat_worker(
+                self.worker_id, name="scheduler", status="OFFLINE", active_tasks=0,
+            )
+        except Exception:
+            logger.debug("offline worker heartbeat skipped", exc_info=True)
+        self._active_jobs.clear()
         logger.info("Scheduler stopped")
 
     async def _ensure_state(self, name, enabled=True):
@@ -166,6 +473,27 @@ class Scheduler:
         await db.update("background_jobs", {"status": "PENDING", "error": None}, "job_id=?", (job_id,))
         return True, "queued for retry"
 
+    async def _heartbeat_loop(self):
+        from bot.operations import heartbeat_worker
+        while self.running and not self._stop_event.is_set():
+            try:
+                active_ids = list(self._active_jobs.keys())
+                await heartbeat_worker(
+                    self.worker_id, name="scheduler", status="ONLINE",
+                    current_task=",".join(active_ids)[:240] or None,
+                    active_tasks=len(active_ids),
+                )
+                await recover_stale_background_jobs(
+                    active_job_ids=active_ids, grace_seconds=30,
+                )
+                await recover_stale_foreground_scans(grace_seconds=30)
+                await asyncio.sleep(15)
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.debug("worker heartbeat loop skipped: %s", e)
+                await asyncio.sleep(15)
+
     async def _job_worker_loop(self):
         while self.running and not self._stop_event.is_set():
             try:
@@ -187,7 +515,12 @@ class Scheduler:
                     await db.conn.commit()
                     if cur.rowcount == 0:
                         continue
-                    asyncio.create_task(self._run_one_job(row["job_id"]))
+                    task = asyncio.create_task(self._run_one_job(row["job_id"]))
+                    job_id = row["job_id"]
+                    self._active_jobs[job_id] = task
+                    task.add_done_callback(
+                        lambda _task, jid=job_id: self._active_jobs.pop(jid, None)
+                    )
                 await asyncio.sleep(1)
             except asyncio.CancelledError:
                 break
@@ -204,20 +537,64 @@ class Scheduler:
             try:
                 await db.update("background_jobs", {"attempts": row["attempts"] + 1}, "job_id=?", (job_id,))
                 result = await self._dispatch_job(row)
-                fresh = await db.fetchone("SELECT cancel_requested, status FROM background_jobs WHERE job_id=?", (job_id,))
-                if fresh and fresh.get("cancel_requested"):
-                    await db.update("background_jobs", {"status": "CANCELLED", "finished_at": now_iso()}, "job_id=?", (job_id,))
+                state = str(result or "").upper()
+                fresh = await db.fetchone(
+                    "SELECT cancel_requested, status FROM background_jobs WHERE job_id=?",
+                    (job_id,),
+                )
+                if (fresh and fresh.get("cancel_requested")) or state == "CANCELLED":
+                    await db.update(
+                        "background_jobs",
+                        {"status": "CANCELLED", "finished_at": now_iso(),
+                         "result_summary": str(result)[:500] if result is not None else None},
+                        "job_id=?", (job_id,),
+                    )
+                elif state in ("FAILED", "ERROR"):
+                    await db.update(
+                        "background_jobs",
+                        {"status": "FAILED", "finished_at": now_iso(),
+                         "result_summary": str(result)[:500],
+                         "error": "Background job did not complete successfully."},
+                        "job_id=?", (job_id,),
+                    )
                 else:
                     await db.update("background_jobs", {"status": "COMPLETED", "finished_at": now_iso(), "result_summary": str(result)[:500]}, "job_id=?", (job_id,))
             except Exception as e:
                 logger.exception("job %s failed: %s", job_id, e)
-                fresh = await db.fetchone("SELECT attempts, max_attempts FROM background_jobs WHERE job_id=?", (job_id,))
-                attempts = fresh["attempts"] if fresh else 0
-                max_attempts = fresh["max_attempts"] if fresh else 3
-                if attempts < max_attempts:
-                    await db.update("background_jobs", {"status": "PENDING", "error": str(e)}, "job_id=?", (job_id,))
+                fresh = await db.fetchone(
+                    "SELECT attempts, max_attempts, cancel_requested FROM background_jobs WHERE job_id=?",
+                    (job_id,),
+                )
+                if fresh and fresh.get("cancel_requested"):
+                    await db.update(
+                        "background_jobs",
+                        {"status": "CANCELLED", "finished_at": now_iso(),
+                         "error": str(e)[:500] or "cancelled"},
+                        "job_id=?", (job_id,),
+                    )
                 else:
-                    await db.update("background_jobs", {"status": "FAILED", "finished_at": now_iso(), "error": str(e)}, "job_id=?", (job_id,))
+                    retry_status = str(getattr(e, "scan_status", "") or "").upper()
+                    if retry_status == "CANCELLED":
+                        await db.update(
+                            "background_jobs",
+                            {"status": "CANCELLED", "finished_at": now_iso(),
+                             "error": str(e)[:500]},
+                            "job_id=?", (job_id,),
+                        )
+                    elif retry_status == "FAILED":
+                        await db.update(
+                            "background_jobs",
+                            {"status": "FAILED", "finished_at": now_iso(),
+                             "error": str(e)[:500]},
+                            "job_id=?", (job_id,),
+                        )
+                    else:
+                        attempts = fresh["attempts"] if fresh else 0
+                        max_attempts = fresh["max_attempts"] if fresh else 3
+                        if attempts < max_attempts:
+                            await db.update("background_jobs", {"status": "PENDING", "error": str(e)}, "job_id=?", (job_id,))
+                        else:
+                            await db.update("background_jobs", {"status": "FAILED", "finished_at": now_iso(), "error": str(e)}, "job_id=?", (job_id,))
 
     async def _dispatch_job(self, row):
         import json

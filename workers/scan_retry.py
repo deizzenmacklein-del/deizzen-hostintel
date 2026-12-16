@@ -10,6 +10,14 @@ logger = logging.getLogger(__name__)
 RETRYABLE_STATUSES = ("FAILED", "ERROR", "INTERRUPTED", "CANCELLED")
 
 
+class ScanRetryNotExecuted(RuntimeError):
+    """Raised when a queued retry cannot execute because its scan state changed."""
+
+    def __init__(self, message, scan_status=None):
+        super().__init__(message)
+        self.scan_status = str(scan_status or "").upper()
+
+
 async def enqueue_scan_retry(original_job_id, actor_id):
     """Create one new scan and enqueue it on the real background worker."""
     db = await get_db()
@@ -100,8 +108,13 @@ async def execute_scan_retry(payload, worker_id, bot=None):
     row = await db.fetchone("SELECT * FROM scan_jobs WHERE job_id=?", (job_id,))
     if not row:
         raise RuntimeError("Queued retry scan record is missing.")
-    if str(row.get("status") or "").upper() not in ("PENDING", "RUNNING", "STARTED"):
-        return row.get("status")
+    current_status = str(row.get("status") or "").upper()
+    if current_status not in ("PENDING", "RUNNING", "STARTED"):
+        raise ScanRetryNotExecuted(
+            "Queued retry was not executed because the linked scan is %s."
+            % (current_status or "UNKNOWN"),
+            scan_status=current_status,
+        )
     await db.update("scan_jobs", {
         "status": "RUNNING", "started_at": now_iso(), "worker_id": worker_id,
     }, "job_id=?", (job_id,))

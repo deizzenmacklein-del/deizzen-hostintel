@@ -1,6 +1,8 @@
 """PDF dashboard: emoji font, sections and clickable links."""
 from bot.ui import design
-from reports.pdf_report import _register_font, _rich, _supports, host_scan_pdf
+from reports.pdf_report import (
+    _fit_text, _register_font, _rich, _supports, host_scan_pdf,
+)
 
 SCAN = {
     "target": "example.com", "host": "example.com", "ip": "93.184.216.34",
@@ -97,3 +99,45 @@ def test_redirect_and_investigation_evidence_reach_the_pdf():
     assert b"DESTINATION" in data
     assert b"REDIRECT INTELLIGENCE" in data
     assert b"INVESTIGATION FINDING" in data
+
+
+def test_unsupported_pdf_emoji_falls_back_to_clean_text_not_a_dash_square():
+    # NotoEmoji-Subset does not contain every registry icon (for example the
+    # export tray).  The label must remain readable without a broken glyph.
+    _register_font()
+    markup = _rich("📤 Export CSV · ✅ Verified")
+    assert "Export CSV" in markup
+    assert "Verified" in markup
+    assert ">-<" not in markup
+    assert "📤" not in markup
+    assert "NotoEmoji" in markup  # the supported check mark still renders
+
+
+def test_pdf_with_mixed_supported_and_unsupported_icons_is_valid():
+    data = host_scan_pdf(dict(SCAN, report_notes="📤 Export CSV ready ✅"), job_id="PDF-FALLBACK")
+    assert data.startswith(b"%PDF")
+    assert b"NotoEmoji" in data
+    assert len(data) > 5000
+
+
+def test_long_single_line_values_fit_with_an_ellipsis():
+    from reportlab.pdfbase import pdfmetrics
+    _register_font()
+    fitted = _fit_text("a" * 400, "Helvetica", 8.4, 120)
+    assert fitted.endswith("...")
+    assert len(fitted) < 400
+    assert pdfmetrics.stringWidth(fitted, "Helvetica", 8.4) <= 120
+
+
+def test_multipage_pdf_with_long_hostname_and_values_is_complete():
+    scan = dict(SCAN, host=("long-label-" * 18) + "example.com")
+    scan["target"] = scan["host"]
+    scan["http"] = dict(SCAN["http"], final_url="https://" + scan["host"] + "/" + "path/" * 20)
+    scan["errors"] = ["warning " + str(i) + " " + "detail " * 20 for i in range(8)]
+    data = host_scan_pdf(scan, job_id="PDF-LONG-MULTIPAGE")
+    assert data.startswith(b"%PDF")
+    # Uncompressed content must contain more than one page object.
+    assert data.count(b"/Type /Page") >= 3
+    assert b"PDF-LONG-MULTIPAGE" in data
+    assert b"WARNINGS" in data
+    assert len(data) > 10000

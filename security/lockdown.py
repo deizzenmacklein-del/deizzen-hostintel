@@ -50,8 +50,18 @@ async def release_lockdown(actor_id):
         "released_by": actor_id,
         "released_at": now_iso(),
     }, "id=1")
-    # Requeue paused jobs.
-    await db.execute("UPDATE background_jobs SET status='PENDING' WHERE status='PAUSED'")
+    # Requeue paused jobs only when no cancellation was requested.
+    now = now_iso()
+    await db.execute(
+        "UPDATE background_jobs SET status='CANCELLED', finished_at=COALESCE(finished_at, ?), "
+        "error=COALESCE(error, 'cancelled during lockdown') "
+        "WHERE status='PAUSED' AND COALESCE(cancel_requested,0)=1",
+        (now,),
+    )
+    await db.execute(
+        "UPDATE background_jobs SET status='PENDING' WHERE status='PAUSED' "
+        "AND COALESCE(cancel_requested,0)=0"
+    )
     from security.audit import log_audit
     await log_audit(actor_id, "lockdown_released", "system", "lockdown", None, "HIGH")
     return True, "Lockdown released"

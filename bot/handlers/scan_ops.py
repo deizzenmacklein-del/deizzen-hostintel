@@ -15,6 +15,8 @@ from bot.ui import design
 from bot.ui.formatting import render, render_pages
 from bot.ui.replies import denied, usage
 from bot.handlers.scan_ref import new_scan_ref
+from workers.foreground_jobs import register_foreground_job, unregister_foreground_job
+from bot.services.cancel_service import await_with_cancel, is_scan_cancelled_async
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +58,7 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "job_id": job_id, "user_telegram_id": tg_id, "scan_type": "SNI_SCAN",
         "target": target, "status": "RUNNING", "mode": "auto", "created_at": now_iso(), "started_at": now_iso(),
     })
+    register_foreground_job(job_id)
     running = [
         design.category((_emoji_get('ui.glyph_satellite_5fbd2b', '🛰️')), "SNI Analysis Running"), "",
         design.field("Hostname", hostname),
@@ -65,7 +68,36 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = await update.message.reply_text(render("\n".join(running)), parse_mode="HTML")
     try:
         from diagnostics.executor import run_diagnostic
-        r = await run_diagnostic(analyze_sni, hostname, dest_ip=dest_ip)
+        cancelled, r = await await_with_cancel(
+            run_diagnostic(analyze_sni, hostname, dest_ip=dest_ip), db, job_id,
+        )
+        if cancelled:
+            update_data = {
+                "status": "CANCELLED", "finished_at": now_iso(),
+                "error": "Cancelled by request; partial results preserved.",
+            }
+            if r is not None:
+                try:
+                    import json as _json
+                    update_data["result_json"] = _json.dumps(r)
+                except Exception:
+                    pass
+            await db.update("scan_jobs", update_data, "job_id=?", (job_id,))
+            try:
+                from notifications.centre import notify_scan_lifecycle
+                await notify_scan_lifecycle(tg_id, job_id, "SNI_SCAN", target, "CANCELLED")
+            except Exception:
+                pass
+            await msg.edit_text(
+                render("\n".join([
+                    design.category(design.GLYPH["warning"], "SNI Analysis Cancelled"), "",
+                    design.field("Hostname", hostname),
+                    design.field("Scan ID", job_id),
+                    design.note("Partial results were kept."),
+                ])),
+                parse_mode="HTML",
+            )
+            return
         report = format_sni_report(r)
         await db.insert("sni_results", {
             "job_id": job_id, "hostname": hostname, "dest_ip": r.get("dest_ip"),
@@ -108,6 +140,29 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 reply_markup=scan_result_menu(job_id, "SNI_SCAN") if last else None,
             )
     except Exception as e:
+        if await is_scan_cancelled_async(db, job_id):
+            logger.info("sni scan %s ended after cancellation", job_id)
+            await db.update(
+                "scan_jobs",
+                {"status": "CANCELLED", "finished_at": now_iso(),
+                 "error": "Cancelled by request; partial results preserved."},
+                "job_id=?", (job_id,),
+            )
+            try:
+                from notifications.centre import notify_scan_lifecycle
+                await notify_scan_lifecycle(tg_id, job_id, "SNI_SCAN", target, "CANCELLED")
+            except Exception:
+                pass
+            await msg.edit_text(
+                render("\n".join([
+                    design.category(design.GLYPH["warning"], "SNI Analysis Cancelled"), "",
+                    design.field("Hostname", hostname),
+                    design.field("Scan ID", job_id),
+                    design.note("Partial results were kept."),
+                ])),
+                parse_mode="HTML",
+            )
+            return
         logger.exception("sni failed")
         await db.update("scan_jobs", {"status": "FAILED", "finished_at": now_iso(), "error": str(e)}, "job_id=?", (job_id,))
         try:
@@ -124,3 +179,5 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             parse_mode="HTML",
             reply_markup=back_to_user_menu(),
         )
+    finally:
+        unregister_foreground_job(job_id)

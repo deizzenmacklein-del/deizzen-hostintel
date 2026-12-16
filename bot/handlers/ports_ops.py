@@ -19,6 +19,7 @@ from scanner.port_scanner.port_scanner import scan_ports
 from intelligence.realtime import assess_freshness
 from bot.handlers.scan_ref import new_scan_ref
 from bot.services.cancel_service import is_scan_cancelled_async
+from workers.foreground_jobs import register_foreground_job, unregister_foreground_job
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +87,7 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "created_at": now_iso(), "started_at": now_iso(),
         "cancel_flag": 0, "cancelled_at": None, "cancelled_by": None, "cancel_reason": None,
     })
+    register_foreground_job(job_id)
     running = [
         design.category(design.GLYPH["ports"], "Port Scan Running"), "",
         design.field("Target", host),
@@ -216,3 +218,5 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             parse_mode="HTML",
             reply_markup=back_to_user_menu(),
         )
+    finally:
+        unregister_foreground_job(job_id)

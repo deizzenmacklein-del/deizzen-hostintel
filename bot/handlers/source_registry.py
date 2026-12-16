@@ -12,6 +12,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot.keyboards.admin_kb import (
     feature_section_menu, submenu_kb, back_to_admin_menu,
+    admin_export_items, admin_export_row,
 )
 from bot.ui import design
 from bot.ui.formatting import render
@@ -19,6 +20,7 @@ from database.db import get_db, now_iso
 from registry.registry import (
     get_registry_history, normalize_source_target, source_type_for,
 )
+from urllib.parse import urlparse
 from security.audit import log_audit
 from security.auth import PERM_SOURCE_MGMT, has_permission
 
@@ -80,30 +82,71 @@ async def _all_rows():
     return await db.fetchall("SELECT * FROM registry_entries ORDER BY registry_number DESC")
 
 
-def detect_duplicates(rows):
+def duplicate_key(host):
+    """Shared hostname identity for duplicate detection and exports.
+
+    Normalizes case, trailing dots and URL wrappers (including URL hostnames
+    with a port or path) so the screen, analytics and exports agree.
+    """
+    raw = normalize_source_target(host)
+    if not raw:
+        return ""
+    if "://" in raw:
+        try:
+            parsed = urlparse(raw)
+            raw = parsed.hostname or raw.split("://", 1)[1].split("/", 1)[0]
+        except Exception:
+            raw = raw.split("://", 1)[1].split("/", 1)[0]
+    return str(raw).strip().lower().rstrip(".").strip("[]")
+
+
+async def dismissed_duplicate_pairs():
+    db = await get_db()
+    rows = await db.fetchall("SELECT pair_key FROM source_duplicate_dismissals")
+    return {
+        str(row.get("pair_key") or "").strip().lower().rstrip(".")
+        for row in rows if row.get("pair_key") is not None
+    }
+
+
+def _pair_dismissed(key, dismissed):
+    clean = str(key or "").strip().lower().rstrip(".")
+    return clean in dismissed or clean[:40] in dismissed
+
+
+def detect_duplicates(rows, dismissed_keys=None):
+    dismissed = {
+        str(key or "").strip().lower().rstrip(".")
+        for key in (dismissed_keys or ())
+    }
     groups = {}
     for row in rows:
         if str(row.get("status") or "").upper() in ("MERGED", "REJECTED"):
             continue
-        alias_row = row.get("host")
-        key = normalize_source_target(alias_row)
-        # Normalize trailing dot, case and URL wrapper.
-        if key.startswith(("http://", "https://")):
-            key = key.split("://", 1)[1].split("/", 1)[0]
+        key = duplicate_key(row.get("host"))
+        if not key:
+            continue
         groups.setdefault(key, []).append(row)
-    groups = {k: v for k, v in groups.items() if len(v) > 1}
+    groups = {
+        key: value for key, value in groups.items()
+        if len(value) > 1 and not _pair_dismissed(key, dismissed)
+    }
     return groups
+
+
+def filter_duplicate_rows(rows, groups):
+    return [
+        row for row in rows
+        if str(row.get("status") or "").upper() not in ("MERGED", "REJECTED")
+        and duplicate_key(row.get("host")) in groups
+    ]
 
 
 async def source_stats():
     rows = await _all_rows()
-    db = await get_db()
-    dismissed = await db.fetchall("SELECT pair_key FROM source_duplicate_dismissals")
-    dismissed_keys = {r.get("pair_key") for r in dismissed}
-    duplicate_groups = detect_duplicates(rows)
-    duplicates_count = sum(
-        1 for key in duplicate_groups if key not in dismissed_keys
-    )
+    dismissed_keys = await dismissed_duplicate_pairs()
+    duplicate_groups = detect_duplicates(rows, dismissed_keys=dismissed_keys)
+    duplicates_count = len(duplicate_groups)
     return {
         "total": len(rows),
         "domains": sum(1 for r in rows if r.get("target_type") == "DOMAIN"),
@@ -158,6 +201,7 @@ async def dashboard(q, tg_id):
         ("%s Duplicate Records" % emoji_get("sources.duplicates", (_emoji_get('ui.glyph_jigsaw_puzzle_piece_0aa4d6', '🧩'))), "admin:src:view:duplicates:1"),
         ("%s Search Sources" % emoji_get("sources.search", (_emoji_get('ui.glyph_left_pointing_magnifying_glass_4019c4', '🔍'))), "admin:src:search"),
         ("%s Refresh" % emoji_get("sources.refresh", _emoji_get("navigation.refresh_small", "↻")), "admin:src:home"),
+        *admin_export_items("sources", "all"),
     ]
     await _screen(q, "\n".join(lines), feature_section_menu("sources", items))
 
@@ -191,7 +235,7 @@ async def _filter_rows(rows, view, query=None, sort="newest"):
         if view == "rejected" and not (vstatus == "REJECTED" or str(row.get("status") or "").upper() == "REJECTED"):
             continue
         if view == "duplicates":
-            if normalize_source_target(row.get("host")) not in stats["duplicate_groups"]:
+            if duplicate_key(row.get("host")) not in stats["duplicate_groups"]:
                 continue
         if query:
             hay = " ".join(str(row.get(k) or "") for k in (
@@ -278,6 +322,7 @@ async def show_view(q, tg_id, view="all", page=1, context=None, query=None,
         InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data="admin:src:view:%s:%d" % (view, page)),
         InlineKeyboardButton((_emoji_get('ui.registry_27dae2', '🗄️') + " Registry"), callback_data="admin:src:home"),
     ])
+    kb.append(admin_export_row("sources", view, query=query))
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:sources", kb))
 
 

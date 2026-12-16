@@ -12,6 +12,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot.keyboards.admin_kb import (
     back_to_features, back_to_admin_menu, feature_section_menu, submenu_kb,
+    admin_export_items, admin_export_row,
 )
 from bot.keyboards.user_kb import (
     back_text, back_submenu_text, back_section_text, dashboard_text,
@@ -113,6 +114,7 @@ async def dashboard(q, tg_id):
         ("%s User Search" % emoji_get("users.search", (_emoji_get('ui.glyph_left_pointing_magnifying_glass_4019c4', '🔍'))), "admin:ua:search"),
         ("%s Access & Permissions" % emoji_get("users.permissions", (_emoji_get('ui.glyph_closed_lock_with_key_0e524b', '🔐'))), "admin:ua:perms"),
         ("%s User Activity" % emoji_get("users.activity", (_emoji_get('ui.glyph_scroll_ab67c3', '📜'))), "admin:ua:activity"),
+        *admin_export_items("users", "all"),
     ])
     await _screen(q, "\n".join(lines), markup)
 
@@ -231,6 +233,7 @@ async def show_user_list(q, tg_id, status="PENDING", page=1, query=None,
         InlineKeyboardButton((_emoji_get('admin.users_access', '👥') + " All Users"), callback_data="admin:ua:list:ALL:1"),
         InlineKeyboardButton((_emoji_get('users.search', '🔍') + " Search"), callback_data="admin:ua:search"),
     ])
+    keyboard.append(admin_export_row("users", status.lower(), query=query))
     markup = submenu_kb("admin:sec:users", keyboard)
     await _screen(q, "\n".join(lines), markup)
 
@@ -414,6 +417,7 @@ async def show_search_results(q, tg_id, query, page=1, context=None):
         InlineKeyboardButton((_emoji_get('users.search', '🔍') + " Search Again"), callback_data="admin:ua:search"),
         InlineKeyboardButton((_emoji_get('admin.users_access', '👥') + " All Users"), callback_data="admin:ua:list:ALL:1"),
     ])
+    kb.append(admin_export_row("users", "search", query=query))
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:users", kb))
 
 
@@ -718,6 +722,7 @@ async def show_admins(q, tg_id):
     lines += ["", design.note("Commands: /appoint_admin <telegram_id> <permissions> and /remove_admin <telegram_id>.")]
     kb.append([InlineKeyboardButton((_emoji_get('ui.administrator_history_c1cd27', '📜') + " Administrator History"), callback_data="admin:ua:admins:history")])
     kb.append([InlineKeyboardButton((_emoji_get('ui.access_permissions_23cf0b', '🔐') + " Access & Permissions"), callback_data="admin:ua:perms")])
+    kb.append(admin_export_row("users", "admins"))
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:users", kb))
 
 
@@ -782,6 +787,7 @@ async def show_permissions(q, tg_id):
     await _screen(q, "\n".join(lines), feature_section_menu("users", [
         ((_emoji_get('users.administrators', '👑') + " Administrators"), "admin:ua:admins"),
         ((_emoji_get('ui.user_activity_c28f0f', '📜') + " User Activity"), "admin:ua:activity"),
+        *admin_export_items("users", "permissions"),
     ]))
 
 

@@ -1,3 +1,4 @@
+import asyncio
 """Telegram scan cancellation with authorization and cooperative stop.
 
 This module is the single place where a user-facing cancel request is accepted,
@@ -175,6 +176,60 @@ async def _signal_discovery(job_id, job):
         "job_id=?",
         (job_id,),
     )
+
+
+async def await_with_cancel(coro, db, job_id, poll_interval=0.25):
+    """Await scanner work while polling the scan cancellation flag.
+
+    Returns ``(cancelled, result)``.  A scanner exception is propagated so the
+    caller can decide FAILED versus CANCELLED based on the durable flag.
+    """
+    if await is_scan_cancelled_async(db, job_id):
+        if hasattr(coro, "close"):
+            coro.close()
+        return True, None
+    task = asyncio.create_task(coro)
+
+    async def watch():
+        while True:
+            await asyncio.sleep(poll_interval)
+            if await is_scan_cancelled_async(db, job_id):
+                return True
+
+    watcher = asyncio.create_task(watch())
+    try:
+        done, _pending = await asyncio.wait(
+            {task, watcher}, return_when=asyncio.FIRST_COMPLETED,
+        )
+        if watcher in done and not watcher.cancelled() and watcher.result():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+            return True, None
+        watcher.cancel()
+        try:
+            await watcher
+        except (asyncio.CancelledError, Exception):
+            pass
+        result = await task
+        if await is_scan_cancelled_async(db, job_id):
+            return True, result
+        return False, result
+    finally:
+        if not watcher.done():
+            watcher.cancel()
+            try:
+                await watcher
+            except (asyncio.CancelledError, Exception):
+                pass
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
 
 
 async def is_scan_cancelled_async(db, job_id):

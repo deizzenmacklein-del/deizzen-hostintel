@@ -20,6 +20,7 @@ from reportlab.platypus import (
     BaseDocTemplate,
     CondPageBreak,
     Frame,
+    NextPageTemplate,
     PageTemplate,
     Paragraph,
     Spacer,
@@ -108,17 +109,38 @@ def _clean(text):
     return "".join(out)
 
 
+def _fit_text(text, font, size, max_width):
+    """Fit a single-line canvas string into max_width with an ellipsis."""
+    safe = _clean(text)
+    if pdfmetrics.stringWidth(safe, font, size) <= max_width:
+        return safe
+    lo, hi = 0, len(safe)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if pdfmetrics.stringWidth(safe[:mid] + "...", font, size) <= max_width:
+            lo = mid
+        else:
+            hi = mid - 1
+    return safe[:lo] + "..."
+
+
 def _rich(text, emoji_size=None):
-    """Escape text for ReportLab markup and wrap emoji in the emoji font."""
+    """Escape text for ReportLab markup and wrap supported emoji in the emoji font.
+
+    Icons missing from the bundled subset font are omitted so their text label
+    stays clean.  They never become a blank square or a stray dash.
+    """
     parts = []
     for chunk in _EMOJI_TOKEN.split(str(text)):
         if not chunk:
             continue
-        if _EMOJI_TOKEN.fullmatch(chunk) and _supports(chunk[0]):
-            size = f' size="{emoji_size}"' if emoji_size else ""
-            parts.append(f'<font name="{EMOJI_FONT}"{size}>{chunk}</font>')
-        else:
-            parts.append(escape(_clean(chunk)))
+        if _EMOJI_TOKEN.fullmatch(chunk):
+            if _supports(chunk[0]):
+                size = f' size="{emoji_size}"' if emoji_size else ""
+                parts.append(f'<font name="{EMOJI_FONT}"{size}>{chunk}</font>')
+            # Unsupported decorative icon: drop it, keep the text label.
+            continue
+        parts.append(escape(_clean(chunk)))
     return "".join(parts)
 
 
@@ -198,16 +220,24 @@ def _header(canvas, doc):
                    "Helvetica-Bold", 10.5, colors.HexColor("#8FD3D3"))
         canvas.setFont("Helvetica", 8.4)
         canvas.setFillColor(colors.HexColor("#BECBDB"))
-        canvas.drawString(MARGIN, PAGE_H - 72, "TARGET  " + _clean(meta.get("target", "-")))
-        observed = "OBSERVED  " + _clean(meta.get("timestamp", "-"))
+        pill_w = 74
+        pill_x = PAGE_W - MARGIN - pill_w
+        target_width = pill_x - MARGIN - 14
+        canvas.drawString(
+            MARGIN, PAGE_H - 72,
+            _fit_text("TARGET  " + str(meta.get("target", "-")),
+                      "Helvetica", 8.4, target_width),
+        )
+        observed = "OBSERVED  " + str(meta.get("timestamp", "-"))
         if meta.get("reference"):
-            observed += "  |  REF  " + _clean(meta.get("reference"))
-        canvas.drawString(MARGIN, PAGE_H - 84, observed)
+            observed += "  |  REF  " + str(meta.get("reference"))
+        canvas.drawString(
+            MARGIN, PAGE_H - 84,
+            _fit_text(observed, "Helvetica", 8.4, PAGE_W - 2 * MARGIN),
+        )
         # Status pill on the right.
         live = meta.get("state") == "LIVE"
         label = f"{'🟢' if live else '🔴'} {meta.get('state', 'DEAD')}"
-        pill_w = 74
-        pill_x = PAGE_W - MARGIN - pill_w
         pill_y = PAGE_H - 82
         canvas.setFillColor(GREEN if live else RED)
         canvas.roundRect(pill_x, pill_y, pill_w, 18, 9, stroke=0, fill=1)
@@ -217,7 +247,10 @@ def _header(canvas, doc):
         canvas.setFillColor(colors.HexColor("#BECBDB"))
         canvas.drawRightString(
             PAGE_W - MARGIN, PAGE_H - 32,
-            _clean(meta.get("target", "-")) + "  |  " + meta.get("state", "DEAD"),
+            _fit_text(
+                str(meta.get("target", "-")) + "  |  " + str(meta.get("state", "DEAD")),
+                "Helvetica", 8.4, PAGE_W - 2 * MARGIN - 190,
+            ),
         )
     # Footer
     canvas.setStrokeColor(BORDER)
@@ -228,9 +261,10 @@ def _header(canvas, doc):
     canvas.setFillColor(GRAY)
     canvas.drawString(
         MARGIN, 17,
-        _clean(
+        _fit_text(
             "Prepared by: %s  |  Contact phone: %s  |  Telegram: %s  |  WhatsApp: %s (%s)"
-            % (PREPARED_BY, CONTACT_PHONE, TELEGRAM_USERNAME, WHATSAPP, WHATSAPP_USERNAME)
+            % (PREPARED_BY, CONTACT_PHONE, TELEGRAM_USERNAME, WHATSAPP, WHATSAPP_USERNAME),
+            "Helvetica", 7.2, PAGE_W - 2 * MARGIN - 55,
         ),
     )
     canvas.setFont("Helvetica", 7.6)
@@ -244,15 +278,17 @@ def _draw_rich(canvas, x, y, text, font="Helvetica", size=9, color=NAVY):
     for chunk in _EMOJI_TOKEN.split(str(text)):
         if not chunk:
             continue
-        if _EMOJI_TOKEN.fullmatch(chunk) and _supports(chunk[0]):
-            canvas.setFont(EMOJI_FONT, size)
-            canvas.drawString(x, y, chunk)
-            x += pdfmetrics.stringWidth(chunk, EMOJI_FONT, size)
-        else:
-            safe = _clean(chunk)
-            canvas.setFont(font, size)
-            canvas.drawString(x, y, safe)
-            x += pdfmetrics.stringWidth(safe, font, size)
+        if _EMOJI_TOKEN.fullmatch(chunk):
+            if _supports(chunk[0]):
+                canvas.setFont(EMOJI_FONT, size)
+                canvas.drawString(x, y, chunk)
+                x += pdfmetrics.stringWidth(chunk, EMOJI_FONT, size)
+            # Unsupported icon is omitted; neighbouring text stays aligned.
+            continue
+        safe = _clean(chunk)
+        canvas.setFont(font, size)
+        canvas.drawString(x, y, safe)
+        x += pdfmetrics.stringWidth(safe, font, size)
 
 
 def _section(title, rows, accent, styles):
@@ -448,13 +484,22 @@ def host_scan_pdf(scan, job_id=None, title="DEIZZEN HOSTINTEL", owner=None,
         "reference": scan.get("job_id"),
         "state": _state(scan),
     }
-    frame = Frame(
-        doc.leftMargin, doc.bottomMargin, doc.width, doc.height,
-        id="body", leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0,
+    first_frame = Frame(
+        doc.leftMargin, doc.bottomMargin, doc.width, PAGE_H - 124 - doc.bottomMargin,
+        id="first", leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0,
     )
-    doc.addPageTemplates([PageTemplate(id="main", frames=[frame], onPage=_header)])
-    doc.build(_story(scan, styles, owner=owner, scan_type=scan_type,
-                     reference=job_id))
+    later_frame = Frame(
+        doc.leftMargin, doc.bottomMargin, doc.width, PAGE_H - 75 - doc.bottomMargin,
+        id="later", leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0,
+    )
+    doc.addPageTemplates([
+        PageTemplate(id="first", frames=[first_frame], onPage=_header),
+        PageTemplate(id="later", frames=[later_frame], onPage=_header),
+    ])
+    story = [NextPageTemplate("later")]
+    story.extend(_story(scan, styles, owner=owner, scan_type=scan_type,
+                        reference=job_id))
+    doc.build(story)
     return buf.getvalue()
 
 
@@ -507,12 +552,19 @@ def text_report_pdf(title, text, target="-", reference=None, owner=None,
         "reference": reference,
         "state": "LIVE",
     }
-    frame = Frame(
-        doc.leftMargin, doc.bottomMargin, doc.width, doc.height,
-        id="body", leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0,
+    first_frame = Frame(
+        doc.leftMargin, doc.bottomMargin, doc.width, PAGE_H - 124 - doc.bottomMargin,
+        id="first", leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0,
     )
-    doc.addPageTemplates([PageTemplate(id="main", frames=[frame], onPage=_header)])
-    story = []
+    later_frame = Frame(
+        doc.leftMargin, doc.bottomMargin, doc.width, PAGE_H - 75 - doc.bottomMargin,
+        id="later", leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0,
+    )
+    doc.addPageTemplates([
+        PageTemplate(id="first", frames=[first_frame], onPage=_header),
+        PageTemplate(id="later", frames=[later_frame], onPage=_header),
+    ])
+    story = [NextPageTemplate("later")]
     story.extend(_report_information(
         {"job_id": reference}, styles, owner=owner,
         scan_type=scan_type or title, reference=reference,

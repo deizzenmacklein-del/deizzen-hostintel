@@ -65,20 +65,32 @@ async def route_admin(q, context, tg_id, data):
         section = parts[2] if len(parts) > 2 else ""
         view = parts[3] if len(parts) > 3 else "overview"
         fmt = parts[4] if len(parts) > 4 else "xlsx"
-        permission_map = {
-            "users": (PERM_USER_MGMT, PERM_ADMIN_MGMT, PERM_REQUEST_APPROVAL),
-            "sources": (PERM_SOURCE_MGMT, PERM_SCAN_MGMT),
-            "scans": (PERM_SCAN_MGMT,),
-            "reports": (PERM_REPORTS,),
-            "invoices": (PERM_INVOICE_MGMT,),
-            "system": (PERM_SYSTEM, PERM_SYSTEM_SETTINGS),
-            "audit": (PERM_AUDIT_LOGS, PERM_SYSTEM),
-        }
-        required = permission_map.get(section)
+        range_key = parts[5] if len(parts) > 5 and parts[5] else "all"
+        query_token = parts[6] if len(parts) > 6 else None
+        from reports.admin_export import export_permissions
+        required = export_permissions(section, view)
         if not required:
-            await _denied(q, "Unsupported administrative export section.")
+            try:
+                await log_audit(
+                    tg_id, "admin_export_denied", "export",
+                    "%s/%s" % (section, view),
+                    "section=%s view=%s format=%s reason=unsupported_or_view_denied"
+                    % (section, view, fmt), severity="WARNING",
+                )
+            except Exception:
+                pass
+            await _denied(q, "Unsupported administrative export section or view.")
             return True
         if not await _allow(q, tg_id, *required):
+            try:
+                await log_audit(
+                    tg_id, "admin_export_denied", "export",
+                    "%s/%s" % (section, view),
+                    "section=%s view=%s format=%s reason=permission_denied"
+                    % (section, view, fmt), severity="WARNING",
+                )
+            except Exception:
+                pass
             return True
         if fmt not in ("xlsx", "csv"):
             await _screen(q, "\n".join([
@@ -86,20 +98,38 @@ async def route_admin(q, context, tg_id, data):
                 design.warning("Admin Panel exports support only Excel XLSX and CSV."),
             ]), back_to_admin_menu())
             return True
-        from reports.admin_export import build_admin_export
+        from reports.admin_export import (
+            AdminExportError, build_admin_export, decode_admin_query,
+            export_permissions,
+        )
         from bot.user_identity import get_user_identity
+        query = None
         try:
+            query = decode_admin_query(query_token)
             owner = await get_user_identity(tg_id)
-            doc, filename = await build_admin_export(section, view, fmt, owner=owner)
-        except Exception as exc:
+            doc, filename = await build_admin_export(
+                section, view, fmt, owner=owner, range_key=range_key,
+                query=query,
+            )
+        except AdminExportError as exc:
             await _screen(q, "\n".join([
                 design.category(design.GLYPH["bad"], "Export Not Available"), "",
                 design.warning(str(exc)[:300]),
             ]), back_to_admin_menu())
             return True
+        except Exception:
+            logger.exception("Admin export failed for %s/%s", section, view)
+            await _screen(q, "\n".join([
+                design.category(design.GLYPH["bad"], "Export Not Available"), "",
+                design.warning("The export could not be prepared. Try again later."),
+            ]), back_to_admin_menu())
+            return True
         try:
-            await log_audit(tg_id, "admin_export_generated", "export", filename,
-                            "section=%s view=%s format=%s" % (section, view, fmt))
+            await log_audit(
+                tg_id, "admin_export_generated", "export", filename,
+                "section=%s view=%s format=%s range=%s query_len=%d"
+                % (section, view, fmt, range_key, len(query or "")),
+            )
         except Exception:
             pass
         await q.message.reply_document(document=doc, filename=filename)
