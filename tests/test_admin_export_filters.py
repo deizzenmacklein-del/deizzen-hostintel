@@ -467,3 +467,260 @@ async def test_system_provider_export_never_includes_api_keys():
     assert "api_key" not in headers
     joined = " ".join(str(cell) for row in sheets[1][2] for cell in row)
     assert "provider-secret-key-123" not in joined
+
+
+@pytest.mark.asyncio
+async def test_user_activity_and_permissions_exports_preserve_filters():
+    db = await get_db()
+    now = now_iso()
+    await db.insert("user_activity", {
+        "user_telegram_id": 6301, "activity_type": "scan_started",
+        "detail": "target-alpha activity", "created_at": now,
+    })
+    await db.insert("user_activity", {
+        "user_telegram_id": 6302, "activity_type": "scan_started",
+        "detail": "target-beta activity", "created_at": now,
+    })
+
+    q = FakeQuery()
+    await users_access.show_activity(q, 1001, target_id=6301)
+    calls = _callbacks(q.message.edits[-1][1])
+    activity_csv = [
+        c for c in calls if c.startswith("admin:export:users:activity:") and ":csv" in c
+    ][0]
+    _name, text = await _export(activity_csv, "csv")
+    assert "target-alpha activity" in text
+    assert "target-beta activity" not in text
+    assert "6301" in text
+
+    await db.insert("administrators", {
+        "telegram_id": 8801, "permissions": "reports",
+        "appointed_at": now, "active": 1,
+    })
+    await db.insert("administrators", {
+        "telegram_id": 8802, "permissions": "reports",
+        "appointed_at": now, "removed_at": now, "active": 0,
+    })
+    q2 = FakeQuery()
+    await users_access.show_permissions(q2, 1001)
+    calls2 = _callbacks(q2.message.edits[-1][1])
+    perms_csv = [
+        c for c in calls2 if c.startswith("admin:export:users:permissions:") and ":csv" in c
+    ][0]
+    _name, perms_text = await _export(perms_csv, "csv")
+    assert "8801" in perms_text
+    assert "8802" not in perms_text
+
+
+@pytest.mark.asyncio
+async def test_source_pagination_and_duplicate_focus_keep_active_filters():
+    db = await get_db()
+    now = now_iso()
+    for i in range(12):
+        await db.execute(
+            "INSERT INTO registry_entries (registry_number, host, resolved_ip, "
+            "http_status, source_ref, target_type, origin, verification_status, "
+            "first_discovered) VALUES (?,?,?,?,?,?,?,?,?)",
+            (200 + i, "pagetoken-%d.example.com" % i, "203.0.113.%d" % (i + 1),
+             200, "SRC-PAGE-%d" % i, "DOMAIN", "IMPORTED", "VERIFIED", now),
+        )
+    q = FakeQuery()
+    await source_registry.show_view(q, 1001, "all", 1, query="pagetoken")
+    calls = _callbacks(q.message.edits[-1][1])
+    next_cb = [
+        c for c in calls if c.startswith("admin:src:view:all:2:")
+    ][0]
+    assert len(next_cb.encode("utf-8")) <= 64
+    q2 = FakeQuery()
+    assert await route_admin(q2, None, 1001, next_cb) is True
+    next_calls = _callbacks(q2.message.edits[-1][1])
+    assert any(c.startswith("admin:export:sources:all:") and ":csv:" in c for c in next_calls)
+    export_cb = [
+        c for c in next_calls if c.startswith("admin:export:sources:all:") and ":csv" in c
+    ][0]
+    assert len(export_cb.encode("utf-8")) <= 64
+    _name, text = await _export(export_cb, "csv")
+    assert "pagetoken-11.example.com" in text
+    assert "pagetoken-0.example.com" in text
+
+    await db.execute(
+        "INSERT INTO registry_entries (registry_number, host, resolved_ip, "
+        "http_status, source_ref, target_type, origin, verification_status, "
+        "first_discovered) VALUES (?,?,?,?,?,?,?,?,?)",
+        (501, "dup.example.com", "203.0.113.51", 200, "SRC-DUP-1",
+         "DOMAIN", "IMPORTED", "VERIFIED", now),
+    )
+    await db.execute(
+        "INSERT INTO registry_entries (registry_number, host, resolved_ip, "
+        "http_status, source_ref, target_type, origin, verification_status, "
+        "first_discovered) VALUES (?,?,?,?,?,?,?,?,?)",
+        (502, "https://dup.example.com/", "203.0.113.51", 200, "SRC-DUP-2",
+         "DOMAIN", "IMPORTED", "VERIFIED", now),
+    )
+    await db.execute(
+        "INSERT INTO registry_entries (registry_number, host, resolved_ip, "
+        "http_status, source_ref, target_type, origin, verification_status, "
+        "first_discovered) VALUES (?,?,?,?,?,?,?,?,?)",
+        (503, "other.example.com", "203.0.113.53", 200, "SRC-DUP-3",
+         "DOMAIN", "IMPORTED", "VERIFIED", now),
+    )
+    await db.execute(
+        "INSERT INTO registry_entries (registry_number, host, resolved_ip, "
+        "http_status, source_ref, target_type, origin, verification_status, "
+        "first_discovered) VALUES (?,?,?,?,?,?,?,?,?)",
+        (504, "other.example.com.", "203.0.113.53", 200, "SRC-DUP-4",
+         "DOMAIN", "IMPORTED", "VERIFIED", now),
+    )
+    q3 = FakeQuery()
+    await source_registry.show_duplicates(q3, 1001, focus_number=501)
+    dup_calls = _callbacks(q3.message.edits[-1][1])
+    dup_csv = [
+        c for c in dup_calls
+        if c.startswith("admin:export:sources:duplicates:") and ":csv" in c
+    ][0]
+    _name, dup_text = await _export(dup_csv, "csv")
+    assert "dup.example.com" in dup_text
+    assert "other.example.com" not in dup_text
+
+
+@pytest.mark.asyncio
+async def test_reporting_source_range_export_matches_screen_metrics():
+    db = await get_db()
+    now = datetime.now(timezone.utc)
+    recent = now.isoformat()
+    old = (now - timedelta(days=40)).isoformat()
+    for number, host, when in (
+        (701, "range-recent.example.com", recent),
+        (702, "range-old.example.com", old),
+    ):
+        await db.execute(
+            "INSERT INTO registry_entries (registry_number, host, resolved_ip, "
+            "http_status, source_ref, target_type, origin, verification_status, "
+            "first_discovered) VALUES (?,?,?,?,?,?,?,?,?)",
+            (number, host, "203.0.113.70", 200, "SRC-RANGE-%d" % number,
+             "DOMAIN", "IMPORTED", "VERIFIED", when),
+        )
+    q = FakeQuery()
+    await reporting_ops.source_analytics(q, 1001, "7d")
+    text = q.message.edits[-1][0]
+    assert "Last 7 days" in text
+    assert "SOURCES REGISTERED" in text
+    calls = _callbacks(q.message.edits[-1][1])
+    export_cb = [
+        c for c in calls if c.startswith("admin:export:reports:sources:") and ":csv" in c
+    ][0]
+    assert export_cb.endswith(":csv:7d")
+    sheets_7d = await collect_admin_data("reports", "sources", range_key="7d")
+    summary_7d = {row[0]: row[1] for row in sheets_7d[1][2]}
+    assert summary_7d["Date range"] == "Last 7 days"
+    assert summary_7d["Sources registered"] == 1
+    sheets_all = await collect_admin_data("reports", "sources", range_key="all")
+    summary_all = {row[0]: row[1] for row in sheets_all[1][2]}
+    assert summary_all["Sources registered"] == 2
+    _name, csv_text = await _export(export_cb, "csv")
+    assert "Last 7 days" in csv_text
+    assert "Sources registered" in csv_text
+
+
+@pytest.mark.asyncio
+async def test_evidence_search_and_category_export_and_navigation_preserve_filters():
+    db = await get_db()
+    now = now_iso()
+    for i in range(12):
+        await db.insert("evidence_records", {
+            "evidence_id": "EV-FILTER-%02d" % i,
+            "image_scan_id": "IMG-FILTER-%02d" % i,
+            "owner_telegram_id": 6301,
+            "target": "needle-evidence-%02d.example.com" % i,
+            "category": "IMAGE", "filename": "evidence-%d.png" % i,
+            "processing_status": "COMPLETED", "created_at": now,
+            "updated_at": now,
+        })
+    await db.insert("evidence_records", {
+        "evidence_id": "EV-FILTER-DOC", "image_scan_id": "IMG-FILTER-DOC",
+        "owner_telegram_id": 6301, "target": "needle-doc.example.com",
+        "category": "DOCUMENT", "filename": "doc.pdf",
+        "processing_status": "COMPLETED", "created_at": now, "updated_at": now,
+    })
+    q = FakeQuery()
+    await reporting_ops.evidence_gallery(q, 1001, 1, query="needle", category="IMAGE")
+    calls = _callbacks(q.message.edits[-1][1])
+    next_cb = [
+        c for c in calls if c.startswith("admin:rep:evidence:2:")
+    ][0]
+    assert len(next_cb.encode("utf-8")) <= 64
+    export_cb = [
+        c for c in calls if c.startswith("admin:export:reports:evidence:") and ":csv" in c
+    ][0]
+    _name, text = await _export(export_cb, "csv")
+    assert "EV-FILTER-00" in text
+    assert "needle-doc.example.com" not in text
+    assert "Category" in text and "IMAGE" in text
+
+    q2 = FakeQuery()
+    assert await route_admin(q2, None, 1001, next_cb) is True
+    next_text = q2.message.edits[-1][0]
+    assert "needle" in next_text
+    next_calls = _callbacks(q2.message.edits[-1][1])
+    next_export = [
+        c for c in next_calls if c.startswith("admin:export:reports:evidence:") and ":csv" in c
+    ][0]
+    _name, next_csv = await _export(next_export, "csv")
+    assert "needle-evidence-" in next_csv
+    assert "needle-doc.example.com" not in next_csv
+
+
+@pytest.mark.asyncio
+async def test_audit_navigation_and_filter_buttons_keep_search_and_range():
+    db = await get_db()
+    now = datetime.now(timezone.utc)
+    old = (now - timedelta(days=40)).isoformat()
+    for i in range(12):
+        await db.insert("audit_logs", {
+            "timestamp": now.isoformat(), "actor_telegram_id": 1001,
+            "action": "admin_navigation_probe", "target_type": "system",
+            "target_id": "needle-page-%02d" % i, "details": "needle detail",
+            "severity": "INFO",
+        })
+    await db.insert("audit_logs", {
+        "timestamp": old, "actor_telegram_id": 1001,
+        "action": "admin_navigation_probe", "target_type": "system",
+        "target_id": "needle-old-page", "details": "needle old detail",
+        "severity": "INFO",
+    })
+    q = FakeQuery()
+    await system_admin.audit_logs(q, 1001, "admin", 1, query="needle", range_key="7d")
+    calls = _callbacks(q.message.edits[-1][1])
+    next_cb = [
+        c for c in calls if c.startswith("admin:sys:audit:admin:2:7d:")
+    ][0]
+    assert len(next_cb.encode("utf-8")) <= 64
+    filter_cb = [
+        c for c in calls if c.startswith("admin:sys:audit:security:1:7d:")
+    ][0]
+    assert len(filter_cb.encode("utf-8")) <= 64
+    export_cb = [
+        c for c in calls if c.startswith("admin:export:audit:admin:") and ":csv:7d:" in c
+    ][0]
+    assert len(export_cb.encode("utf-8")) <= 64
+
+    q2 = FakeQuery()
+    assert await route_admin(q2, None, 1001, next_cb) is True
+    assert "needle" in q2.message.edits[-1][0]
+    next_calls = _callbacks(q2.message.edits[-1][1])
+    next_export = [
+        c for c in next_calls if c.startswith("admin:export:audit:admin:") and ":csv:7d:" in c
+    ][0]
+    _name, text = await _export(next_export, "csv")
+    assert "needle-page-" in text
+    assert "needle-old-page" not in text
+
+    q3 = FakeQuery()
+    assert await route_admin(q3, None, 1001, filter_cb) is True
+    assert "needle" in q3.message.edits[-1][0]
+    q4 = FakeQuery()
+    assert await route_admin(q4, None, 1001, export_cb) is True
+    assert q4.message.documents
+    _name, csv_text = await _export(export_cb, "csv")
+    assert "needle-page-" in csv_text
+    assert "needle-old-page" not in csv_text

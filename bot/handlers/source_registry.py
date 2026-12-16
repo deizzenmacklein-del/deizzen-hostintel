@@ -300,26 +300,41 @@ async def show_view(q, tg_id, view="all", page=1, context=None, query=None,
         )])
     if not shown:
         lines.append(design.note("No source records match this view."))
+    from reports.admin_export import encode_admin_query
+    query_token = encode_admin_query(query) if query else None
+
+    def _view_cb(page_number):
+        callback = "admin:src:view:%s:%d" % (view, page_number)
+        if query_token:
+            callback += ":%s" % query_token
+        return callback
+
+    def _sort_cb(sort_key):
+        callback = "admin:src:sort:%s:%s" % (view, sort_key)
+        if query_token:
+            callback += ":%s" % query_token
+        return callback
+
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(
-            ("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:src:view:%s:%d" % (view, page - 1),
+            ("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data=_view_cb(page - 1),
         ))
     if page < pages:
         nav.append(InlineKeyboardButton(
-            ("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:src:view:%s:%d" % (view, page + 1),
+            ("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data=_view_cb(page + 1),
         ))
     if nav:
         kb.append(nav)
     # Sorting controls.
     kb.append([
-        InlineKeyboardButton((_emoji_get('ui.newest_37cf7e', '🆕') + " Newest"), callback_data="admin:src:sort:%s:newest" % view),
-        InlineKeyboardButton((_emoji_get('ui.oldest_462592', '🕰️') + " Oldest"), callback_data="admin:src:sort:%s:oldest" % view),
-        InlineKeyboardButton((_emoji_get('ui.name_da1257', '🔤') + " Name"), callback_data="admin:src:sort:%s:name" % view),
+        InlineKeyboardButton((_emoji_get('ui.newest_37cf7e', '🆕') + " Newest"), callback_data=_sort_cb("newest")),
+        InlineKeyboardButton((_emoji_get('ui.oldest_462592', '🕰️') + " Oldest"), callback_data=_sort_cb("oldest")),
+        InlineKeyboardButton((_emoji_get('ui.name_da1257', '🔤') + " Name"), callback_data=_sort_cb("name")),
     ])
     kb.append([
         InlineKeyboardButton((_emoji_get('sources.search', '🔍') + " Search"), callback_data="admin:src:search"),
-        InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data="admin:src:view:%s:%d" % (view, page)),
+        InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data=_view_cb(page)),
         InlineKeyboardButton((_emoji_get('ui.registry_27dae2', '🗄️') + " Registry"), callback_data="admin:src:home"),
     ])
     kb.append(admin_export_row("sources", view, query=query))
@@ -622,6 +637,10 @@ async def show_duplicates(q, tg_id, focus_number=None):
         )])
     if not groups:
         lines.append(design.note("No duplicate source records were detected."))
+    kb.append(admin_export_row(
+        "sources", "duplicates",
+        query=("#%s" % focus_number) if focus_number is not None else None,
+    ))
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:sources", kb))
 
 

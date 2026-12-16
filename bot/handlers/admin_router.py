@@ -46,6 +46,19 @@ async def _allow(q, tg_id, *perms):
     return False
 
 
+async def _decode_filter(q, token):
+    """Decode an optional callback search token without silent fallback."""
+    from reports.admin_export import AdminExportError, decode_admin_query
+    try:
+        return decode_admin_query(token), True
+    except AdminExportError as exc:
+        await _screen(q, "\n".join([
+            design.category(design.GLYPH["bad"], "Filter Not Available"), "",
+            design.warning(str(exc)[:300]),
+        ]), back_to_admin_menu())
+        return None, False
+
+
 def _int(value, default=0):
     try:
         return int(value)
@@ -264,7 +277,14 @@ async def route_admin(q, context, tg_id, data):
             image = str(ref).startswith("IMG-")
             await reporting_ops.generate_export(q, tg_id, fmt, ref, image=image)
         elif action == "evidence":
-            await reporting_ops.evidence_gallery(q, tg_id, _int(arg, 1))
+            query_token = parts[4] if len(parts) > 4 else None
+            raw_query, ok = await _decode_filter(q, query_token)
+            if not ok:
+                return True
+            ev_query, ev_category = reporting_ops.parse_evidence_filter(raw_query)
+            await reporting_ops.evidence_gallery(
+                q, tg_id, _int(arg, 1), query=ev_query, category=ev_category,
+            )
         elif action == "evsearch":
             ud["admin_rep_mode"] = "evidence_search"
             await _screen(q, "\n".join([
@@ -457,7 +477,8 @@ async def route_admin(q, context, tg_id, data):
                 return True
             if sub == "search":
                 filter_key = arg or "all"
-                ud["admin_sys_mode"] = "audit:" + filter_key
+                range_key = parts[5] if len(parts) > 5 else "all"
+                ud["admin_sys_mode"] = "audit:%s:%s" % (filter_key, range_key)
                 await _screen(q, "\n".join([
                     design.admin_signature("Search Audit Logs")[0], design.ADMIN_RULE,
                     design.display("SEARCH AUDIT LOGS"), "",
@@ -466,7 +487,13 @@ async def route_admin(q, context, tg_id, data):
             else:
                 page = _int(parts[4], 1) if len(parts) > 4 else 1
                 range_key = parts[5] if len(parts) > 5 else "all"
-                await system_admin.audit_logs(q, tg_id, sub or "all", page, range_key=range_key)
+                query_token = parts[6] if len(parts) > 6 else None
+                query, ok = await _decode_filter(q, query_token)
+                if not ok:
+                    return True
+                await system_admin.audit_logs(
+                    q, tg_id, sub or "all", page, query=query, range_key=range_key,
+                )
             return True
         if action == "db":
             await system_admin.database_screen(q, tg_id)
@@ -606,13 +633,26 @@ async def route_admin(q, context, tg_id, data):
         if action == "home":
             await source_registry.dashboard(q, tg_id)
         elif action == "view":
-            await source_registry.show_view(q, tg_id, parts[3] if len(parts) > 3 else "all",
-                                            _int(parts[4], 1) if len(parts) > 4 else 1, context=context)
+            query_token = parts[5] if len(parts) > 5 else None
+            query, ok = await _decode_filter(q, query_token)
+            if not ok:
+                return True
+            await source_registry.show_view(
+                q, tg_id, parts[3] if len(parts) > 3 else "all",
+                _int(parts[4], 1) if len(parts) > 4 else 1,
+                context=context, query=query,
+            )
         elif action == "sort":
             view = parts[3] if len(parts) > 3 else "all"
             sort = parts[4] if len(parts) > 4 else "newest"
+            query_token = parts[5] if len(parts) > 5 else None
+            query, ok = await _decode_filter(q, query_token)
+            if not ok:
+                return True
             ud["admin_src_sort"] = sort
-            await source_registry.show_view(q, tg_id, view, 1, context=context, sort=sort)
+            await source_registry.show_view(
+                q, tg_id, view, 1, context=context, query=query, sort=sort,
+            )
         elif action == "detail":
             await source_registry.show_detail(q, tg_id, _int(parts[3], 0))
         elif action == "search":

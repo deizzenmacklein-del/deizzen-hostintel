@@ -110,7 +110,12 @@ async def metrics(range_key="all"):
             (where_scan + " AND") if where_scan else " WHERE"
         ) + " status='FAILED'", tuple(params_scan)),
         "active_users": await _one(db, "SELECT COUNT(DISTINCT user_telegram_id) c FROM scan_jobs" + where_scan, tuple(params_scan)),
-        "source_activity": await _one(db, "SELECT COUNT(*) c FROM registry_entries"),
+        "source_activity": await _one(
+            db,
+            "SELECT COUNT(*) c FROM registry_entries"
+            + (" WHERE first_discovered >= ?" if cutoff else ""),
+            tuple(params_scan),
+        ),
     }
 
 
@@ -286,48 +291,111 @@ async def user_analytics(q, tg_id, range_key="all"):
     ]))
 
 
-async def source_analytics(q, tg_id, range_key="all"):
+async def source_analytics_data(range_key="all"):
+    """Shared source analysis used by both the screen and its export."""
+    label, cutoff = _cutoff(range_key)
     db = await get_db()
-    total_sources = await _one(db, "SELECT COUNT(*) c FROM registry_entries")
-    verified = await _one(db, "SELECT COUNT(*) c FROM registry_entries WHERE verification_status='VERIFIED'")
-    unverified = await _one(db, "SELECT COUNT(*) c FROM registry_entries WHERE verification_status='UNVERIFIED'")
-    rejected = await _one(db, "SELECT COUNT(*) c FROM registry_entries WHERE verification_status='REJECTED' OR status='REJECTED'")
-    discovered = await _one(db, "SELECT COUNT(*) c FROM discovered_hosts")
-    discovered_unique = await _one(db, "SELECT COUNT(DISTINCT host) c FROM discovered_hosts")
-    imports = await _one(db, "SELECT COUNT(*) c FROM import_records")
-    import_items = await _one(db, "SELECT COUNT(*) c FROM import_items")
-    imports_ok = await _one(db, "SELECT COUNT(*) c FROM import_items WHERE validation_status='VALID'")
-    from bot.handlers.source_registry import source_stats
-    src = await source_stats()
+
+    def _where(column, extra=""):
+        clauses = []
+        params = []
+        if cutoff:
+            clauses.append("%s >= ?" % column)
+            params.append(cutoff)
+        if extra:
+            clauses.append(extra)
+        return ((" WHERE " + " AND ".join(clauses)) if clauses else "", tuple(params))
+
+    async def _count(table, column, extra=""):
+        where, params = _where(column, extra)
+        return await _one(db, "SELECT COUNT(*) c FROM %s%s" % (table, where), params)
+
+    import_where, import_params = _where("created_at")
+    total_sources = await _count("registry_entries", "first_discovered")
+    verified = await _count("registry_entries", "first_discovered", "verification_status='VERIFIED'")
+    unverified = await _count("registry_entries", "first_discovered", "verification_status='UNVERIFIED'")
+    rejected = await _count(
+        "registry_entries", "first_discovered",
+        "(verification_status='REJECTED' OR status='REJECTED')",
+    )
+    discovery_where, discovery_params = _where("discovered_at")
+    discovered = await _count("discovered_hosts", "discovered_at")
+    discovered_unique = await _one(
+        db,
+        "SELECT COUNT(DISTINCT host) c FROM discovered_hosts" + discovery_where,
+        discovery_params,
+    )
+    imports = await _count("import_records", "created_at")
+    import_items = await _one(
+        db, "SELECT COUNT(*) c FROM import_items" + import_where, import_params,
+    )
+    imports_ok = await _count("import_items", "created_at", "validation_status='VALID'")
+    import_dup = await _count("import_items", "created_at", "validation_status='DUPLICATE'")
+    if cutoff:
+        from bot.handlers.source_registry import (
+            detect_duplicates, dismissed_duplicate_pairs,
+        )
+        rows = await db.fetchall(
+            "SELECT * FROM registry_entries WHERE first_discovered >= ?", (cutoff,),
+        )
+        groups = detect_duplicates(
+            rows, dismissed_keys=await dismissed_duplicate_pairs(),
+        )
+        duplicates = len(groups)
+    else:
+        from bot.handlers.source_registry import source_stats
+        duplicates = (await source_stats())["duplicates"]
+    outcomes = await db.fetchall(
+        "SELECT classification, COUNT(*) c FROM discovered_hosts"
+        + discovery_where + " GROUP BY classification ORDER BY c DESC LIMIT 20",
+        discovery_params,
+    )
+    return {
+        "label": label, "range_key": range_key,
+        "total_sources": int(total_sources),
+        "verified": int(verified), "unverified": int(unverified),
+        "rejected": int(rejected), "duplicates": int(duplicates),
+        "discovered": int(discovered),
+        "discovered_unique": int(discovered_unique),
+        "imports": int(imports), "import_items": int(import_items),
+        "imports_ok": int(imports_ok),
+        "imports_rejected": int(import_items) - int(imports_ok) - int(import_dup),
+        "outcomes": [
+            [row.get("classification") or "UNKNOWN", int(row.get("c") or 0)]
+            for row in outcomes
+        ],
+    }
+
+
+async def source_analytics(q, tg_id, range_key="all"):
+    data = await source_analytics_data(range_key)
     lines = [
         design.admin_signature("Source & Discovery Analytics")[0], design.ADMIN_RULE,
         design.display("SOURCE & DISCOVERY ANALYTICS"), "",
-        design.field("Sources registered", total_sources),
-        design.field("Sources verified", verified),
-        design.field("Sources unverified", unverified),
-        design.field("Sources rejected", rejected),
-        design.field("Duplicate records", src["duplicates"]),
-        design.field("Discovery observations", discovered),
-        design.field("Unique discovered hosts", discovered_unique),
-        design.field("Imports", imports),
-        design.field("Import items", import_items),
-        design.field("Accepted import items", imports_ok),
-        design.field("Rejected import items", import_items - imports_ok - await _one(db, "SELECT COUNT(*) c FROM import_items WHERE validation_status='DUPLICATE'")),
+        design.field("Date range", data["label"]),
+        design.field("Sources registered", data["total_sources"]),
+        design.field("Sources verified", data["verified"]),
+        design.field("Sources unverified", data["unverified"]),
+        design.field("Sources rejected", data["rejected"]),
+        design.field("Duplicate records", data["duplicates"]),
+        design.field("Discovery observations", data["discovered"]),
+        design.field("Unique discovered hosts", data["discovered_unique"]),
+        design.field("Imports", data["imports"]),
+        design.field("Import items", data["import_items"]),
+        design.field("Accepted import items", data["imports_ok"]),
+        design.field("Rejected import items", data["imports_rejected"]),
         "",
         design.category((_emoji_get('ui.glyph_card_index_dividers_e82c39', '🗂️')), "Discovery Outcomes"),
     ]
-    outcomes = await db.fetchall(
-        "SELECT classification, COUNT(*) c FROM discovered_hosts GROUP BY classification ORDER BY c DESC LIMIT 20"
-    )
-    if outcomes:
-        for row in outcomes:
-            lines.append(design.bullet("%s: %s" % (row["classification"] or "UNKNOWN", row["c"])))
+    if data["outcomes"]:
+        for classification, count in data["outcomes"]:
+            lines.append(design.bullet("%s: %s" % (classification, count)))
     else:
         lines.append(design.note("No discovery outcomes stored."))
     await _screen(q, "\n".join(lines), feature_section_menu("reports", [
         ((_emoji_get('ui.report_archive_569898', '🗄️') + " Report Archive"), "admin:rep:archive:1"),
         ((_emoji_get('ui.analytics_dashboard_7e2b4d', '📊') + " Analytics Dashboard"), "admin:rep:home:%s" % range_key),
-        *admin_export_items("reports", "sources"),
+        *admin_export_items("reports", "sources", range_key=range_key),
     ]))
 
 
@@ -870,10 +938,47 @@ async def generate_export(q, tg_id, fmt, reference, image=False):
     return result["doc"], result["filename"]
 
 
+def evidence_filter_payload(query=None, category=None):
+    payload = {}
+    if query:
+        payload["query"] = str(query).strip()
+    if category:
+        payload["category"] = str(category).strip().upper()
+    return json.dumps(payload, sort_keys=True, separators=(",", ":")) if payload else None
+
+
+def parse_evidence_filter(raw):
+    if not raw:
+        return None, None
+    text = str(raw)
+    try:
+        parsed = json.loads(text)
+    except Exception:
+        return text, None
+    if isinstance(parsed, dict):
+        query = parsed.get("query")
+        category = parsed.get("category")
+        if query is not None or category is not None:
+            return (
+                str(query).strip() if query else None,
+                str(category).strip().upper() if category else None,
+            )
+    return text, None
+
+
 async def evidence_gallery(q, tg_id, page=1, query=None, category=None):
     rows, page, pages, total = await evidence_store.list_evidence(
         page=page, category=category, query=query,
     )
+    from reports.admin_export import encode_admin_query
+    filters = evidence_filter_payload(query=query, category=category)
+    filter_token = encode_admin_query(filters) if filters else None
+
+    def _evidence_cb(page_number):
+        callback = "admin:rep:evidence:%d" % page_number
+        if filter_token:
+            callback += ":%s" % filter_token
+        return callback
     stats = await evidence_store.evidence_stats()
     lines = [
         design.admin_signature("Image & Visual Evidence")[0], design.ADMIN_RULE,
@@ -908,15 +1013,16 @@ async def evidence_gallery(q, tg_id, page=1, query=None, category=None):
         lines.append(design.note("No image evidence records found."))
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:rep:evidence:%d" % (page - 1)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data=_evidence_cb(page - 1)))
     if page < pages:
-        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:rep:evidence:%d" % (page + 1)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data=_evidence_cb(page + 1)))
     if nav:
         kb.append(nav)
     kb.append([
         InlineKeyboardButton((_emoji_get('ui.search_evidence_c204a9', '🔍') + " Search Evidence"), callback_data="admin:rep:evsearch"),
-        InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data="admin:rep:evidence:1"),
+        InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data=_evidence_cb(page)),
     ])
+    kb.append(admin_export_row("reports", "evidence", query=filters))
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
 

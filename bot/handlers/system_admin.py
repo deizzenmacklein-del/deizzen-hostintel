@@ -1038,29 +1038,38 @@ async def audit_logs(q, tg_id, filter_key="all", page=1, query=None, range_key="
         )))
     if not rows:
         lines.append(design.note("No audit records match this view."))
+    from reports.admin_export import encode_admin_query
+    query_token = encode_admin_query(query) if query else None
+
+    def _audit_cb(cb_filter, cb_page, cb_range):
+        callback = "admin:sys:audit:%s:%d:%s" % (cb_filter, cb_page, cb_range)
+        if query_token:
+            callback += ":%s" % query_token
+        return callback
+
     filter_buttons = []
-    for key in ("all", "users", "admin", "security", "scan", "invoice", "backup"):
+    for key in ("all", "users", "admin", "security", "scan", "invoice", "backup", "settings"):
         filter_buttons.append(InlineKeyboardButton(
             ((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅') + " ") if key == filter_key else "") + key.title(),
-            callback_data="admin:sys:audit:%s:1" % key,
+            callback_data=_audit_cb(key, 1, range_key),
         ))
     kb.append(filter_buttons[:4])
     kb.append(filter_buttons[4:])
     kb.append([
-        InlineKeyboardButton(((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅') + " ") if range_key == "all" else "") + "All time", callback_data="admin:sys:audit:%s:1:%s" % (filter_key, "all")),
-        InlineKeyboardButton(((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅') + " ") if range_key == "7d" else "") + "7 days", callback_data="admin:sys:audit:%s:1:%s" % (filter_key, "7d")),
-        InlineKeyboardButton(((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅') + " ") if range_key == "30d" else "") + "30 days", callback_data="admin:sys:audit:%s:1:%s" % (filter_key, "30d")),
+        InlineKeyboardButton(((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅') + " ") if range_key == "all" else "") + "All time", callback_data=_audit_cb(filter_key, 1, "all")),
+        InlineKeyboardButton(((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅') + " ") if range_key == "7d" else "") + "7 days", callback_data=_audit_cb(filter_key, 1, "7d")),
+        InlineKeyboardButton(((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅') + " ") if range_key == "30d" else "") + "30 days", callback_data=_audit_cb(filter_key, 1, "30d")),
     ])
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:sys:audit:%s:%d:%s" % (filter_key, page - 1, range_key)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data=_audit_cb(filter_key, page - 1, range_key)))
     if page < pages:
-        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:sys:audit:%s:%d:%s" % (filter_key, page + 1, range_key)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data=_audit_cb(filter_key, page + 1, range_key)))
     if nav:
         kb.append(nav)
     kb.append([
-        InlineKeyboardButton((_emoji_get('ui.search_f8298a', '🔍') + " Search"), callback_data="admin:sys:audit:search:%s" % filter_key),
-        InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data="admin:sys:audit:%s:%d:%s" % (filter_key, page, range_key)),
+        InlineKeyboardButton((_emoji_get('ui.search_f8298a', '🔍') + " Search"), callback_data="admin:sys:audit:search:%s:%s" % (filter_key, range_key)),
+        InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data=_audit_cb(filter_key, page, range_key)),
     ])
     export_view = "events" if filter_key == "all" else filter_key
     kb.append(admin_export_row(
@@ -1798,7 +1807,9 @@ async def handle_text(update, context, text):
         if not await _permitted(tg_id, PERM_AUDIT_LOGS):
             await update.message.reply_text((_emoji_get('security.denied', '⛔') + " Audit log permission required."))
             return True
-        filter_key = mode.split(":", 1)[1]
-        await audit_logs(q, tg_id, filter_key, 1, query=text.strip())
+        parts = mode.split(":")
+        filter_key = parts[1] if len(parts) > 1 else "all"
+        range_key = parts[2] if len(parts) > 2 else "all"
+        await audit_logs(q, tg_id, filter_key, 1, query=text.strip(), range_key=range_key)
         return True
     return False

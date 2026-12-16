@@ -179,6 +179,7 @@ async def test_active_foreground_scan_is_never_interrupted():
 async def test_repeated_foreground_recovery_is_idempotent():
     db = await get_db()
     await _insert_scan(db, "FG-ONCE", result_json='{"keep": true}')
+    notifications_before = await db.fetchall("SELECT * FROM notifications")
     first = await recover_stale_foreground_scans(grace_seconds=0)
     second = await recover_stale_foreground_scans(grace_seconds=0)
     assert first == [("FG-ONCE", "INTERRUPTED")]
@@ -187,6 +188,8 @@ async def test_repeated_foreground_recovery_is_idempotent():
     assert len(rows) == 1
     assert rows[0]["status"] == "INTERRUPTED"
     assert json.loads(rows[0]["result_json"]) == {"keep": True}
+    notifications_after = await db.fetchall("SELECT * FROM notifications")
+    assert len(notifications_after) == len(notifications_before)
 
 
 @pytest.mark.asyncio

@@ -103,7 +103,7 @@ def decode_admin_query(token):
 SECTION_VIEWS = {
     "users": (
         "overview", "all", "pending", "approved", "rejected", "blocked",
-        "suspended", "admins", "permissions", "search",
+        "suspended", "admins", "permissions", "search", "activity",
     ),
     "sources": (
         "overview", "all", "domains", "hosts", "subdomains", "ipv4", "ipv6",
@@ -118,7 +118,7 @@ SECTION_VIEWS = {
     "reports": (
         "overview", "analytics", "scans", "users", "sources", "reports",
         "archive", "statistics", "report_history", "export_history",
-        "activity",
+        "activity", "evidence",
     ),
     "invoices": (
         "overview", "all", "draft", "unpaid", "partially_paid", "paid",
@@ -235,6 +235,10 @@ _COLUMNS = {
                       "subject", "created_at", "read_at"),
     "user_activity": ("id", "user_telegram_id", "activity_type", "detail",
                       "created_at"),
+    "evidence_records": ("evidence_id", "image_scan_id", "scan_reference",
+                         "owner_telegram_id", "target", "category", "filename",
+                         "mime_type", "size_bytes", "processing_status",
+                         "caption", "created_at", "updated_at"),
     "system_events": ("id", "category", "severity", "message", "created_at"),
     "bulk_operations": ("bulk_id", "user_telegram_id", "scan_type", "status",
                         "total", "accepted", "rejected", "queued", "running",
@@ -328,11 +332,19 @@ async def _users_view(view, query=None):
         columns, rows = await _fetch("administrators")
         return [("👑 Administrator Accounts", *_as_table(columns, rows))]
     if view == "permissions":
-        columns, rows = await _fetch("administrators")
+        columns, rows = await _fetch("administrators", "active=1")
         keep = [c for c in ("telegram_id", "is_primary_owner",
                             "is_backup_owner", "permissions", "role",
                             "active") if c in columns]
         return [("🔐 Permissions", *_as_table(keep, rows))]
+    if view == "activity":
+        clauses = []
+        params = []
+        if query:
+            clauses.append("CAST(user_telegram_id AS TEXT)=?")
+            params.append(str(query).strip())
+        columns, rows = await _fetch("user_activity", " AND ".join(clauses), tuple(params))
+        return [("📋 User Activity", *_as_table(columns, rows))]
     clauses = []
     params = []
     if view in state_map:
@@ -396,16 +408,27 @@ async def _sources_view(view, query=None):
         columns, rows = await _fetch("registry_history")
         return [("📜 Source History", *_as_table(columns, rows))]
     columns, rows = await _fetch("registry_entries")
+    duplicate_focus = None
+    if view == "duplicates" and query:
+        raw_query = str(query).strip()
+        if raw_query.startswith("#") and raw_query[1:].isdigit():
+            duplicate_focus = raw_query[1:]
     if view == "duplicates":
         from bot.handlers.source_registry import (
             detect_duplicates, dismissed_duplicate_pairs, filter_duplicate_rows,
         )
         dismissed = await dismissed_duplicate_pairs()
         groups = detect_duplicates(rows, dismissed_keys=dismissed)
+        if duplicate_focus is not None:
+            groups = {
+                key: group_rows for key, group_rows in groups.items()
+                if any(str(item.get("registry_number")) == duplicate_focus
+                       for item in group_rows)
+            }
         rows = filter_duplicate_rows(rows, groups)
     elif view not in ("overview", "all"):
         rows = [row for row in rows if _source_matches(row, view)]
-    if query:
+    if query and duplicate_focus is None:
         rows = [row for row in rows if _source_query_matches(row, query)]
     title = {
         "domains": "🌐 Domains", "hosts": "🔗 Hostnames and URLs",
@@ -534,10 +557,27 @@ async def collect_archive():
     }
 
 
-async def _reports_view(view, range_key="all"):
+async def _reports_view(view, range_key="all", query=None, category=None):
     range_key = str(range_key or "all").lower()
     if range_key not in REPORT_RANGES:
         range_key = "all"
+    if view == "evidence":
+        clauses = []
+        params = []
+        if category:
+            clauses.append("category=?")
+            params.append(str(category).strip().upper())
+        if query:
+            like = "%" + str(query).strip().lower() + "%"
+            clauses.append(
+                "(LOWER(COALESCE(target,'')) LIKE ? OR LOWER(COALESCE(filename,'')) LIKE ? "
+                "OR LOWER(COALESCE(evidence_id,'')) LIKE ? OR LOWER(COALESCE(image_scan_id,'')) LIKE ?)"
+            )
+            params += [like, like, like, like]
+        columns, rows = await _fetch(
+            "evidence_records", " AND ".join(clauses), tuple(params),
+        )
+        return [("🖼️ Image & Visual Evidence", *_as_table(columns, rows))]
     if view == "archive":
         data = await collect_archive()
         columns = ["report_id", "report_type", "reference", "target",
@@ -678,41 +718,26 @@ async def _reports_view(view, range_key="all"):
                    "completed", "reports"]
         return [("👥 User Activity Analytics · %s" % label, *_as_table(columns, out))]
     if view == "sources":
-        db = await get_db()
-        async def _count_one(sql, params=()):
-            row = await db.fetchone(sql, params)
-            return int((row or {}).get("c") or 0)
-        total_sources = await _count_one("SELECT COUNT(*) c FROM registry_entries")
-        verified = await _count_one("SELECT COUNT(*) c FROM registry_entries WHERE verification_status='VERIFIED'")
-        unverified = await _count_one("SELECT COUNT(*) c FROM registry_entries WHERE verification_status='UNVERIFIED'")
-        rejected = await _count_one("SELECT COUNT(*) c FROM registry_entries WHERE verification_status='REJECTED' OR status='REJECTED'")
-        discovered = await _count_one("SELECT COUNT(*) c FROM discovered_hosts")
-        discovered_unique = await _count_one("SELECT COUNT(DISTINCT host) c FROM discovered_hosts")
-        imports = await _count_one("SELECT COUNT(*) c FROM import_records")
-        import_items = await _count_one("SELECT COUNT(*) c FROM import_items")
-        imports_ok = await _count_one("SELECT COUNT(*) c FROM import_items WHERE validation_status='VALID'")
-        import_dup = await _count_one("SELECT COUNT(*) c FROM import_items WHERE validation_status='DUPLICATE'")
-        from bot.handlers.source_registry import source_stats
-        duplicates = (await source_stats())["duplicates"]
+        from bot.handlers.reporting_ops import source_analytics_data
+        data = await source_analytics_data(range_key)
         summary = [
-            ["Sources registered", total_sources], ["Sources verified", verified],
-            ["Sources unverified", unverified], ["Sources rejected", rejected],
-            ["Duplicate records", duplicates],
-            ["Discovery observations", discovered],
-            ["Unique discovered hosts", discovered_unique],
-            ["Imports", imports], ["Import items", import_items],
-            ["Accepted import items", imports_ok],
-            ["Rejected import items", import_items - imports_ok - import_dup],
+            ["Date range", data["label"]],
+            ["Sources registered", data["total_sources"]],
+            ["Sources verified", data["verified"]],
+            ["Sources unverified", data["unverified"]],
+            ["Sources rejected", data["rejected"]],
+            ["Duplicate records", data["duplicates"]],
+            ["Discovery observations", data["discovered"]],
+            ["Unique discovered hosts", data["discovered_unique"]],
+            ["Imports", data["imports"]],
+            ["Import items", data["import_items"]],
+            ["Accepted import items", data["imports_ok"]],
+            ["Rejected import items", data["imports_rejected"]],
         ]
-        outcomes = await db.fetchall(
-            "SELECT classification, COUNT(*) c FROM discovered_hosts "
-            "GROUP BY classification ORDER BY c DESC LIMIT 20"
-        )
         return [
             ("🛰️ Source & Discovery Analytics", ["Metric", "Value"], summary),
             ("🗂️ Discovery Outcomes", ["Classification", "Count"],
-             [[row.get("classification") or "UNKNOWN", int(row.get("c") or 0)]
-              for row in outcomes]),
+             [[row[0], row[1]] for row in data["outcomes"]]),
         ]
     if view == "scans":
         columns, rows = await _fetch("scan_jobs")
@@ -859,12 +884,18 @@ async def collect_admin_data(section, view, range_key="all", query=None):
         range_key = "all"
     if section == "audit" and range_key not in AUDIT_RANGES:
         range_key = "all"
+    category = None
+    if section == "reports" and view == "evidence" and query:
+        from bot.handlers.reporting_ops import parse_evidence_filter
+        query, category = parse_evidence_filter(query)
     if section == "users":
         sheets = await _users_view(view, query=query)
     elif section == "sources":
         sheets = await _sources_view(view, query=query)
     elif section == "reports":
-        sheets = await _reports_view(view, range_key=range_key)
+        sheets = await _reports_view(
+            view, range_key=range_key, query=query, category=category,
+        )
     elif section == "audit":
         sheets = await _audit_view(view, range_key=range_key, query=query)
     else:
@@ -877,6 +908,8 @@ async def collect_admin_data(section, view, range_key="all", query=None):
         overview.append(("Date range", range_key))
     if query:
         overview.append(("Search", str(query)))
+    if category:
+        overview.append(("Category", str(category)))
     overview.append(("Generated at", datetime.now(timezone.utc).isoformat()))
     overview.append(("Worksheets", len(sheets)))
     for title, headers, rows in sheets:
@@ -898,8 +931,15 @@ async def build_admin_export(section, view, fmt, owner=None, generated_at=None,
             ("Generated at", generated_at or datetime.now(timezone.utc).isoformat())]
     if str(section).lower() in ("audit", "reports"):
         meta.append(("Date range", str(range_key or "all")))
-    if query:
-        meta.append(("Search", str(query)))
+    meta_query = query
+    meta_category = None
+    if str(section).lower() == "reports" and str(view).lower() == "evidence" and query:
+        from bot.handlers.reporting_ops import parse_evidence_filter
+        meta_query, meta_category = parse_evidence_filter(query)
+    if meta_query:
+        meta.append(("Search", str(meta_query)))
+    if meta_category:
+        meta.append(("Category", str(meta_category)))
     coverage = next((item for item in sheets if item[0] == "ℹ️ Archive Coverage"), None)
     if coverage:
         for row in coverage[2]:

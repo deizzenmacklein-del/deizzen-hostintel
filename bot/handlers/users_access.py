@@ -818,6 +818,10 @@ async def show_activity(q, tg_id, target_id=None):
     await _screen(q, "\n".join(lines), feature_section_menu("users", [
         ((_emoji_get('status.pending', '🕒') + " Pending Requests"), "admin:ua:pending"),
         ((_emoji_get('users.all', '👥') + " All Registered Users"), "admin:ua:list:ALL:1"),
+        *admin_export_items(
+            "users", "activity",
+            query=str(target_id) if target_id else None,
+        ),
     ]))
 
 
