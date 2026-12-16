@@ -43,29 +43,55 @@ from notifications.centre import notify_discovery_completed
 logger = logging.getLogger(__name__)
 
 
+async def _notify_discovery(tg_id, job_id, target, status):
+    if not tg_id:
+        return
+    try:
+        from notifications.centre import notify_scan_lifecycle
+        await notify_scan_lifecycle(tg_id, job_id, "DISCOVERY", target, status)
+    except Exception as e:
+        logger.debug("discovery lifecycle notification skipped: %s", e)
+
+
 def _job_id():
     return new_scan_ref()
 
 
+def _is_ip_host(value):
+    try:
+        import ipaddress
+        ipaddress.ip_address(str(value or "").strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
 def _clean_target(value):
-    """Return a hostname for a domain-first submission, or None."""
+    """Return a normalised hostname or IP address, or None.
+
+    Subdomain Discovery accepts domains, supported URLs, IPv4 and IPv6.
+    An IP has no subdomain space; it is routed to the host/IP intelligence
+    workflow rather than being rejected as an invalid domain.
+    """
+    from intelligence.realtime import validate_target
+
     text = str(value or "").strip()
     if not text:
         return None
     if any(char.isspace() for char in text):
         return None
-    parsed = urlparse(text if "://" in text else "//" + text)
-    host = normalise_host(parsed.hostname or text)
-    if not host or "." not in host:
+    ok, host, _error = validate_target(text)
+    if not ok or not host:
         return None
-    # A literal IP address has no subdomain space.  The Host Scanner handles it.
     try:
         import ipaddress
-        ipaddress.ip_address(host.strip("[]"))
-        return None
+        return str(ipaddress.ip_address(host.strip("[]")))
     except ValueError:
         pass
-    return host
+    normalised = normalise_host(host)
+    if not normalised or "." not in normalised:
+        return None
+    return normalised
 
 
 def _start_url(host):
@@ -149,11 +175,13 @@ def _dashboard_menu(payload):
     ])
     rows.append([
         InlineKeyboardButton("📝 TXT", callback_data=f"dscan:{job_id}:export:txt"),
-        InlineKeyboardButton("🔄 New Discovery", callback_data="user:discovery"),
+        InlineKeyboardButton("📊 CSV", callback_data=f"dscan:{job_id}:export:csv"),
+        InlineKeyboardButton("📗 Excel", callback_data=f"dscan:{job_id}:export:xlsx"),
     ])
     rows.append([InlineKeyboardButton(
-        "🏠 Back to Main Dashboard", callback_data="user:menu",
+        "🔄 New Discovery", callback_data="user:discovery",
     )])
+    rows.append(_nav_row("user:usermenu"))
     return InlineKeyboardMarkup(rows)
 
 
@@ -195,16 +223,31 @@ def _category_menu(payload, category, page=1):
         ))
         if page < total_pages:
             nav.append(InlineKeyboardButton(
-                "Next ➡️", callback_data=f"dscan:{job_id}:cat:{category}:{page + 1}",
+                "➡️ Next", callback_data=f"dscan:{job_id}:cat:{category}:{page + 1}",
             ))
         buttons.append(nav)
-    buttons.append(_nav_row(f"dscan:{job_id}:menu"))
+    buttons.extend(_submenu_nav(f"dscan:{job_id}:menu"))
     return InlineKeyboardMarkup(buttons)
 
 
 def _nav_row(parent):
     from bot.keyboards.user_kb import nav_row
-    return nav_row(parent)
+    return nav_row(parent, include_back=True)
+
+
+def _submenu_nav(parent, section="user:usermenu"):
+    """Back, Back to Submenu, Back to Section and Main Dashboard."""
+    from bot.keyboards.user_kb import (
+        BACK_SECTION, BACK_SUBMENU, MAIN_DASHBOARD, back_row,
+    )
+    return [
+        back_row(),
+        [
+            InlineKeyboardButton(BACK_SUBMENU, callback_data=parent),
+            InlineKeyboardButton(BACK_SECTION, callback_data=section),
+        ],
+        [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
+    ]
 
 
 def _detail_menu(payload, number, category=None, page=1):
@@ -215,6 +258,9 @@ def _detail_menu(payload, number, category=None, page=1):
         back = f"dscan:{job_id}:cat:{category}:{page}"
     else:
         back = f"dscan:{job_id}:menu"
+    from bot.keyboards.user_kb import (
+        BACK_SECTION, BACK_SUBMENU, MAIN_DASHBOARD, back_row,
+    )
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(
             "🔍 Run Host Scan",
@@ -231,8 +277,19 @@ def _detail_menu(payload, number, category=None, page=1):
             InlineKeyboardButton(
                 "📝 TXT", callback_data=f"dscan:{job_id}:inspectexport:{number}:txt",
             ),
+            InlineKeyboardButton(
+                "📊 CSV", callback_data=f"dscan:{job_id}:inspectexport:{number}:csv",
+            ),
+            InlineKeyboardButton(
+                "📗 Excel", callback_data=f"dscan:{job_id}:inspectexport:{number}:xlsx",
+            ),
         ],
-        _nav_row(back),
+        back_row(),
+        [
+            InlineKeyboardButton(BACK_SUBMENU, callback_data=back),
+            InlineKeyboardButton(BACK_SECTION, callback_data=f"dscan:{job_id}:menu"),
+        ],
+        [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
     ])
 
 
@@ -275,10 +332,10 @@ def _menu(job_id, rows, page=1, payload=None):
         ))
         if page < total_pages:
             nav.append(InlineKeyboardButton(
-                "Next ➡️", callback_data=f"dscan:{job_id}:list:{page + 1}"
+                "➡️ Next", callback_data=f"dscan:{job_id}:list:{page + 1}"
             ))
         buttons.append(nav)
-    buttons.append(_nav_row(f"dscan:{job_id}:menu"))
+    buttons.extend(_submenu_nav(f"dscan:{job_id}:menu"))
     return InlineKeyboardMarkup(buttons)
 
 
@@ -286,11 +343,12 @@ def discovery_start_text():
     lines = [
         design.category(design.GLYPH["discovery"], "Subdomain Discovery"), "",
         design.note("Submit a domain or URL to discover its subdomains."),
-        design.field("Input", "domain or URL"),
+        design.field("Input", "domain, URL, IPv4 or IPv6 address"),
         design.note("The input is normalised to its hostname before discovery."),
         design.field("Examples", "example.co.ke · example.com"),
+        design.note("IPv4 and IPv6 are accepted. An IP has no subdomain space, so it runs the IP/host intelligence scanner instead."),
         "",
-        design.note("Send the domain as your next message."),
+        design.note("Send the domain or IP address as your next message."),
     ]
     return render("\n".join(lines))
 
@@ -358,9 +416,7 @@ def discovery_cancelled_markup():
         [InlineKeyboardButton(
             "🔄 Try Another Domain", callback_data="user:discovery",
         )],
-        [InlineKeyboardButton(
-            "🏠 Back to Main Dashboard", callback_data="user:menu",
-        )],
+        _nav_row("user:usermenu"),
     ])
 
 
@@ -377,6 +433,7 @@ async def _mark_discovery_cancelled(db, job_id, msg, host, overview=None, tg_id=
         {"status": "CANCELLED", "finished_at": now},
         "job_id=?", (job_id,),
     )
+    await _notify_discovery(tg_id, job_id, host, "CANCELLED")
     stored_overview = isinstance(overview, dict) and bool(overview.get("host"))
     if stored_overview:
         payload = {
@@ -531,22 +588,50 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
         return
     host = _clean_target(target)
     message = update.effective_message
+    message = update.effective_message
     if not host:
         await message.reply_text(
             render("\n".join([
                 design.category(design.GLYPH["warning"], "Invalid Discovery Target"), "",
                 design.field("Input", discovery_view.safe_text(str(target)[:120])),
-                design.warning("Enter a domain or hostname, not an IP address or a path."),
+                design.warning("Enter a valid domain, hostname, URL, IPv4 or IPv6 address."),
             ])),
             parse_mode="HTML",
             reply_markup=discovery_start_markup(),
         )
         return
+    if _is_ip_host(host):
+        # An IP address has no DNS subdomain space.  Do not discard it: run
+        # the shared host/IP intelligence workflow and explain the limit.
+        original = str(target or host).strip()
+        await message.reply_text(
+            render("\n".join([
+                design.category("🌍", "IP Address Target"), "",
+                design.field("Original input", original),
+                design.field("Target", host),
+                design.note(
+                    "DNS-based subdomain enumeration is not applicable to a literal IP address."
+                ),
+                design.note(
+                    "Running the IP/host intelligence scanner for the available results."
+                ),
+            ])),
+            parse_mode="HTML",
+        )
+        from bot.handlers.scan_run import run_single_scan
+        logger.info("discovery IP handoff tg=%s ip=%s", tg_id, host)
+        scan = await run_single_scan(
+            update, context, original, "auto", [],
+        )
+        if isinstance(scan, dict):
+            scan["original_target"] = original
+            scan["ip_target"] = True
+        return scan
     username = getattr(update.effective_user, "username", None)
     job_id = job_id or _job_id()
     db = await get_db()
     await db.insert("discovery_sessions", {
-        "session_id": job_id, "user_telegram_id": tg_id, "target": target,
+        "session_id": job_id, "user_telegram_id": tg_id, "target": host,
         "depth": Config.DISCOVERY_DEPTH, "status": "RUNNING", "created_at": now_iso(),
     })
     await db.insert("scan_jobs", {
@@ -622,6 +707,7 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
                  "error": error_text[:500]},
                 "job_id=?", (job_id,),
             )
+            await _notify_discovery(tg_id, job_id, host, "FAILED")
             try:
                 await msg.edit_text(
                     render("\n".join([
@@ -858,6 +944,8 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
              "result_summary": discovery_view.dashboard(payload)[:500]},
             "job_id=?", (job_id,),
         )
+        if cancelled:
+            await _notify_discovery(tg_id, job_id, host, "CANCELLED")
         if not cancelled:
             try:
                 await notify_discovery_completed(
@@ -934,6 +1022,7 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
             {"status": "FAILED", "finished_at": now_iso(), "error": str(e)[:500]},
             "job_id=?", (job_id,),
         )
+        await _notify_discovery(tg_id, job_id, host, "FAILED")
         await msg.edit_text(
             render("\n".join([
                 design.category(design.GLYPH["bad"], "Discovery Failed"), "",
@@ -957,7 +1046,7 @@ async def _reply(q, text, markup=None):
 
 
 def _back_markup(job_id):
-    return InlineKeyboardMarkup([_nav_row(f"dscan:{job_id}:menu")])
+    return InlineKeyboardMarkup(_submenu_nav(f"dscan:{job_id}:menu"))
 
 
 def _batch_markup(job_id):
@@ -965,8 +1054,10 @@ def _batch_markup(job_id):
         [
             InlineKeyboardButton("📄 PDF", callback_data=f"dscan:{job_id}:batchexport:pdf"),
             InlineKeyboardButton("📝 TXT", callback_data=f"dscan:{job_id}:batchexport:txt"),
+            InlineKeyboardButton("📊 CSV", callback_data=f"dscan:{job_id}:batchexport:csv"),
+            InlineKeyboardButton("📗 Excel", callback_data=f"dscan:{job_id}:batchexport:xlsx"),
         ],
-        _nav_row(f"dscan:{job_id}:menu"),
+        *_submenu_nav(f"dscan:{job_id}:menu"),
     ])
 
 
@@ -988,7 +1079,7 @@ def _intel_menu(job_id):
             InlineKeyboardButton("🗂️ History", callback_data=f"dscan:{job_id}:intel:history"),
         ],
         [InlineKeyboardButton("📄 Full Report", callback_data=f"dscan:{job_id}:preview")],
-        _nav_row(f"dscan:{job_id}:menu"),
+        *_submenu_nav(f"dscan:{job_id}:menu"),
     ])
 
 
@@ -1285,12 +1376,13 @@ async def handle_discovery_callback(q, context, tg_id, data):
                 f"dscan:{job_id}:inspect:{number}:{category or ''}:{page_number}"
             )
             if action == "inspectexport":
-                from reports.pdf_report import discovery_pdf
-                from reports.reports import txt_bytes
-                fmt = arg2 if arg2 in ("pdf", "txt") else "txt"
-                doc = (
-                    discovery_pdf(payload, report) if fmt == "pdf"
-                    else txt_bytes(report)
+                from bot.report_export import build_discovery_export
+                from bot.user_identity import get_user_identity
+                fmt = arg2 if arg2 in ("pdf", "txt", "csv", "xlsx") else "txt"
+                identity = await get_user_identity(owner if owner is not None else tg_id)
+                doc, _filename = await build_discovery_export(
+                    payload, fmt, owner=identity, text=report,
+                    candidate_number=number,
                 )
                 host = str(match.get("host") or "candidate").replace("/", "_")
                 await q.message.reply_document(
@@ -1305,8 +1397,14 @@ async def handle_discovery_callback(q, context, tg_id, data):
                     InlineKeyboardButton(
                         "📝 TXT", callback_data=f"dscan:{job_id}:inspectexport:{number}:txt",
                     ),
+                    InlineKeyboardButton(
+                        "📊 CSV", callback_data=f"dscan:{job_id}:inspectexport:{number}:csv",
+                    ),
+                    InlineKeyboardButton(
+                        "📗 Excel", callback_data=f"dscan:{job_id}:inspectexport:{number}:xlsx",
+                    ),
                 ],
-                _nav_row(back),
+                *_submenu_nav(back, section=f"dscan:{job_id}:menu"),
             ])
             await _screen(q, report, markup)
             return
@@ -1466,8 +1564,10 @@ async def handle_discovery_callback(q, context, tg_id, data):
             [
                 InlineKeyboardButton("📥 PDF", callback_data=f"dscan:{job_id}:export:pdf"),
                 InlineKeyboardButton("📝 TXT", callback_data=f"dscan:{job_id}:export:txt"),
+                InlineKeyboardButton("📊 CSV", callback_data=f"dscan:{job_id}:export:csv"),
+                InlineKeyboardButton("📗 Excel", callback_data=f"dscan:{job_id}:export:xlsx"),
             ],
-            _nav_row(f"dscan:{job_id}:menu"),
+            *_submenu_nav(f"dscan:{job_id}:menu"),
         ])
         await _screen(q, text, markup)
         return
@@ -1484,27 +1584,27 @@ async def handle_discovery_callback(q, context, tg_id, data):
         if action == "batch":
             await _send_batch_report(q, payload, batch)
             return
-        from reports.pdf_report import discovery_pdf
-        from reports.reports import txt_bytes
+        from bot.report_export import build_discovery_export
+        from bot.user_identity import get_user_identity
         scans = await _stored_batch_scans(batch)
         text = discovery_view.inspection_report(payload, batch, scans)
-        fmt = arg if arg in ("pdf", "txt") else "txt"
-        if fmt == "pdf":
-            doc = discovery_pdf(payload, text)
-        else:
-            doc = txt_bytes(text)
+        fmt = arg if arg in ("pdf", "txt", "csv", "xlsx") else "txt"
+        identity = await get_user_identity(owner if owner is not None else tg_id)
+        doc, _filename = await build_discovery_export(
+            payload, fmt, owner=identity, text=text, batch=batch, scans=scans,
+        )
         await q.message.reply_document(document=doc, filename=f"{job_id}-inspection.{fmt}")
         return
 
     if action == "export":
-        from reports.reports import txt_bytes
-        from reports.pdf_report import discovery_pdf
+        from bot.report_export import build_discovery_export
+        from bot.user_identity import get_user_identity
         text = discovery_view.full_report(payload)
-        fmt = arg if arg in ("pdf", "txt") else "txt"
-        if fmt == "pdf":
-            doc = discovery_pdf(payload, text)
-        else:
-            doc = txt_bytes(text)
+        fmt = arg if arg in ("pdf", "txt", "csv", "xlsx") else "txt"
+        identity = await get_user_identity(owner if owner is not None else tg_id)
+        doc, _filename = await build_discovery_export(
+            payload, fmt, owner=identity, text=text,
+        )
         await q.message.reply_document(document=doc, filename=f"{job_id}.{fmt}")
         return
 

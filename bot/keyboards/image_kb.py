@@ -1,7 +1,9 @@
 """Inline keyboards for the Image Scanner."""
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-from bot.keyboards.user_kb import MAIN_DASHBOARD, nav_row
+from bot.keyboards.user_kb import (
+    BACK, BACK_SECTION, BACK_SUBMENU, MAIN_DASHBOARD, back_row, nav_row, nav_rows,
+)
 
 
 def image_menu_kb():
@@ -26,12 +28,12 @@ def image_menu_kb():
             InlineKeyboardButton("⚙️ Scanner Settings", callback_data="image:settings"),
             InlineKeyboardButton("❌ Cancel Current Scan", callback_data="image:cancel"),
         ],
-        [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
+        nav_row("user:usermenu", include_back=True),
     ])
 
 
 def image_upload_kb():
-    return InlineKeyboardMarkup([nav_row("user:image")])
+    return InlineKeyboardMarkup([nav_row("user:image", include_back=True)])
 
 
 def image_processing_kb(scan_id):
@@ -45,7 +47,7 @@ def image_processing_kb(scan_id):
 def image_cancelled_kb():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("🖼️ Upload Another", callback_data="image:upload")],
-        [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
+        nav_row("user:image", include_back=True),
     ])
 
 
@@ -82,13 +84,19 @@ def image_result_kb(scan):
             InlineKeyboardButton(
                 "📝 TXT", callback_data="image:export:%s:txt" % scan_id,
             ),
+            InlineKeyboardButton(
+                "📊 CSV", callback_data="image:export:%s:csv" % scan_id,
+            ),
+            InlineKeyboardButton(
+                "📗 Excel", callback_data="image:export:%s:xlsx" % scan_id,
+            ),
         ])
     else:
         rows.append([InlineKeyboardButton(
             "🖼️ Upload Another", callback_data="image:upload",
         )])
     rows.append([InlineKeyboardButton("📜 Image Scan History", callback_data="image:history")])
-    rows.append(nav_row("user:image"))
+    rows.append(nav_row("user:image", include_back=True))
     return InlineKeyboardMarkup(rows)
 
 
@@ -130,7 +138,7 @@ def image_targets_kb(scan, page=1, per_page=8):
         ))
         if page < total:
             nav.append(InlineKeyboardButton(
-                "Next ➡️", callback_data="image:targets:%s:%d" % (scan_id, page + 1),
+                "➡️ Next", callback_data="image:targets:%s:%d" % (scan_id, page + 1),
             ))
         rows.append(nav)
     if targets:
@@ -156,7 +164,10 @@ def image_targets_kb(scan, page=1, per_page=8):
         rows.append([InlineKeyboardButton(
             "🔎 Discover Subdomains", callback_data="image:roots:%s" % scan_id,
         )])
-    rows.append(nav_row("image:open:%s" % scan_id))
+    rows.extend(nav_rows(
+        "image:open:%s" % scan_id, BACK_SUBMENU, include_back=True,
+        section_callback="user:image",
+    ))
     return InlineKeyboardMarkup(rows)
 
 
@@ -178,7 +189,10 @@ def image_target_kb(scan, item):
             "🔎 Discover %s" % str(item.get("root_domain"))[:26],
             callback_data="image:discoverone:%s:%s" % (scan_id, number),
         )])
-    rows.append(nav_row("image:targets:%s:1" % scan_id))
+    rows.extend(nav_rows(
+        "image:targets:%s:1" % scan_id, BACK_SUBMENU, include_back=True,
+        section_callback="user:image",
+    ))
     return InlineKeyboardMarkup(rows)
 
 
@@ -199,7 +213,10 @@ def image_roots_kb(scan, selected_roots):
             "🔎 Discover Selected (%d)" % len([r for r in roots if r in selected_roots]),
             callback_data="image:discover:%s" % scan_id,
         )])
-    rows.append(nav_row("image:open:%s" % scan_id))
+    rows.extend(nav_rows(
+        "image:open:%s" % scan_id, BACK_SUBMENU, include_back=True,
+        section_callback="user:image",
+    ))
     return InlineKeyboardMarkup(rows)
 
 
@@ -211,9 +228,13 @@ def image_reports_kb(scan_id):
         [
             InlineKeyboardButton("📕 PDF", callback_data="image:export:%s:pdf" % scan_id),
             InlineKeyboardButton("📝 TXT", callback_data="image:export:%s:txt" % scan_id),
+            InlineKeyboardButton("📊 CSV", callback_data="image:export:%s:csv" % scan_id),
+            InlineKeyboardButton("📗 Excel", callback_data="image:export:%s:xlsx" % scan_id),
         ],
-        nav_row("image:open:%s" % scan_id),
-    ])
+    ] + nav_rows(
+        "image:open:%s" % scan_id, BACK_SUBMENU, include_back=True,
+        section_callback="user:image",
+    ))
 
 
 def image_results_kb(scan):
@@ -230,7 +251,10 @@ def image_results_kb(scan):
     rows.append([InlineKeyboardButton(
         "🎯 Extracted Targets", callback_data="image:targets:%s:1" % scan_id,
     )])
-    rows.append(nav_row("image:open:%s" % scan_id))
+    rows.extend(nav_rows(
+        "image:open:%s" % scan_id, BACK_SUBMENU, include_back=True,
+        section_callback="user:image",
+    ))
     return InlineKeyboardMarkup(rows)
 
 
@@ -238,13 +262,14 @@ def image_history_kb(rows, page, pages):
     buttons = []
     for row in rows:
         roots = row.get("root_domains") or []
-        suffix = ""
+        name = str(row.get("filename") or row.get("image_scan_id") or "image")
         if roots:
-            suffix = " · %s" % roots[0]
-            if len(roots) > 1:
-                suffix += " +%d" % (len(roots) - 1)
+            domain = roots[0] + (" +%d more" % (len(roots) - 1) if len(roots) > 1 else "")
+            label = "🖼️ %s (%s)" % (name, domain)
+        else:
+            label = "🖼️ %s" % name
         buttons.append([InlineKeyboardButton(
-            "🖼️ %s%s" % (row.get("image_scan_id"), suffix[:34]),
+            label[:60],
             callback_data="image:open:%s" % row.get("image_scan_id"),
         )])
     if pages > 1:
@@ -258,18 +283,18 @@ def image_history_kb(rows, page, pages):
         ))
         if page < pages:
             nav.append(InlineKeyboardButton(
-                "Next ➡️", callback_data="image:history:page:%d" % (page + 1),
+                "➡️ Next", callback_data="image:history:page:%d" % (page + 1),
             ))
         buttons.append(nav)
-    buttons.append(nav_row("user:image"))
+    buttons.append(nav_row("user:image", include_back=True))
     return InlineKeyboardMarkup(buttons)
 
 
 def image_settings_kb(settings):
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(
-            "Address-bar pass: %s" % ("ON" if settings.get("top_region") else "OFF"),
+            "🌐 Address-bar pass: %s" % ("ON" if settings.get("top_region") else "OFF"),
             callback_data="image:setting:topregion",
         )],
-        nav_row("user:image"),
+        nav_row("user:image", include_back=True),
     ])

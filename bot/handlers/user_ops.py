@@ -4,6 +4,7 @@ from bot.middleware.auth_middleware import check_user_access
 from bot.ui import design
 from bot.ui.formatting import render, render_pages
 from bot.ui.replies import denied, failed, usage
+from bot.keyboards.user_kb import back_to_user_menu
 from config.settings import Config
 from database.db import get_db
 from intelligence.realtime import DATA_HISTORICAL
@@ -70,8 +71,13 @@ async def fetch_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         lines.append(design.field("HTTPS URLs", len(extracted.get("absolute_https", []))))
         lines.append(design.field("HTTP URLs", len(extracted.get("absolute_http", []))))
         lines.extend(design.footer())
-        for page in render_pages("\n".join(lines)):
-            await update.message.reply_text(page, parse_mode="HTML")
+        pages = render_pages("\n".join(lines))
+        for index, page in enumerate(pages):
+            last = index == len(pages) - 1
+            await update.message.reply_text(
+                page, parse_mode="HTML",
+                reply_markup=back_to_user_menu() if last else None,
+            )
     except Exception as e:
         await failed(update, "Fetch Failed", e)
 
@@ -83,7 +89,10 @@ async def compare_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     args = context.args or []
     if len(args) < 2:
-        await update.message.reply_text("Usage: /compare <scan_ref_1> <scan_ref_2>")
+        await update.message.reply_text(
+            "Usage: /compare <scan_ref_1> <scan_ref_2>",
+            reply_markup=back_to_user_menu(),
+        )
         return
     j1, j2 = args[0], args[1]
     db = await get_db()
@@ -138,5 +147,10 @@ async def compare_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             lines.append(f"Ports closed: {port_changes.get('closed')}")
             lines.append(f"Services changed: {port_changes.get('services_changed')}")
     body = "\n".join(design.signature("Scan Comparison", meta=f"{j1} vs {j2}")) + "\n\n" + "\n".join(lines)
-    for page in render_pages(body):
-        await update.message.reply_text(page, parse_mode="HTML")
+    pages = render_pages(body)
+    for index, page in enumerate(pages):
+        last = index == len(pages) - 1
+        await update.message.reply_text(
+            page, parse_mode="HTML",
+            reply_markup=back_to_user_menu() if last else None,
+        )

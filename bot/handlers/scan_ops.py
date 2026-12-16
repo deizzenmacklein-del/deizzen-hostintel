@@ -9,6 +9,7 @@ from database.db import get_db, now_iso
 from scanner.sni_analyzer.sni_analyzer import analyze_sni, format_sni_report
 from bot.scan_cache import store_scan
 from bot.keyboards.scan_nav_kb import scan_result_menu
+from bot.keyboards.user_kb import back_to_user_menu
 from bot.ui import design
 from bot.ui.formatting import render, render_pages
 from bot.ui.replies import denied, usage
@@ -78,6 +79,11 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "scanned_at": now_iso(),
         })
         await db.update("scan_jobs", {"status": "COMPLETED", "finished_at": now_iso(), "result_summary": report[:500]}, "job_id=?", (job_id,))
+        try:
+            from notifications.centre import notify_scan_lifecycle
+            await notify_scan_lifecycle(tg_id, job_id, "SNI_SCAN", target, "COMPLETED")
+        except Exception:
+            pass
         store_scan(job_id, "SNI_SCAN", r, report, summary=None, user_id=tg_id)
         try:
             import json as _json
@@ -103,6 +109,11 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         logger.exception("sni failed")
         await db.update("scan_jobs", {"status": "FAILED", "finished_at": now_iso(), "error": str(e)}, "job_id=?", (job_id,))
+        try:
+            from notifications.centre import notify_scan_lifecycle
+            await notify_scan_lifecycle(tg_id, job_id, "SNI_SCAN", target, "FAILED")
+        except Exception:
+            pass
         await msg.edit_text(
             render("\n".join([
                 design.category(design.GLYPH["bad"], "SNI Analysis Failed"), "",
@@ -110,4 +121,5 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 design.warning(str(e)[:300]),
             ])),
             parse_mode="HTML",
+            reply_markup=back_to_user_menu(),
         )

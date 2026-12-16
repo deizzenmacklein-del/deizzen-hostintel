@@ -100,7 +100,7 @@ async def run_bulk_scan(update, context, targets, mode, cats):
                         design.field("Targets not scanned", remaining),
                         design.note("The cancelled scan stopped the whole batch."),
                     ])),
-                    parse_mode="HTML",
+                    parse_mode="HTML", reply_markup=back_to_user_menu(),
                 )
             break
 

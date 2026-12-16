@@ -25,6 +25,17 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from reports.branding import (
+    BRAND,
+    CONTACT_PHONE,
+    POWERED_BY,
+    PREPARED_BY,
+    TELEGRAM_USERNAME,
+    WHATSAPP,
+    WHATSAPP_USERNAME,
+    owner_label,
+)
+
 FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 EMOJI_FONT = "NotoEmoji"
 
@@ -211,10 +222,18 @@ def _header(canvas, doc):
     canvas.setStrokeColor(BORDER)
     canvas.setLineWidth(0.6)
     canvas.line(MARGIN, 38, PAGE_W - MARGIN, 38)
-    _draw_rich(canvas, MARGIN, 26, "⚡ POWERED BY DEIZZEN 001", "Helvetica", 7.6, GRAY)
-    canvas.setFont("Helvetica", 7.6)
+    _draw_rich(canvas, MARGIN, 27, "⚡ POWERED BY DEIZZEN 001", "Helvetica", 7.6, GRAY)
+    canvas.setFont("Helvetica", 7.2)
     canvas.setFillColor(GRAY)
-    canvas.drawRightString(PAGE_W - MARGIN, 26, f"Page {doc.page}")
+    canvas.drawString(
+        MARGIN, 17,
+        _clean(
+            "Prepared by: %s  |  Contact phone: %s  |  Telegram: %s  |  WhatsApp: %s (%s)"
+            % (PREPARED_BY, CONTACT_PHONE, TELEGRAM_USERNAME, WHATSAPP, WHATSAPP_USERNAME)
+        ),
+    )
+    canvas.setFont("Helvetica", 7.6)
+    canvas.drawRightString(PAGE_W - MARGIN, 27, f"Page {doc.page}")
     canvas.restoreState()
 
 
@@ -338,7 +357,23 @@ def _state(scan):
     return "DEAD"
 
 
-def _story(scan, styles):
+def _report_information(scan, styles, owner=None, scan_type=None,
+                        reference=None):
+    """Document identity, branding and the real report owner."""
+    rows = [
+        ("Brand", BRAND),
+        ("Prepared by", PREPARED_BY),
+        ("Report owner", owner_label(owner) if owner is not None else "Account not available"),
+        ("Scan type", scan_type or (scan or {}).get("scan_type") or "Host Scanner"),
+        ("Reference", reference or (scan or {}).get("job_id") or "-"),
+        ("Contact phone", CONTACT_PHONE),
+        ("Telegram", TELEGRAM_USERNAME),
+        ("WhatsApp", "%s (%s)" % (WHATSAPP, WHATSAPP_USERNAME)),
+    ]
+    return _section("📄 REPORT INFORMATION", rows, TEAL, styles)
+
+
+def _story(scan, styles, owner=None, scan_type=None, reference=None):
     """Build the PDF from the same sections as the Telegram Full Report.
 
     The PDF never re-implements report wording: it renders the shared field
@@ -348,6 +383,9 @@ def _story(scan, styles):
 
     scan = scan or {}
     story = []
+    story.extend(_report_information(
+        scan, styles, owner=owner, scan_type=scan_type, reference=reference,
+    ))
     story.extend(_stats(scan, styles))
     sections = [item for item in section_definitions(scan, full=True) if item["available"]]
     for index, section in enumerate(sections, start=1):
@@ -379,11 +417,12 @@ def _story(scan, styles):
     story.append(Spacer(1, 4))
     story.append(Paragraph(_rich("👑 Project Owner: Deizzen"), styles["note"]))
     story.append(Paragraph(_rich("🛠️ Developed by: Team Deizzen"), styles["note"]))
-    story.append(Paragraph(_rich("⚡ POWERED BY DEIZZEN 001"), styles["note"]))
+    story.append(Paragraph(_rich(POWERED_BY), styles["note"]))
     return story
 
 
-def host_scan_pdf(scan, job_id=None, title="DEIZZEN HOSTINTEL"):
+def host_scan_pdf(scan, job_id=None, title="DEIZZEN HOSTINTEL", owner=None,
+                  scan_type="Host Scanner"):
     """Build the host intelligence PDF and return the bytes."""
     _register_font()
     styles = _styles()
@@ -413,7 +452,8 @@ def host_scan_pdf(scan, job_id=None, title="DEIZZEN HOSTINTEL"):
         id="body", leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0,
     )
     doc.addPageTemplates([PageTemplate(id="main", frames=[frame], onPage=_header)])
-    doc.build(_story(scan, styles))
+    doc.build(_story(scan, styles, owner=owner, scan_type=scan_type,
+                     reference=job_id))
     return buf.getvalue()
 
 
@@ -441,7 +481,8 @@ def _text_story(text, styles):
     return story
 
 
-def text_report_pdf(title, text, target="-", reference=None):
+def text_report_pdf(title, text, target="-", reference=None, owner=None,
+                    scan_type=None):
     """Build an emoji-capable PDF from a composed report."""
     _register_font()
     styles = _styles()
@@ -470,16 +511,21 @@ def text_report_pdf(title, text, target="-", reference=None):
         id="body", leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0,
     )
     doc.addPageTemplates([PageTemplate(id="main", frames=[frame], onPage=_header)])
-    story = _text_story(text, styles)
+    story = []
+    story.extend(_report_information(
+        {"job_id": reference}, styles, owner=owner,
+        scan_type=scan_type or title, reference=reference,
+    ))
+    story.extend(_text_story(text, styles))
     story.append(Spacer(1, 8))
     story.append(Paragraph(_rich("👑 Project Owner: Deizzen"), styles["note"]))
     story.append(Paragraph(_rich("🛠️ Developed by: Team Deizzen"), styles["note"]))
-    story.append(Paragraph(_rich("⚡ POWERED BY DEIZZEN 001"), styles["note"]))
+    story.append(Paragraph(_rich(POWERED_BY), styles["note"]))
     doc.build(story)
     return buf.getvalue()
 
 
-def discovery_pdf(payload, text=None):
+def discovery_pdf(payload, text=None, owner=None):
     """Build the discovery report PDF with the same emoji font as host scans."""
     from bot.ui.discovery_view import full_report
 
@@ -489,5 +535,6 @@ def discovery_pdf(payload, text=None):
     text = text or full_report(payload)
     return text_report_pdf(
         "SUBDOMAIN DISCOVERY REPORT", text,
-        target=target, reference=payload.get("job_id"),
+        target=target, reference=payload.get("job_id"), owner=owner,
+        scan_type="Subdomain Discovery",
     )

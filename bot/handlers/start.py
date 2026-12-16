@@ -109,10 +109,75 @@ def _admin_username_display(admin_username=None):
     return "—"
 
 
-def panel_text(admin, admin_username=None, contact_link=None):
+async def dashboard_identity(tg_id):
+    """The visible user identity and personal activity counts."""
+    identity = {"telegram_id": tg_id, "username": None, "state": None}
+    stats = {"host_scans": 0, "reports": 0, "discoveries": 0, "image_scans": 0}
+    if not tg_id:
+        return identity, stats
+    try:
+        from database.db import get_db
+        db = await get_db()
+        user = await db.fetchone(
+            "SELECT telegram_id, username, display_name, state FROM users "
+            "WHERE telegram_id=?", (tg_id,),
+        )
+        if user:
+            identity.update(user)
+
+        async def _count(sql, params):
+            row = await db.fetchone(sql, params)
+            return int((row or {}).get("c") or 0)
+
+        stats["host_scans"] = await _count(
+            "SELECT COUNT(*) c FROM scan_jobs WHERE user_telegram_id=? "
+            "AND scan_type<>'DISCOVERY'", (tg_id,),
+        )
+        stats["discoveries"] = await _count(
+            "SELECT COUNT(*) c FROM scan_jobs WHERE user_telegram_id=? "
+            "AND scan_type='DISCOVERY'", (tg_id,),
+        )
+        stats["image_scans"] = await _count(
+            "SELECT COUNT(*) c FROM image_scans WHERE user_telegram_id=?", (tg_id,),
+        )
+        stats["reports"] = await _count(
+            "SELECT COUNT(*) c FROM scan_jobs WHERE user_telegram_id=? "
+            "AND status IN ('COMPLETED','PARTIAL')", (tg_id,),
+        ) + await _count(
+            "SELECT COUNT(*) c FROM image_scans WHERE user_telegram_id=? "
+            "AND status IN ('COMPLETED','PARTIAL')", (tg_id,),
+        )
+    except Exception as e:
+        logger.debug("dashboard identity lookup skipped: %s", e)
+    return identity, stats
+
+
+def _identity_lines(identity, stats):
+    lines = []
+    if identity:
+        username = str(identity.get("username") or "").strip()
+        if username and not username.startswith("@"):
+            username = "@" + username
+        lines.append(design.field("Telegram ID", identity.get("telegram_id") or "-"))
+        if username:
+            lines.append(design.field("Username", username))
+        if identity.get("state"):
+            lines.append(design.field("Account state", identity.get("state")))
+    if stats:
+        lines.append(design.field(
+            "Activity", "🖥️ %d scans · 🔎 %d discoveries · 🖼️ %d image scans · 📄 %d reports" % (
+                stats.get("host_scans", 0), stats.get("discoveries", 0),
+                stats.get("image_scans", 0), stats.get("reports", 0),
+            ),
+        ))
+    return lines
+
+
+def panel_text(admin, admin_username=None, contact_link=None,
+               user_identity=None, stats=None):
     if admin:
         lines = [
-            "👑 ADMIN CONTROL CENTER",
+            "👑 ADMIN PANEL · DEIZZEN HOSTINTEL\n👑 ADMIN CONTROL CENTER",
             design.RULE,
             design.OWNER_LINE,
             design.DEV_LINE,
@@ -122,11 +187,12 @@ def panel_text(admin, admin_username=None, contact_link=None):
             "",
             "👤 Admin: " + _admin_username_display(admin_username),
         ]
+        lines.extend(_identity_lines(user_identity, stats))
         if contact_link:
             lines.append("📩 Contact → " + contact_link)
         return render("\n".join(lines))
     lines = [
-        "👥 DEIZZEN HOSTINTEL · USER ACCESS",
+        "👤 USER PANEL · DEIZZEN HOSTINTEL · USER ACCESS",
         design.RULE,
         design.OWNER_LINE,
         design.DEV_LINE,
@@ -135,20 +201,36 @@ def panel_text(admin, admin_username=None, contact_link=None):
         design.note("Choose a tool. Your completed reports stay available."),
         "",
     ]
+    lines.extend(_identity_lines(user_identity, stats))
+    if user_identity or stats:
+        lines.append("")
     if contact_link:
         lines.append("📩 Contact Admin → " + contact_link)
     else:
         lines.append(design.note("📝 Use Send Request to reach the administrator."))
+    lines.extend(design.footer())
     return render("\n".join(lines))
 
 
-async def send_dashboard(update_or_message, admin, admin_username=None, approved=False):
+async def send_dashboard(update_or_message, admin, admin_username=None,
+                         approved=False, tg_id=None):
     from bot.handlers.requests import contact_link as contact_url, resolve_admin_contact
     from bot.keyboards.user_kb import main_panel_kb
+    if tg_id is None:
+        tg_id = getattr(getattr(update_or_message, "chat", None), "id", None)
+        if tg_id is None:
+            tg_id = getattr(update_or_message, "chat_id", None)
+    identity, stats = await dashboard_identity(tg_id)
+    if not identity.get("username") and admin_username:
+        identity["username"] = admin_username
     contact = await resolve_admin_contact()
     markup = main_panel_kb(admin, approved=approved)
     return await update_or_message.reply_text(
-        panel_text(admin, admin_username=admin_username, contact_link=contact_url(contact["username"])),
+        panel_text(
+            admin, admin_username=admin_username,
+            contact_link=contact_url(contact["username"]),
+            user_identity=identity, stats=stats,
+        ),
         reply_markup=markup, parse_mode="HTML",
     )
 
@@ -159,7 +241,10 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # A fresh /start cancels any half-armed input screen, so a later ordinary
     # message is not treated as a scan or discovery target.
     if context is not None and getattr(context, "user_data", None) is not None:
-        for key in ("scan_mode", "scan_cats", "discovery_mode", "image_mode"):
+        for key in (
+            "scan_mode", "scan_cats", "discovery_mode", "image_mode",
+            "import_mode",
+        ):
             context.user_data.pop(key, None)
     await ensure_primary_owner_record()
     await ensure_backup_owner_record()
@@ -207,7 +292,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             logger.error("welcome send failed: %s", e)
             await update.message.reply_text(text.replace("<b>", "").replace("</b>", "").replace("<i>", "").replace("</i>", "").replace("<code>", "").replace("</code>", "").replace("&amp;", "&"))
     logger.info("start: dashboard tg_id=%s admin=%s", tg_id, admin)
-    await send_dashboard(update.message, admin, admin_username=user.username, approved=(state == "APPROVED" and not admin))
+    await send_dashboard(update.message, admin, admin_username=user.username, approved=(state == "APPROVED" and not admin), tg_id=tg_id)
 
 
 async def notify_admins_new_registration(context, tg_id, username, full_name):

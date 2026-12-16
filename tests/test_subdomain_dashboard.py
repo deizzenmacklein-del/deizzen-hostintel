@@ -173,10 +173,15 @@ async def test_priority_requires_a_real_http_response(monkeypatch):
     assert by_host["api.skytrix.co.ke"]["priority"] is False
 
 
-def test_clean_target_accepts_domains_and_rejects_ips_and_paths():
+def test_clean_target_accepts_domains_and_ips_and_rejects_malformed_text():
     assert discover_ops._clean_target("https://Login.Skytrix.co.ke/path") == "login.skytrix.co.ke"
     assert discover_ops._clean_target("skytrix.co.ke") == "skytrix.co.ke"
-    assert discover_ops._clean_target("1.1.1.1") is None
+    # IPv4 and IPv6 targets are accepted and routed to host intelligence.
+    assert discover_ops._clean_target("1.1.1.1") == "1.1.1.1"
+    assert discover_ops._clean_target("2001:db8::1") == "2001:db8::1"
+    assert discover_ops._is_ip_host("1.1.1.1") is True
+    assert discover_ops._is_ip_host("2001:db8::1") is True
+    assert discover_ops._is_ip_host("skytrix.co.ke") is False
     assert discover_ops._clean_target("two words.com") is None
 
 

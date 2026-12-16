@@ -132,7 +132,18 @@ def test_dead_host_menu_offers_only_subdomain_discovery_and_user_menu():
     from bot.keyboards.scan_nav_kb import scan_result_menu
     markup = scan_result_menu("SCAN-dead", "HOST_SCAN", dead=True)
     calls = callbacks_in(markup)
-    assert calls == ["user:discovery", "user:menu"]
+    assert calls == [
+        "scanview:SCAN-dead:full",
+        "export:SCAN-dead:pdf",
+        "export:SCAN-dead:txt",
+        "export:SCAN-dead:csv",
+        "export:SCAN-dead:xlsx",
+        "user:discovery",
+        "user:usermenu",
+        "nav:back",
+        "user:menu",
+    ]
+    assert not any(":dns" in value or ":ip" in value for value in calls)
 
 
 # --- Phase 3/4/5: Image Scanner workflows --------------------------------------

@@ -7,8 +7,9 @@ from security.auth import check_scan_access, is_admin, has_permission
 from security.lockdown import user_actions_allowed
 from config.settings import Config
 from bot.keyboards.user_kb import (
-    user_main_menu, full_user_menu, back_to_user_menu, scan_mode_kb, scan_input_kb,
-    custom_scan_categories_kb,
+    BACK, BACK_SECTION, MAIN_DASHBOARD, user_main_menu, full_user_menu,
+    back_to_user_menu, scan_mode_kb, scan_input_kb, custom_scan_categories_kb,
+    nav_row, back_row,
 )
 from bot.ui import design, screens
 from bot.ui.formatting import esc, render, render_pages
@@ -30,6 +31,7 @@ logger = logging.getLogger(__name__)
 
 # per-user custom scan selection state
 custom_selections = {}
+category_line = design.category
 
 TAG_RE = re.compile(r"<[^>]+>")
 JOB_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
@@ -48,6 +50,115 @@ def _deny(q, title, message):
         q, title, [design.warning(message)],
         markup=back_to_user_menu(), emoji=design.GLYPH["denied"],
     )
+
+
+# --- Shared session navigation stack ---------------------------------------
+
+def _panel_for_callback(data):
+    return "admin" if str(data or "").startswith("admin:") else "user"
+
+
+def _is_nav_recordable(data):
+    """Only read-only screens enter the Back stack, never actions."""
+    data = str(data or "")
+    if not data or data == "nav:back":
+        return False
+    if data.startswith(("export:", "access:", "request:")):
+        return False
+    if data.startswith("scan_cancel:"):
+        return True
+    if data.startswith("user:"):
+        simple = {
+            "user:menu", "user:usermenu", "user:host_scanner", "user:discovery",
+            "user:ws", "user:sni", "user:history", "user:reports",
+            "user:compare", "user:image", "user:account", "user:help",
+            "user:invoices", "user:notifications", "user:invoices:history",
+        }
+        return data in simple or data.startswith((
+            "user:history:page:", "user:reports:page:", "user:invoices:page:",
+        ))
+    if data.startswith("admin:"):
+        excluded = (
+            "admin:approve:", "admin:reject:", "admin:msg:compose:",
+            "admin:msg:document:", "admin:msg:sendreport:", "admin:msg:retry:",
+            "admin:msg:cancel", "admin:msg:search", "admin:inv:issue:",
+            "admin:inv:cancel:", "admin:inv:proof:", "admin:inv:newfor:",
+            "admin:inv:pay:", "admin:inv:cancelinput",
+        )
+        return not data.startswith(excluded)
+    if data.startswith("dscan:"):
+        parts = data.split(":")
+        action = parts[2] if len(parts) > 2 else "menu"
+        return action in ("menu", "home", "cat", "list", "intel", "preview")
+    if data.startswith("scanview:"):
+        parts = data.split(":")
+        section = parts[2] if len(parts) > 2 else "menu"
+        return section in (
+            "menu", "full", "dns", "dnssec", "ip", "tech", "http", "tls",
+            "security", "ports", "cdn", "perf", "related", "hotspot", "redirect",
+        )
+    if data.startswith("image:"):
+        parts = data.split(":")
+        action = parts[1] if len(parts) > 1 else ""
+        return action in (
+            "open", "targets", "target", "reports", "results", "history",
+            "settings", "latest", "upload", "auto", "roots", "report", "cancel",
+        )
+    if data.startswith("invoice:"):
+        parts = data.split(":")
+        action = parts[1] if len(parts) > 1 else ""
+        return action in ("view", "payinfo", "payments", "history")
+    if data.startswith("import:"):
+        parts = data.split(":")
+        action = parts[1] if len(parts) > 1 else "menu"
+        return action in ("menu", "module", "history", "view")
+    if data.startswith("scan:"):
+        return data in ("scan:auto", "scan:custom", "scan:bulk")
+    if data.startswith("notif:"):
+        return True
+    return False
+
+
+def _reset_admin_nav(state):
+    """Remove administrator history for a caller that is not an administrator."""
+    if not isinstance(state, dict):
+        return
+    stacks = state.get("nav_stacks")
+    if isinstance(stacks, dict):
+        stacks.pop("admin", None)
+    if state.get("nav_panel") == "admin":
+        state["nav_panel"] = "user"
+
+
+def _apply_navigation(data, state):
+    """Record a screen in its panel stack, or resolve ``nav:back``."""
+    if state is None:
+        return data
+    if data == "nav:back":
+        current_panel = state.get("nav_panel") or "user"
+        stacks = state.get("nav_stacks")
+        if not isinstance(stacks, dict):
+            stacks = {}
+            state["nav_stacks"] = stacks
+        stack = stacks.setdefault(current_panel, [])
+        if stack:
+            stack.pop()
+        if stack:
+            return stack[-1]
+        return "admin:menu" if current_panel == "admin" else "user:menu"
+    panel = _panel_for_callback(data)
+    if str(data or "").startswith(("user:", "admin:")):
+        state["nav_panel"] = panel
+    if _is_nav_recordable(data):
+        stacks = state.get("nav_stacks")
+        if not isinstance(stacks, dict):
+            stacks = {}
+            state["nav_stacks"] = stacks
+        stack = stacks.setdefault(panel, [])
+        if not stack or stack[-1] != data:
+            stack.append(data)
+            del stack[:-30]
+    return data
 
 
 async def replace_screen(q, text, markup=None):
@@ -159,15 +270,20 @@ async def show_panel(q, context, admin, panel="user"):
     but the User Panel never displays administrator controls and the Admin
     Panel is only reachable after the server-side administrator check.
     """
-    from bot.handlers.start import panel_text
+    from bot.handlers.start import panel_text, dashboard_identity
     if panel == "admin" and not admin:
         await _admin_only(q)
         return
+    tg_id = getattr(getattr(q, "from_user", None), "id", None)
+    identity, stats = await dashboard_identity(tg_id)
+    username = getattr(getattr(q, "from_user", None), "username", None)
+    if identity and not identity.get("username") and username:
+        identity["username"] = username
     title = panel_text(
-        admin and panel == "admin",
-        admin_username=getattr(q, "from_user", None) and q.from_user.username,
+        admin and panel == "admin", admin_username=username,
+        user_identity=identity, stats=stats,
     )
-    markup = admin_main_menu() if panel == "admin" else user_main_menu()
+    markup = admin_main_menu() if panel == "admin" else user_main_menu(admin=admin)
     await replace_screen(q, title, markup=markup)
 
 
@@ -175,38 +291,49 @@ async def _admin_only(q):
     """The one response for an administrator-only screen."""
     await page_message(
         q, "Administrator Only",
-        [design.warning("🔒 This section is available to administrators only.")],
+        [
+            "⛔ ADMINISTRATORS ONLY — You are not authorized to access this panel.",
+            design.note("🔒 This section is available to administrators only."),
+        ],
         markup=back_to_user_menu(), emoji=design.GLYPH["denied"],
     )
 
 
-async def show_full_menu(q, context, tg_id):
+async def show_full_menu(q, context, tg_id, admin_only=False):
+    """Show an internal tools view; there are only two main panels.
+
+    ``admin:full`` is the Admin Panel tools view.  ``user:usermenu`` opens the
+    USER PANEL dashboard itself, never a competing third panel.
+    """
     admin = await is_admin(tg_id)
-    lines = [
-        "📂 DEIZZEN HOSTINTEL · MENU",
-        design.RULE,
-        design.display("FULL USER MENU"),
-        "",
-        design.note("All tools, history and account pages."),
-    ]
-    if admin:
-        lines.append(design.note("Administrative sections are included for this account."))
-    await replace_screen(
-        q, render("\n".join(lines)),
-        markup=admin_full_menu() if admin else full_user_menu(),
-    )
+    if admin_only:
+        if not admin:
+            await _admin_only(q)
+            return
+        lines = [
+            "👑 DEIZZEN HOSTINTEL · ADMIN PANEL",
+            design.ADMIN_RULE,
+            design.display("ALL ADMIN TOOLS"),
+            "",
+            design.note("Administrative sections and user pages for this account."),
+        ]
+        await replace_screen(
+            q, render("\n".join(lines)), markup=admin_full_menu(),
+        )
+        return
+    await show_panel(q, context, admin, panel="user")
 
 
 async def send_export(q, tg_id, job_id, fmt):
-    """Send a stored report as a file, only after the user asks for it."""
-    from bot.scan_cache import load_scan
-    from bot.handlers.scan_nav import section_pages
-    from reports.reports import text_to_pdf, txt_bytes
+    """Send a stored report as a branded PDF, TXT or CSV file."""
+    from bot.report_export import build_scan_export
+    from bot.user_identity import get_user_identity
 
     if not _valid_job_id(job_id):
         await page_message(
             q, "Report Not Found",
             [design.warning("Run the scan again to create this report.")],
+            markup=back_to_user_menu(),
             emoji=design.GLYPH["bad"],
         )
         return
@@ -215,52 +342,45 @@ async def send_export(q, tg_id, job_id, fmt):
         await page_message(
             q, "Report Not Found",
             [design.warning("Run the scan again to create this report.")],
+            markup=back_to_user_menu(),
             emoji=design.GLYPH["bad"],
         )
         return
     owner = cached.get("user_id")
+    admin = await is_admin(tg_id)
     if owner is None:
-        if not await is_admin(tg_id):
+        if not admin:
             await page_message(
                 q, "Report Not Available",
                 [design.warning("This report belongs to another user.")],
+                markup=back_to_user_menu(),
                 emoji=design.GLYPH["denied"],
             )
             return
-    elif owner != tg_id and not await is_admin(tg_id):
+        owner = tg_id
+    elif owner != tg_id and not admin:
         await page_message(
             q, "Report Not Available",
             [design.warning("This report belongs to another user.")],
+            markup=back_to_user_menu(),
             emoji=design.GLYPH["denied"],
         )
         return
-    scan_result = cached["result"]
-    if job_id and not scan_result.get("job_id"):
-        scan_result = {**scan_result, "job_id": job_id}
-    if cached.get("kind") == "DISCOVERY":
-        from bot.ui.discovery_view import full_report
-        text = full_report(scan_result)
-    else:
-        text = "\n".join(section_pages(scan_result, "full", cached))
-    if fmt == "pdf":
-        doc = None
-        if cached.get("kind") == "HOST_SCAN":
-            try:
-                from reports.pdf_report import host_scan_pdf
-                doc = host_scan_pdf(scan_result, job_id=job_id)
-            except Exception as e:
-                logger.error("host pdf build failed: %s", e)
-        if doc is None and cached.get("kind") == "DISCOVERY":
-            try:
-                from reports.pdf_report import discovery_pdf
-                doc = discovery_pdf(scan_result, text)
-            except Exception as e:
-                logger.error("discovery pdf build failed: %s", e)
-        if doc is None:
-            doc = text_to_pdf(f"DEIZZEN HOSTINTEL - {job_id}", text)
-    else:
-        doc = txt_bytes(text)
-    await q.message.reply_document(document=doc, filename=f"{job_id}.{fmt}")
+    fmt = str(fmt or "txt").lower()
+    if fmt not in ("pdf", "txt", "csv", "xlsx"):
+        fmt = "txt"
+    identity = await get_user_identity(owner)
+    built = await build_scan_export(job_id, fmt, owner=identity, cached=cached)
+    if not built:
+        await page_message(
+            q, "Export Not Available",
+            [design.warning("This report could not be prepared for download.")],
+            markup=back_to_user_menu(),
+            emoji=design.GLYPH["bad"],
+        )
+        return
+    doc, filename, _text = built
+    await q.message.reply_document(document=doc, filename=filename)
 
 
 async def show_scan_state(q, tg_id, job_id):
@@ -349,8 +469,21 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.warning("callback answer failed: %s", e)
     data = q.data
     tg_id = q.from_user.id
+    nav_state = context.user_data if (
+        context is not None and getattr(context, "user_data", None) is not None
+    ) else None
+    # Never record administrator callbacks for a caller that is not an
+    # administrator.  A forged button or an old screen cannot build an admin
+    # Back stack that later becomes usable.
+    if str(data or "").startswith("admin:") and not await is_admin(tg_id):
+        _reset_admin_nav(nav_state)
+        await _admin_only(q)
+        return
+    data = _apply_navigation(data, nav_state)
     if context is not None and getattr(context, "user_data", None) is not None:
         state = context.user_data
+        if not str(data or "").startswith(("user:", "admin:", "import:", "dscan:", "scanview:", "image:", "invoice:", "notif:")):
+            pass
         if data != "user:discovery" and not str(data or "").startswith("dscan:"):
             state.pop("discovery_mode", None)
         # A scan mode is only armed while the scan flow is active.  Leaving
@@ -361,6 +494,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             state.pop("scan_cats", None)
         if not str(data or "").startswith("image:"):
             state.pop("image_mode", None)
+        if not str(data or "").startswith("import:"):
+            state.pop("import_mode", None)
     logger.info(
         "callback: data=%s tg_id=%s chat=%s",
         data, tg_id, getattr(getattr(q, "message", None), "chat_id", None),
@@ -372,6 +507,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await page_message(
                 q, "Emergency Lockdown",
                 [design.warning("User actions are paused during lockdown.")],
+                markup=back_to_user_menu(),
                 emoji=design.GLYPH["security"],
             )
             return
@@ -382,7 +518,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parts = data.split(":")
         job_id = parts[1] if len(parts) > 1 else ""
         fmt = parts[2] if len(parts) > 2 else "txt"
-        if fmt not in ("pdf", "txt"):
+        if fmt not in ("pdf", "txt", "csv", "xlsx"):
             fmt = "txt"
         if not _valid_job_id(job_id):
             await _deny(q, "Invalid Request", "The report reference is invalid.")
@@ -445,6 +581,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data in ("user:menu", "admin:menu"):
         admin = await is_admin(tg_id)
         if data == "admin:menu" and not admin:
+            _reset_admin_nav(nav_state)
             await _admin_only(q)
             return
         # Show the panel that was actually selected.  An administrator keeps
@@ -455,9 +592,16 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    # Full menu: admins also get the admin sections here.
-    if data in ("user:usermenu", "admin:full"):
+    # Internal tools views.  These are not third panels.
+    if data == "user:usermenu":
         await show_full_menu(q, context, tg_id)
+        return
+    if data == "admin:full":
+        if not await is_admin(tg_id):
+            _reset_admin_nav(nav_state)
+            await _admin_only(q)
+            return
+        await show_full_menu(q, context, tg_id, admin_only=True)
         return
 
     # Scan callbacks are protected even when invoked directly.
@@ -466,6 +610,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await page_message(
                 q, "Emergency Lockdown",
                 [design.warning("User actions are paused during lockdown.")],
+                markup=back_to_user_menu(),
                 emoji=design.GLYPH["security"],
             )
             return
@@ -477,17 +622,20 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await page_message(
                 q, "Access Denied",
                 [design.warning(f"Access not allowed: {reason}")],
+                markup=back_to_user_menu(),
                 emoji=design.GLYPH["denied"],
             )
             return
 
     # User access check for user features.  The dashboard shows the User Panel
     # to administrators too, so the same scan access rule applies here.
-    if data.startswith("user:"):
+    if (data.startswith("user:") or data.startswith("import:")
+            or data.startswith("invoice:")):
         if not await user_actions_allowed(tg_id):
             await page_message(
                 q, "Emergency Lockdown",
                 [design.warning("User actions are paused during lockdown.")],
+                markup=back_to_user_menu(),
                 emoji=design.GLYPH["security"],
             )
             return
@@ -496,19 +644,53 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await page_message(
                 q, "Access Denied",
                 [design.warning(f"Access not allowed: {reason}")],
+                markup=back_to_user_menu(),
                 emoji=design.GLYPH["denied"],
+            )
+            return
+        if data.startswith("import:"):
+            from bot.handlers.import_ops import handle_import_callback
+            await handle_import_callback(q, context, tg_id, data)
+            return
+        if data.startswith("user:invoices"):
+            from bot.handlers.invoice_ops import show_user_invoices
+            if data == "user:invoices:history":
+                await show_user_invoices(q, tg_id, 1, history=True)
+                return
+            page = 1
+            if data.startswith("user:invoices:page:"):
+                try:
+                    page = max(1, int(data.rsplit(":", 1)[-1]))
+                except (TypeError, ValueError):
+                    page = 1
+            await show_user_invoices(q, tg_id, page)
+            return
+        if data.startswith("invoice:"):
+            from bot.handlers.invoice_ops import handle_invoice_callback
+            await handle_invoice_callback(q, context, tg_id, data)
+            return
+        if data == "user:notifications":
+            from bot.ui.notifications_view import centre_lines, category_buttons
+            from notifications import centre
+            counts = await centre.unread_counts(tg_id)
+            await replace_screen(
+                q, render("\n".join(centre_lines(counts))),
+                markup=category_buttons(with_nav=True),
             )
             return
 
     # Admin actions require admin
     if data.startswith("admin:"):
         if not await is_admin(tg_id):
+            _reset_admin_nav(nav_state)
             await _admin_only(q)
             return
         perm_map = {
             "admin:users": "user_management",
             "admin:approve": "user_management",
             "admin:reject": "user_management",
+            "admin:message": "user_management",
+            "admin:msg": "user_management",
             "admin:admins": "system_operations",
             "admin:security": "security_monitoring",
             "admin:backup": "system_operations",
@@ -517,6 +699,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "admin:reports": "reports_analytics",
             "admin:audit": "security_monitoring",
             "admin:registry": "scan_management",
+            "admin:invoices": "reports_analytics",
+            "admin:inv": "reports_analytics",
         }
         needed = None
         for prefix, perm in perm_map.items():
@@ -527,6 +711,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await page_message(
                 q, "Insufficient Permissions",
                 [design.warning("This account lacks the required permission.")],
+                markup=back_to_admin_menu(),
                 emoji=design.GLYPH["denied"],
             )
             return
@@ -546,6 +731,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await page_message(
                 q, "Emergency Lockdown",
                 [design.warning("User actions are paused during lockdown.")],
+                markup=back_to_user_menu(),
                 emoji=design.GLYPH["security"],
             )
             return
@@ -562,6 +748,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await page_message(
                 q, "Emergency Lockdown",
                 [design.warning("User actions are paused during lockdown.")],
+                markup=back_to_user_menu(),
                 emoji=design.GLYPH["security"],
             )
             return
@@ -603,6 +790,13 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except (TypeError, ValueError):
             page_number = 1
         await show_user_history(q, tg_id, page_number)
+    elif data == "user:history:export":
+        from reports.xlsx_report import history_xlsx
+        from bot.user_identity import get_user_identity
+        rows = await _history_export_rows(tg_id)
+        identity = await get_user_identity(tg_id)
+        doc = history_xlsx(rows, owner=identity)
+        await q.message.reply_document(document=doc, filename="scan-history.xlsx")
     elif data == "user:compare":
         lines = [
             design.category("⚖️", "Compare Scans"), "",
@@ -656,8 +850,21 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ]
         await replace_screen(q, render("\n".join(lines)), markup=custom_scan_categories_kb(s))
     elif data == "scan:custom:run":
+        selected = sorted(custom_selections.get(tg_id, set()))
+        if not selected:
+            await page_message(
+                q, "Select Scan Categories",
+                [
+                    design.warning("Select at least one scan category before running."),
+                    design.note("Tap one or more categories to mark them selected."),
+                ],
+                markup=custom_scan_categories_kb(custom_selections.get(tg_id, set())),
+                emoji="🎛️",
+            )
+            return
         context.user_data["scan_mode"] = "custom"
-        context.user_data["scan_cats"] = list(custom_selections.get(tg_id, set()))
+        context.user_data["scan_cats"] = selected
+        custom_selections.pop(tg_id, None)
         lines = [
             design.category("🎛️", "Custom Scan"), "",
             design.note("Send the domain, hostname, URL or IP address to scan."),
@@ -680,6 +887,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await page_message(
                 q, "Emergency Lockdown",
                 [design.warning("User actions are paused during lockdown.")],
+                markup=back_to_user_menu(),
                 emoji=design.GLYPH["security"],
             )
             return
@@ -752,9 +960,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     [InlineKeyboardButton(
                         "🔎 Subdomain Discovery", callback_data="user:discovery",
                     )],
-                    [InlineKeyboardButton(
-                        "🏠 Back to Main Dashboard", callback_data="user:menu",
-                    )],
+                    back_row(),
+                    nav_row("user:usermenu", include_back=False),
                 ]),
                 emoji=design.GLYPH["bad"],
             )
@@ -825,6 +1032,76 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             screens.remember(q, message, "report")
 
     # Admin
+    elif data == "admin:invoices" or data.startswith("admin:inv:"):
+        from bot.handlers.invoice_ops import handle_invoice_callback
+        await handle_invoice_callback(q, context, tg_id, data)
+    elif data == "admin:msg:history" or data.startswith("admin:msg:history:"):
+        from bot.handlers.admin_messages import show_admin_delivery_history
+        tail = data.split("admin:msg:history", 1)[-1].strip(":")
+        page = 1
+        status = None
+        if tail.lower() in ("failed", "delivered"):
+            status = tail.upper()
+        elif tail.startswith("page:"):
+            try:
+                page = max(1, int(tail.split(":", 1)[1]))
+            except (TypeError, ValueError):
+                page = 1
+        await show_admin_delivery_history(q, page, status)
+    elif data.startswith("admin:msg:retry:"):
+        from bot.handlers.admin_messages import retry_delivery
+        from telegram import InlineKeyboardButton as _IKB, InlineKeyboardMarkup as _IKM
+        delivery_id = data.split("admin:msg:retry:", 1)[-1]
+        bot = getattr(context, "bot", None)
+        result = await retry_delivery(bot, delivery_id) if bot is not None else {
+            "ok": False, "error": "Telegram bot is not available.",
+        }
+        if result.get("ok"):
+            await page_message(
+                q, "Delivery Retried",
+                [
+                    design.field("Delivery reference", result.get("delivery_id")),
+                    design.field("Telegram message ID", result.get("message_id")),
+                    design.note("Telegram accepted the delivery on retry."),
+                ],
+                markup=_IKM([[ _IKB("📜 Delivery History", callback_data="admin:msg:history") ],
+                             *_IKM([[_IKB("👑 Admin Panel", callback_data="admin:menu")]]).inline_keyboard,
+                             *[list(row) for row in back_to_admin_menu().inline_keyboard]]),
+                emoji=design.GLYPH["ok"],
+            )
+        else:
+            await page_message(
+                q, "Retry Not Completed",
+                [design.warning(str(result.get("error") or "Telegram rejected the delivery.")[:300])],
+                markup=_IKM([[ _IKB("📜 Delivery History", callback_data="admin:msg:history") ],
+                             *_IKM([[_IKB("👑 Admin Panel", callback_data="admin:menu")]]).inline_keyboard,
+                             *[list(row) for row in back_to_admin_menu().inline_keyboard]]),
+                emoji=design.GLYPH["bad"],
+            )
+    elif data == "admin:msg:cancel":
+        from bot.handlers.admin_messages import show_admin_message_home
+        await show_admin_message_home(q, tg_id, 1)
+    elif data == "admin:message" or data.startswith("admin:message:page:"):
+        from bot.handlers.admin_messages import show_admin_message_home
+        try:
+            page = int(data.rsplit(":", 1)[-1]) if ":page:" in data else 1
+        except (TypeError, ValueError):
+            page = 1
+        await show_admin_message_home(q, tg_id, page)
+    elif data.startswith("admin:msg:user:"):
+        from bot.handlers.admin_messages import show_admin_user_message_menu
+        try:
+            target_id = int(data.rsplit(":", 1)[-1])
+        except (TypeError, ValueError):
+            target_id = 0
+        await show_admin_user_message_menu(q, tg_id, target_id)
+    elif data.startswith("admin:msg:reports:"):
+        from bot.handlers.admin_messages import show_admin_user_reports
+        try:
+            target_id = int(data.rsplit(":", 1)[-1])
+        except (TypeError, ValueError):
+            target_id = 0
+        await show_admin_user_reports(q, tg_id, target_id)
     elif data == "admin:overview":
         await admin_overview(q)
     elif data == "admin:users":
@@ -981,6 +1258,7 @@ async def handle_scan_cancel(q, tg_id, data):
         await page_message(
             q, "Invalid Cancel Request",
             [design.warning("The scan reference is missing or invalid.")],
+            markup=back_to_user_menu(),
             emoji=design.GLYPH["warning"],
         )
         return
@@ -989,6 +1267,7 @@ async def handle_scan_cancel(q, tg_id, data):
         await page_message(
             q, "Emergency Lockdown",
             [design.warning("User actions are paused during lockdown.")],
+            markup=back_to_user_menu(),
             emoji=design.GLYPH["security"],
         )
         return
@@ -999,6 +1278,7 @@ async def handle_scan_cancel(q, tg_id, data):
         await page_message(
             q, "Access Denied",
             [design.warning(f"Access not allowed: {reason}")],
+            markup=back_to_user_menu(),
             emoji=design.GLYPH["denied"],
         )
         return
@@ -1021,6 +1301,7 @@ async def handle_scan_cancel(q, tg_id, data):
             await page_message(
                 q, "Cannot Cancel",
                 [design.warning(str(outcome["reason"])), design.note(f"Scan ID {job_id}.")],
+                markup=back_to_user_menu(),
                 emoji=design.GLYPH["warning"],
             )
             return
@@ -1055,6 +1336,7 @@ async def handle_scan_cancel(q, tg_id, data):
         await page_message(
             q, "Cannot Cancel",
             [design.warning(str(outcome["reason"])), design.note(f"Scan ID {job_id}.")],
+            markup=back_to_user_menu(),
             emoji=design.GLYPH["warning"],
         )
         return
@@ -1075,6 +1357,63 @@ async def handle_scan_cancel(q, tg_id, data):
         logger.exception("cancel message send failed: %s", e)
 
 
+async def _image_history_rows(tg_id, limit=500):
+    """Rows from the Image Scanner store, with root domains for identity."""
+    try:
+        from image_scanner import store
+        rows, _page, _pages, _total = await store.history(tg_id, 1, limit)
+        return rows or []
+    except Exception as e:
+        logger.debug("image history merge skipped: %s", e)
+        return []
+
+
+def _image_identity(row):
+    roots = row.get("root_domains") or []
+    name = str(row.get("filename") or "image")
+    if roots:
+        suffix = roots[0] + ((" + %d more" % (len(roots) - 1)) if len(roots) > 1 else "")
+        return "%s (%s)" % (name, suffix)
+    return "%s (no public domain)" % name
+
+
+def _history_type_label(kind):
+    return {
+        "HOST_SCAN": "Host Scanner",
+        "DISCOVERY": "Subdomain Discovery",
+        "IMAGE_SCAN": "Image Scanner",
+        "PORT_SCAN": "Port & Service Scanner",
+        "WS_TEST": "WebSocket Tester",
+        "SNI_SCAN": "TLS & SNI Scanner",
+    }.get(str(kind or "").upper(), str(kind or "Scan"))
+
+
+async def _history_export_rows(tg_id):
+    from database.db import get_db
+    db = await get_db()
+    scan_rows = await db.fetchall(
+        "SELECT job_id, scan_type, target, status, created_at FROM scan_jobs "
+        "WHERE user_telegram_id=? ORDER BY id DESC LIMIT 1000", (tg_id,),
+    )
+    rows = [{
+        "ref": row.get("job_id"),
+        "kind": _history_type_label(row.get("scan_type")),
+        "target": row.get("target") or "-",
+        "status": row.get("status") or "UNKNOWN",
+        "created_at": row.get("created_at") or "",
+    } for row in scan_rows]
+    for row in await _image_history_rows(tg_id):
+        rows.append({
+            "ref": row.get("image_scan_id"),
+            "kind": "Image Scanner",
+            "target": _image_identity(row),
+            "status": row.get("status") or "UNKNOWN",
+            "created_at": row.get("created_at") or "",
+        })
+    rows.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
+    return rows
+
+
 async def show_user_history(q, tg_id, page=1, per_page=8):
     from database.db import get_db
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -1083,61 +1422,97 @@ async def show_user_history(q, tg_id, page=1, per_page=8):
         page = max(1, int(page))
     except (TypeError, ValueError):
         page = 1
-    total_row = await db.fetchone(
-        "SELECT COUNT(*) c FROM scan_jobs WHERE user_telegram_id=?", (tg_id,),
+    scan_rows = await db.fetchall(
+        "SELECT job_id, scan_type, target, status, created_at FROM scan_jobs "
+        "WHERE user_telegram_id=? ORDER BY id DESC LIMIT 500", (tg_id,),
     )
-    total = (total_row or {}).get("c", 0) or 0
+    image_rows = await _image_history_rows(tg_id)
+    items = []
+    for row in scan_rows:
+        items.append({
+            "kind": str(row.get("scan_type") or "HOST_SCAN").upper(),
+            "ref": row.get("job_id"),
+            "target": row.get("target") or "-",
+            "status": row.get("status") or "UNKNOWN",
+            "created_at": row.get("created_at") or "",
+            "callback": (
+                "dscan:%s:menu" % row.get("job_id")
+                if str(row.get("scan_type") or "").upper() == "DISCOVERY"
+                else "scanview:%s:menu" % row.get("job_id")
+            ),
+        })
+    for row in image_rows:
+        items.append({
+            "kind": "IMAGE_SCAN",
+            "ref": row.get("image_scan_id"),
+            "target": _image_identity(row),
+            "status": row.get("status") or "UNKNOWN",
+            "created_at": row.get("created_at") or "",
+            "callback": "image:open:%s" % row.get("image_scan_id"),
+        })
+    items.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
+    total = len(items)
     pages = max(1, (total + per_page - 1) // per_page)
     page = min(page, pages)
-    offset = (page - 1) * per_page
-    rows = await db.fetchall(
-        "SELECT * FROM scan_jobs WHERE user_telegram_id=? "
-        "ORDER BY id DESC LIMIT ? OFFSET ?",
-        (tg_id, per_page, offset),
-    )
-    if not rows:
-        await say(q, "<b>🗂️ MY SCAN HISTORY</b>\n\n<i>No scans yet.</i>", markup=back_to_user_menu())
+    start = (page - 1) * per_page
+    shown = items[start:start + per_page]
+    if not shown:
+        await page_message(
+            q, "My Scan History", [design.note("No scans yet.")],
+            markup=back_to_user_menu(), emoji=design.GLYPH["history"],
+        )
         return
     lines = [
         design.category("🗂️", "My Scan History"), "",
-        design.field("Page", f"{page} of {pages}"),
+        design.field("Page", "%d of %d" % (page, pages)),
         design.field("Total scans", total),
-        design.note("Tap a scan to reopen its report."),
+        design.note("Tap a scan to reopen its saved record."),
     ]
-    buttons = []
-    for r in rows:
-        glyph, _ = design.status_word(r["status"])
+    rows_kb = []
+    pair = []
+    for item in shown:
+        glyph, _ = design.status_word(item["status"])
         lines.append("")
-        lines.append(f"{glyph} {r['scan_type']} · {r['job_id']}")
-        lines.append(f"{r['target']} · {r['status']} · {str(r['created_at'])[:16]}")
-        buttons.append(InlineKeyboardButton(
-            f"📂 {r['target'][:18]} · {r['status'][:10]}",
-            callback_data=(
-                f"dscan:{r['job_id']}:menu" if r["scan_type"] == "DISCOVERY"
-                else f"scanview:{r['job_id']}:menu"
-            ),
+        lines.append("%s %s · %s" % (
+            glyph, _history_type_label(item["kind"]), item["ref"],
         ))
-    rows_kb = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+        lines.append("%s · %s · %s" % (
+            str(item["target"])[:120], item["status"],
+            str(item["created_at"])[:16].replace("T", " "),
+        ))
+        pair.append(InlineKeyboardButton(
+            "%s %s" % (glyph, str(item["target"])[:22]),
+            callback_data=item["callback"],
+        ))
+        if len(pair) == 2:
+            rows_kb.append(pair)
+            pair = []
+    if pair:
+        rows_kb.append(pair)
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(
-            "⬅️ Prev", callback_data=f"user:history:page:{page - 1}"
+            "⬅️ Prev", callback_data="user:history:page:%d" % (page - 1),
         ))
     if page < pages:
         nav.append(InlineKeyboardButton(
-            "Next ➡️", callback_data=f"user:history:page:{page + 1}"
+            "➡️ Next", callback_data="user:history:page:%d" % (page + 1),
         ))
     if nav:
         rows_kb.append(nav)
+    rows_kb.append([InlineKeyboardButton(
+        "📗 Export History (Excel)", callback_data="user:history:export",
+    )])
+    rows_kb.append(back_row())
     rows_kb.append([
-        InlineKeyboardButton("◀️ Back to Section", callback_data="user:usermenu"),
+        InlineKeyboardButton("↩️ Back to Section", callback_data="user:usermenu"),
         InlineKeyboardButton("🏠 Back to Main Dashboard", callback_data="user:menu"),
     ])
     await replace_screen(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(rows_kb))
 
 
 async def show_user_reports(q, tg_id, page=1, per_page=8):
-    """List stored reports with working pagination, preview and exports."""
+    """The user's own eligible reports, with PDF, TXT and CSV exports."""
     from database.db import get_db
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
     db = await get_db()
@@ -1145,21 +1520,52 @@ async def show_user_reports(q, tg_id, page=1, per_page=8):
         page = max(1, int(page))
     except (TypeError, ValueError):
         page = 1
-    total_row = await db.fetchone(
-        "SELECT COUNT(*) c FROM scan_jobs WHERE user_telegram_id=? AND status='COMPLETED'",
-        (tg_id,),
+    scan_rows = await db.fetchall(
+        "SELECT job_id, scan_type, target, status, created_at FROM scan_jobs "
+        "WHERE user_telegram_id=? AND status IN ('COMPLETED','PARTIAL') "
+        "ORDER BY id DESC LIMIT 500", (tg_id,),
     )
-    total = (total_row or {}).get("c", 0) or 0
+    image_rows = [
+        row for row in await _image_history_rows(tg_id)
+        if str(row.get("status") or "").upper() in ("COMPLETED", "PARTIAL")
+    ]
+    items = []
+    for row in scan_rows:
+        kind = str(row.get("scan_type") or "HOST_SCAN").upper()
+        ref = row.get("job_id")
+        items.append({
+            "kind": kind, "ref": ref,
+            "target": row.get("target") or "-",
+            "status": row.get("status") or "UNKNOWN",
+            "created_at": row.get("created_at") or "",
+            "open_cb": (
+                "dscan:%s:menu" % ref if kind == "DISCOVERY"
+                else "scanview:%s:menu" % ref
+            ),
+            "pdf_cb": "export:%s:pdf" % ref,
+            "txt_cb": "export:%s:txt" % ref,
+            "csv_cb": "export:%s:csv" % ref,
+            "xlsx_cb": "export:%s:xlsx" % ref,
+        })
+    for row in image_rows:
+        ref = row.get("image_scan_id")
+        items.append({
+            "kind": "IMAGE_SCAN", "ref": ref,
+            "target": _image_identity(row),
+            "status": row.get("status") or "UNKNOWN",
+            "created_at": row.get("created_at") or "",
+            "open_cb": "image:open:%s" % ref,
+            "pdf_cb": "image:export:%s:pdf" % ref,
+            "txt_cb": "image:export:%s:txt" % ref,
+            "csv_cb": "image:export:%s:csv" % ref,
+            "xlsx_cb": "image:export:%s:xlsx" % ref,
+        })
+    items.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
+    total = len(items)
     pages = max(1, (total + per_page - 1) // per_page)
     page = min(page, pages)
-    offset = (page - 1) * per_page
-    rows = await db.fetchall(
-        "SELECT job_id, scan_type, target, status, created_at FROM scan_jobs "
-        "WHERE user_telegram_id=? AND status='COMPLETED' "
-        "ORDER BY id DESC LIMIT ? OFFSET ?",
-        (tg_id, per_page, offset),
-    )
-    if not rows:
+    shown = items[(page - 1) * per_page:page * per_page]
+    if not shown:
         await page_message(
             q, "My Reports", [design.note("No completed reports yet.")],
             markup=back_to_user_menu(), emoji=design.GLYPH["report"],
@@ -1167,40 +1573,46 @@ async def show_user_reports(q, tg_id, page=1, per_page=8):
         return
     lines = [
         design.category(design.GLYPH["report"], "My Reports"), "",
-        design.field("Page", f"{page} of {pages}"),
-        design.field("Completed reports", total),
-        design.note("Open a report or download its current export."),
+        design.field("Page", "%d of %d" % (page, pages)),
+        design.field("Saved reports", total),
+        design.note("Open a report or download PDF, TXT or CSV."),
+        design.note("Every report belongs to the account that owns the scan."),
     ]
     buttons = []
-    for row in rows:
+    for item in shown:
+        glyph, _ = design.status_word(item["status"])
         lines.append("")
-        lines.append(f"{design.GLYPH['report']} {row['scan_type']} · {row['job_id']}")
-        lines.append(f"{row['target']} · {str(row['created_at'])[:16]}")
-        prefix = "dscan" if row["scan_type"] == "DISCOVERY" else "scanview"
+        lines.append("%s %s · %s" % (
+            design.GLYPH["report"], _history_type_label(item["kind"]), item["ref"],
+        ))
+        lines.append("%s · %s · %s" % (
+            str(item["target"])[:120], item["status"],
+            str(item["created_at"])[:16].replace("T", " "),
+        ))
+        buttons.append([InlineKeyboardButton(
+            "%s 📂 %s" % (glyph, str(item["target"])[:28]),
+            callback_data=item["open_cb"],
+        )])
         buttons.append([
-            InlineKeyboardButton(
-                f"📂 {str(row['target'])[:18]}",
-                callback_data=(
-                    f"dscan:{row['job_id']}:menu" if prefix == "dscan"
-                    else f"scanview:{row['job_id']}:menu"
-                ),
-            ),
-            InlineKeyboardButton("📥 PDF", callback_data=f"export:{row['job_id']}:pdf"),
-            InlineKeyboardButton("📝 TXT", callback_data=f"export:{row['job_id']}:txt"),
+            InlineKeyboardButton("📕 PDF", callback_data=item["pdf_cb"]),
+            InlineKeyboardButton("📝 TXT", callback_data=item["txt_cb"]),
+            InlineKeyboardButton("📊 CSV", callback_data=item["csv_cb"]),
+            InlineKeyboardButton("📗 Excel", callback_data=item["xlsx_cb"]),
         ])
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(
-            "⬅️ Prev", callback_data=f"user:reports:page:{page - 1}"
+            "⬅️ Prev", callback_data="user:reports:page:%d" % (page - 1),
         ))
     if page < pages:
         nav.append(InlineKeyboardButton(
-            "Next ➡️", callback_data=f"user:reports:page:{page + 1}"
+            "➡️ Next", callback_data="user:reports:page:%d" % (page + 1),
         ))
     if nav:
         buttons.append(nav)
+    buttons.append(back_row())
     buttons.append([
-        InlineKeyboardButton("◀️ Back to Section", callback_data="user:usermenu"),
+        InlineKeyboardButton("↩️ Back to Section", callback_data="user:usermenu"),
         InlineKeyboardButton("🏠 Back to Main Dashboard", callback_data="user:menu"),
     ])
     await replace_screen(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(buttons))
@@ -1208,45 +1620,143 @@ async def show_user_reports(q, tg_id, page=1, per_page=8):
 
 async def show_account(q, tg_id):
     from security.auth import get_user
+    from database.db import get_db
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
     u = await get_user(tg_id)
-    if not u:
+    if not u or int(u.get("telegram_id") or 0) != int(tg_id):
         await page_message(
             q, "My Account", [design.note("No account found.")],
             markup=back_to_user_menu(), emoji=design.GLYPH["user"],
         )
         return
+    db = await get_db()
+
+    async def _count(sql, params):
+        try:
+            row = await db.fetchone(sql, params)
+            return int((row or {}).get("c") or 0)
+        except Exception:
+            return 0
+
+    host_total = await _count(
+        "SELECT COUNT(*) c FROM scan_jobs WHERE user_telegram_id=?", (tg_id,),
+    )
+    host_completed = await _count(
+        "SELECT COUNT(*) c FROM scan_jobs WHERE user_telegram_id=? AND status='COMPLETED'",
+        (tg_id,),
+    )
+    discovery_total = await _count(
+        "SELECT COUNT(*) c FROM scan_jobs WHERE user_telegram_id=? AND scan_type='DISCOVERY'",
+        (tg_id,),
+    )
+    image_total = await _count(
+        "SELECT COUNT(*) c FROM image_scans WHERE user_telegram_id=?", (tg_id,),
+    )
+    image_reports = await _count(
+        "SELECT COUNT(*) c FROM image_scans WHERE user_telegram_id=? "
+        "AND status IN ('COMPLETED','PARTIAL')", (tg_id,),
+    )
+    try:
+        from notifications.centre import total_unread
+        unread = await total_unread(tg_id)
+    except Exception:
+        unread = 0
+    username = str(u.get("username") or "").strip()
+    if username and not username.startswith("@"):
+        username = "@" + username
+    glyph, state_word = design.status_word(u.get("state"))
     lines = [
         category_line("👤", "My Account"), "",
-        design.field("Telegram ID", u["telegram_id"]),
-        design.field("Username", u["username"]),
-        design.field("State", u["state"]),
-        design.field("Registered", u["created_at"]),
-        design.field("Last activity", u["last_activity"]),
+        design.field("Telegram ID", u.get("telegram_id")),
+        design.field("Username", username or "-"),
+        design.field("Display name", u.get("display_name") or "-"),
+        design.field("Account state", "%s %s" % (glyph, state_word)),
+        design.field("Registered", str(u.get("created_at") or "-")[:16]),
+        design.field("Last activity", str(u.get("last_activity") or "-")[:16]),
+        "",
+        design.category("📊", "Personal Activity"),
+        design.field("Host scans", host_total),
+        design.field("Completed scans", host_completed),
+        design.field("Discovery sessions", discovery_total),
+        design.field("Image scans", image_total),
+        design.field("Saved reports", host_completed + image_reports),
+        design.field("Unread notifications", unread),
     ]
-    await say(q, render("\n".join(lines)), markup=back_to_user_menu())
+    markup = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("📄 My Reports", callback_data="user:reports"),
+            InlineKeyboardButton("🗂️ Scan History", callback_data="user:history"),
+        ],
+        [
+            InlineKeyboardButton("🔔 Notifications", callback_data="user:notifications"),
+            InlineKeyboardButton("📥 Import", callback_data="import:menu"),
+        ],
+        [InlineKeyboardButton("❓ Help & Contact", callback_data="user:help")],
+        back_row(),
+        [
+            InlineKeyboardButton("↩️ Back to Section", callback_data="user:usermenu"),
+            InlineKeyboardButton("🏠 Back to Main Dashboard", callback_data="user:menu"),
+        ],
+    ])
+    await replace_screen(q, render("\n".join(lines)), markup=markup)
 
 
 async def show_help(q):
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    contact_user = (Config.CONTACT_USERNAME or "@deizzen").strip() or "@deizzen"
+    if not contact_user.startswith("@"):
+        contact_user = "@" + contact_user
+    telegram_url = "https://t.me/%s" % contact_user.lstrip("@")
+    phone_display = getattr(Config, "CONTACT_PHONE", "011 448 9522")
+    whatsapp_display = getattr(Config, "CONTACT_WHATSAPP", "011 44895 22")
+    whatsapp_username = getattr(Config, "CONTACT_WHATSAPP_USERNAME", "@deizzen001")
+    digits = "".join(ch for ch in whatsapp_display if ch.isdigit())
+    international = digits
+    if digits.startswith("0") and len(digits) >= 10:
+        international = "254" + digits[1:]
+    whatsapp_url = "https://wa.me/%s" % international
+    call_url = "tel:+%s" % international
     lines = [
-        category_line("❓", "Help and Commands"), "",
+        category_line("❓", "Help and Contact"), "",
         design.category("🔍", "Host Scanner"),
-        design.field("Command", "/scan <host>"),
-        design.category("🎛️", "Custom and Bulk"),
-        design.field("Ports", "/ports <host> [ports]"),
+        design.field("Automatic", "Submit one hostname, URL or IP address"),
+        design.field("Custom", "Select one or more scan categories"),
+        design.field("Bulk", "Submit multiple hosts; each host keeps its result"),
+        design.category("🔎", "Subdomain Discovery"),
+        design.field("Input", "A public domain name"),
+        design.field("Output", "Verified, priority, limited and rejected candidates"),
         design.category("🖼️", "Image Scanner"),
-        design.field("Command", "/image · or send a screenshot"),
+        design.field("Input", "Upload a screenshot or send an image"),
         design.field("Output", "OCR targets → Host Scanner / Subdomain Discovery"),
-        design.category("🌐", "WebSocket Test"),
+        design.category("🌐", "WebSocket Tester"),
         design.field("Command", "/ws <wss://endpoint>"),
-        design.category("🔍", "Subdomain Discovery"),
-        design.field("Command", "/discover <domain>"),
-        design.category("🗂️", "History and Account"),
+        design.category("📥", "Universal Import"),
+        design.field("Input", ".txt or .csv file, or pasted values"),
+        design.category("🗂️", "History, Reports and Account"),
         design.field("History", "/history"),
         design.field("Account", "/account"),
+        design.field("Notifications", "/notifications"),
+        "",
+        design.category("📞", "Contact the Administrator"),
+        design.field("Telegram", "%s · %s" % (contact_user, telegram_url)),
+        design.field("WhatsApp", "%s · %s" % (whatsapp_display, whatsapp_username)),
+        design.field("Phone", phone_display),
         "",
         design.note("All tools are also available as buttons on the dashboard."),
     ]
-    await say(q, render("\n".join(lines)), markup=back_to_user_menu())
+    markup = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("✈️ Telegram", url=telegram_url),
+            InlineKeyboardButton("💬 WhatsApp", url=whatsapp_url),
+        ],
+        [InlineKeyboardButton("📞 Call %s" % phone_display, url=call_url)],
+        [
+            InlineKeyboardButton(BACK, callback_data="nav:back"),
+            InlineKeyboardButton(BACK_SECTION, callback_data="user:usermenu"),
+            InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu"),
+        ],
+    ])
+    await replace_screen(q, render("\n".join(lines)), markup=markup)
 
 
 # Admin helpers
@@ -1339,6 +1849,7 @@ async def admin_users_list(q, tg_id):
     lines.append("")
     lines.append(design.note("Commands: /approve <id>, /reject <id> [reason], /block <id>, /suspend <id>, /restore <id>."))
     if kb_rows:
+        kb_rows.extend(back_to_admin_menu().inline_keyboard)
         kb = InlineKeyboardMarkup(kb_rows)
         await say(q, admin_page("User Management", lines), markup=kb)
     else:
@@ -1370,15 +1881,13 @@ async def admin_registry_page(q, page=1):
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
     btns = []
     if page > 1:
-        btns.append(InlineKeyboardButton("Prev", callback_data=f"admin:registry:page:{page-1}"))
+        btns.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"admin:registry:page:{page-1}"))
     if page * 8 < total:
-        btns.append(InlineKeyboardButton("Next", callback_data=f"admin:registry:page:{page+1}"))
-    kb = InlineKeyboardMarkup([btns] if btns else []) if btns else None
+        btns.append(InlineKeyboardButton("➡️ Next", callback_data=f"admin:registry:page:{page+1}"))
+    rows_kb = [btns] if btns else []
+    rows_kb.extend(back_to_admin_menu().inline_keyboard)
     text = admin_page("Registry", lines)
-    if kb:
-        await say(q, text, markup=kb)
-    else:
-        await say(q, text, markup=back_to_admin_menu())
+    await say(q, text, markup=InlineKeyboardMarkup(rows_kb))
 
 
 async def admin_scans(q):

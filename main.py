@@ -79,7 +79,13 @@ def main():
     from bot.handlers.notifications import notifications_command, notifications_callback
     from bot.handlers.registry_views import registry_router
     from bot.handlers.requests import request_conversation
+    from bot.handlers.admin_messages import admin_message_conversation
+    from bot.handlers.invoice_ops import (
+        admin_invoice_conversation, invoice_proof_conversation,
+        set_payment_info_command,
+    )
     from bot.handlers.text_router import text_router
+    from bot.handlers.import_ops import import_command, import_message_handler
     from bot.handlers.image_ops import image_command, image_message_handler
     from bot.handlers.commands import (
         scan_command, sni_command, ws_command, discover_command,
@@ -99,6 +105,7 @@ def main():
     app.add_handler(CommandHandler("ws", ws_command))
     app.add_handler(CommandHandler("discover", discover_command))
     app.add_handler(CommandHandler("image", image_command))
+    app.add_handler(CommandHandler("import", import_command))
     app.add_handler(CommandHandler("history", history_command))
     app.add_handler(CommandHandler("notifications", notifications_command))
     app.add_handler(CommandHandler("compare", compare_command))
@@ -120,11 +127,25 @@ def main():
     app.add_handler(CommandHandler("recover", recover_command))
     # One short conversation carries a user's request to the administrator.
     app.add_handler(request_conversation)
+    # Invoice conversations run before the general callback router so their
+    # state handlers own the reply while a form is active.
+    app.add_handler(admin_invoice_conversation)
+    app.add_handler(invoice_proof_conversation)
+    app.add_handler(CommandHandler("setpaymentinfo", set_payment_info_command))
+    # Administrator-to-user message/document delivery conversation runs before
+    # the general callback router so its state handlers own the reply.
+    app.add_handler(admin_message_conversation)
     # Registry pages have their own small handler, registered first so the
     # host detail view and its change history are reachable.
     app.add_handler(CallbackQueryHandler(notifications_callback, pattern=r"^notif:"))
     app.add_handler(CallbackQueryHandler(registry_router, pattern=r"^admin:registry"))
     app.add_handler(CallbackQueryHandler(callback_router))
+    # Import files are handled while an import prompt is armed; the handler
+    # returns for all other documents.  It runs before the image handler.
+    app.add_handler(MessageHandler(
+        filters.Document.TEXT | filters.Document.FileExtension("csv"),
+        import_message_handler,
+    ), group=-1)
     # Image Scanner: a photo or image document is OCRed without requiring a
     # command.  It is registered before the text router so an image is never
     # mistaken for a scan target.

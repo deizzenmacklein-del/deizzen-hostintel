@@ -492,4 +492,150 @@ CREATE TABLE IF NOT EXISTS image_user_settings (
     updated_at TEXT NOT NULL
 );
 
+-- Universal import records.  One row per submitted file or pasted list; the
+-- accepted and rejected items stay available for review and reuse.
+CREATE TABLE IF NOT EXISTS import_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    import_id TEXT UNIQUE NOT NULL,
+    user_telegram_id INTEGER NOT NULL,
+    module TEXT NOT NULL,
+    source_format TEXT,
+    filename TEXT,
+    content_hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'COMPLETED',
+    total_rows INTEGER NOT NULL DEFAULT 0,
+    accepted_rows INTEGER NOT NULL DEFAULT 0,
+    rejected_rows INTEGER NOT NULL DEFAULT 0,
+    duplicate_rows INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    finished_at TEXT,
+    used_at TEXT,
+    error TEXT,
+    UNIQUE(user_telegram_id, module, content_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_import_records_owner
+    ON import_records(user_telegram_id, module, id);
+
+CREATE TABLE IF NOT EXISTS import_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    import_id TEXT NOT NULL,
+    item_number INTEGER NOT NULL,
+    raw_value TEXT,
+    normalized_value TEXT,
+    validation_status TEXT NOT NULL DEFAULT 'REJECTED',
+    validation_message TEXT,
+    duplicate INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    UNIQUE(import_id, item_number),
+    FOREIGN KEY(import_id) REFERENCES import_records(import_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_import_items_import
+    ON import_items(import_id, item_number);
+
+-- Admin-to-user messages and document deliveries.  The row keeps the actual
+-- administrator, the recipient, the content reference and delivery result.
+CREATE TABLE IF NOT EXISTS admin_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    delivery_id TEXT UNIQUE NOT NULL,
+    admin_telegram_id INTEGER NOT NULL,
+    recipient_telegram_id INTEGER NOT NULL,
+    message_text TEXT,
+    document_name TEXT,
+    document_type TEXT,
+    scan_reference TEXT,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    telegram_message_id INTEGER,
+    error TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    document_file_id TEXT,
+    created_at TEXT NOT NULL,
+    delivered_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_admin_messages_admin
+    ON admin_messages(admin_telegram_id, id);
+CREATE INDEX IF NOT EXISTS idx_admin_messages_recipient
+    ON admin_messages(recipient_telegram_id, id);
+
+-- Invoices, line items, payments and the invoice audit trail.
+CREATE TABLE IF NOT EXISTS invoices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    invoice_id TEXT UNIQUE NOT NULL,
+    invoice_number TEXT UNIQUE,
+    customer_telegram_id INTEGER NOT NULL,
+    created_by INTEGER,
+    status TEXT NOT NULL DEFAULT 'DRAFT',
+    currency TEXT NOT NULL DEFAULT 'USD',
+    issue_date TEXT,
+    due_date TEXT,
+    subtotal REAL NOT NULL DEFAULT 0,
+    discount_type TEXT,
+    discount_value REAL NOT NULL DEFAULT 0,
+    discount_amount REAL NOT NULL DEFAULT 0,
+    tax_rate REAL NOT NULL DEFAULT 0,
+    tax_amount REAL NOT NULL DEFAULT 0,
+    total REAL NOT NULL DEFAULT 0,
+    amount_paid REAL NOT NULL DEFAULT 0,
+    balance REAL NOT NULL DEFAULT 0,
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    issued_at TEXT,
+    cancelled_at TEXT,
+    cancelled_by INTEGER,
+    cancel_reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_invoices_customer
+    ON invoices(customer_telegram_id, id);
+CREATE INDEX IF NOT EXISTS idx_invoices_status
+    ON invoices(status);
+
+CREATE TABLE IF NOT EXISTS invoice_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    invoice_id TEXT NOT NULL,
+    line_number INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    quantity REAL NOT NULL DEFAULT 1,
+    unit_price REAL NOT NULL DEFAULT 0,
+    line_total REAL NOT NULL DEFAULT 0,
+    UNIQUE(invoice_id, line_number),
+    FOREIGN KEY(invoice_id) REFERENCES invoices(invoice_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice
+    ON invoice_items(invoice_id, line_number);
+
+CREATE TABLE IF NOT EXISTS invoice_payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    payment_id TEXT UNIQUE NOT NULL,
+    invoice_id TEXT NOT NULL,
+    amount REAL NOT NULL,
+    method TEXT,
+    reference TEXT,
+    note TEXT,
+    proof_text TEXT,
+    proof_file_id TEXT,
+    status TEXT NOT NULL DEFAULT 'RECORDED',
+    submitted_by INTEGER,
+    reviewed_by INTEGER,
+    reviewed_at TEXT,
+    review_note TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(invoice_id) REFERENCES invoices(invoice_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_invoice_payments_invoice
+    ON invoice_payments(invoice_id, id);
+CREATE INDEX IF NOT EXISTS idx_invoice_payments_status
+    ON invoice_payments(status);
+
+CREATE TABLE IF NOT EXISTS invoice_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    invoice_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    actor_telegram_id INTEGER,
+    detail TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(invoice_id) REFERENCES invoices(invoice_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_invoice_events_invoice
+    ON invoice_events(invoice_id, id);
+
 """

@@ -394,7 +394,7 @@ def test_candidate_actions_include_full_report_pdf_txt_and_two_navs():
     assert "📄 View Full Report" in labels
     assert "📕 PDF" in labels
     assert "📝 TXT" in labels
-    assert "◀️ Back to Section" in labels
+    assert "↩️ Back to Section" in labels
     assert "🏠 Back to Main Dashboard" in labels
     assert "dscan:SCAN-boundary:inspectfull:1" in callbacks
     assert "dscan:SCAN-boundary:inspectexport:1:pdf" in callbacks
@@ -555,5 +555,5 @@ def test_scan_and_menu_keyboards_carry_the_two_navigation_options():
         labels.extend(
             button.text for row in markup.inline_keyboard for button in row
         )
-    assert "◀️ Back to Section" in labels
+    assert "↩️ Back to Section" in labels
     assert "🏠 Back to Main Dashboard" in labels

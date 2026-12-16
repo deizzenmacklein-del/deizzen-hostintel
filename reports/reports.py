@@ -58,6 +58,8 @@ def pdf_safe(text, limit=4096):
 
 
 def text_to_pdf(title, text):
+    from reports.branding import append_branding
+    text = append_branding(text, report_type=str(title or "Report"))
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=letter)
     width, height = letter

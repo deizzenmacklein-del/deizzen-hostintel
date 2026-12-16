@@ -502,14 +502,32 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
     # server does not add its full time to the scan.  No check is skipped and
     # every result keeps its own observation time.
     cancel_event = threading.Event()
-    want_dns = mode in ("auto",) or bool(options and options.get("dns"))
+    # Empty options means a comprehensive scan.  Explicit per-category options
+    # come from Automatic/Bulk (all true) or Custom (only chosen categories).
+    explicit = any(
+        key in options for key in ("dns", "http", "ip", "server")
+    )
+
+    def _enabled(key):
+        if not explicit:
+            return True
+        return bool(options.get(key))
+
+    want_dns = _enabled("dns")
+    want_http = _enabled("http")
+    want_ip = _enabled("ip")
+    want_server = _enabled("server")
     dns_task = None
     if want_dns:
         dns_task = asyncio.ensure_future(_dns_lookup(host, cancel_event))
     registration_task = (
-        asyncio.ensure_future(_registration_lookup(host)) if host else None
+        asyncio.ensure_future(_registration_lookup(host))
+        if host and want_dns else None
     )
-    http_task = asyncio.ensure_future(_http_lookup(host, target, url))
+    http_task = (
+        asyncio.ensure_future(_http_lookup(host, target, url))
+        if want_http else None
+    )
     want_subdomains = bool(options.get("subdomains")) and bool(host) and not _is_ip_literal(host)
     subdomain_task = (
         asyncio.ensure_future(_subdomain_lookup(host)) if want_subdomains else None
@@ -567,7 +585,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
         raise
     dns_result = dns_task.result() if dns_task is not None else None
     registration = registration_task.result() if registration_task is not None else None
-    http_result = http_task.result()
+    http_result = http_task.result() if http_task is not None else {}
     subdomains = subdomain_task.result() if subdomain_task is not None else None
     isp_ledger = isp_task.result() if isp_task is not None else None
     provider_intel = provider_task.result() if provider_task is not None else None
@@ -584,7 +602,10 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
     if isinstance(dns_result, dict) and dns_result.get("error"):
         result["errors"].append(f"DNS: {dns_result['error']}")
     result["dns"] = dns_result
-    result["coverage"]["dns"] = "COMPLETED" if dns_result and not dns_result.get("error") else "PARTIALLY COMPLETED"
+    if want_dns:
+        result["coverage"]["dns"] = "COMPLETED" if dns_result and not dns_result.get("error") else "PARTIALLY COMPLETED"
+    else:
+        result["coverage"]["dns"] = "NOT TESTED (not selected)"
     # A public NXDOMAIN is not proof that a local or custom namespace does not
     # exist.  Keep the namespace with the result so the report can say so.
     try:
@@ -614,7 +635,8 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
         result["freshness"] = assess_freshness(result)
         return result
     result["coverage"]["registration"] = (
-        registration.get("status") if registration else "NOT TESTED"
+        registration.get("status") if registration else
+        ("NOT TESTED (not selected)" if not want_dns else "NOT TESTED")
     )
 
     # DNSSEC result (separate status; records alone never prove validation).
@@ -659,7 +681,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
     # scan.  A missing record is reported as such; it is never fabricated.
     result["reverse_dns"] = None
     result["reverse_dns_error"] = None
-    if ip:
+    if ip and (want_dns or want_ip):
         ptr_name, ptr_error = _ptr_from_dns(dns_result, ip)
         if dns_result is None or ptr_error == "DNS lookup failed":
             try:
@@ -702,7 +724,10 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
             or http_result.get("certificate_error")
         ):
             result["sni"] = host
-    result["coverage"]["http"] = "COMPLETED" if http_result and not (http_result.get("errors")) else "PARTIALLY COMPLETED"
+    if want_http:
+        result["coverage"]["http"] = "COMPLETED" if http_result and not (http_result.get("errors")) else "PARTIALLY COMPLETED"
+    else:
+        result["coverage"]["http"] = "NOT TESTED (not selected)"
     if subdomains is not None:
         result["coverage"]["subdomains"] = (
             "PARTIALLY COMPLETED" if subdomains.get("error") else "COMPLETED"
@@ -719,7 +744,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
     # IP intelligence: the geolocation lookup and the RDAP lookup are
     # independent, so they run at the same time.
     ip_intel = None
-    if ip:
+    if ip and want_ip:
         try:
             ip_intel, rdap = await asyncio.gather(
                 ip_lookup_basic(ip), rdap_lookup(ip)
@@ -732,13 +757,16 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
             ip_intel = {"error": str(e)}
             result["errors"].append(f"IP intel: {e}")
     result["ip_intel"] = ip_intel
-    result["coverage"]["ip_intelligence"] = "COMPLETED" if ip_intel and not ip_intel.get("error") else "PARTIALLY COMPLETED"
+    if want_ip:
+        result["coverage"]["ip_intelligence"] = "COMPLETED" if ip_intel and not ip_intel.get("error") else "PARTIALLY COMPLETED"
+    else:
+        result["coverage"]["ip_intelligence"] = "NOT TESTED (not selected)"
     await _emit(58, "reverse DNS and IP intelligence complete")
 
     # Server tech
     headers = {}
     body_snippet = None
-    if http_result:
+    if want_server and http_result:
         headers = http_result.get("headers") or {}
         body_snippet = http_result.get("body_snippet")
         server = http_result.get("server_header")
@@ -754,6 +782,9 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
             result["cdn"]["origin_evidence"] = (
                 "No CDN or proxy signal was observed; no origin address was inferred."
             )
+    elif not want_server:
+        result["server_tech"] = {"technologies": [], "classification": "NOT TESTED"}
+        result["cdn"] = {"classification": "NOT TESTED", "provider": None, "evidence": []}
     else:
         result["server_tech"] = {"technologies": [], "classification": "UNKNOWN"}
         result["cdn"] = {"classification": "NOT DETECTED", "provider": None, "evidence": []}
@@ -802,9 +833,13 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
                 "observed_at": _now(),
             }
 
-    result["coverage"]["technology"] = "COMPLETED" if result["server_tech"].get("technologies") else "PARTIALLY COMPLETED"
-    result["coverage"]["cdn"] = "COMPLETED" if result["cdn"].get("provider") else "PARTIALLY COMPLETED"
-    result["coverage"]["tls"] = "COMPLETED" if result.get("tls_version") else "NOT TESTED"
+    if want_server:
+        result["coverage"]["technology"] = "COMPLETED" if result["server_tech"].get("technologies") else "PARTIALLY COMPLETED"
+        result["coverage"]["cdn"] = "COMPLETED" if result["cdn"].get("provider") else "PARTIALLY COMPLETED"
+    else:
+        result["coverage"]["technology"] = "NOT TESTED (not selected)"
+        result["coverage"]["cdn"] = "NOT TESTED (not selected)"
+    result["coverage"]["tls"] = ("COMPLETED" if result.get("tls_version") else "NOT TESTED") if want_http else "NOT TESTED (not selected)"
     await _emit(70, "technology and CDN detection complete")
 
     # Controlled port/service identification (only when asked).
@@ -863,7 +898,10 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
             return result
     else:
         result["coverage"]["ports"] = "NOT TESTED (allowlisted, on request)"
-    result["coverage"]["performance"] = "COMPLETED" if http_result and http_result.get("response_time_ms") is not None else "PARTIALLY COMPLETED"
+    result["coverage"]["performance"] = (
+        ("COMPLETED" if http_result and http_result.get("response_time_ms") is not None else "PARTIALLY COMPLETED")
+        if want_http else "NOT TESTED (not selected)"
+    )
     result["providers"] = None
     result["provider_summary"] = None
     if options and options.get("providers"):

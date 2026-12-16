@@ -33,7 +33,7 @@ async def notifications_command(update: Update, context: ContextTypes.DEFAULT_TY
     counts = await centre.unread_counts(tg_id)
     text = render("\n".join(centre_lines(counts)))
     await update.message.reply_text(
-        text, parse_mode="HTML", reply_markup=category_buttons(),
+        text, parse_mode="HTML", reply_markup=category_buttons(with_nav=True),
     )
 
 
@@ -45,22 +45,24 @@ async def notifications_callback(update: Update, context: ContextTypes.DEFAULT_T
     if not allowed:
         await q.answer("Access not allowed.", show_alert=True)
         return
+    from bot.handlers.callbacks import _apply_navigation
+    _apply_navigation(q.data, context.user_data)
     payload = q.data.split(":", 1)[1] if ":" in q.data else "MENU"
     await q.answer()
     if payload == "MENU":
         counts = await centre.unread_counts(tg_id)
-        await _show(context.bot, q.message.chat_id, render("\n".join(centre_lines(counts))), category_buttons(), q.message)
+        await _show(context.bot, q.message.chat_id, render("\n".join(centre_lines(counts))), category_buttons(with_nav=True), q.message)
         return
     if payload not in centre.CATEGORIES:
         await _show(
             context.bot, q.message.chat_id,
             render("\n".join([design.warning("Unknown notification category.")])),
-            category_buttons(), q.message,
+            category_buttons(with_nav=True), q.message,
         )
         return
     rows = await centre.list_for(tg_id, payload, limit=20)
     counts = await centre.unread_counts(tg_id)
     text = render("\n".join(category_lines(payload, rows, unread=counts.get(payload, 0))))
-    await _show(context.bot, q.message.chat_id, text, category_buttons(), q.message)
+    await _show(context.bot, q.message.chat_id, text, category_buttons(with_nav=True), q.message)
     # Opening a category marks it read, so the unread count stays honest.
     await centre.mark_read(tg_id, payload)

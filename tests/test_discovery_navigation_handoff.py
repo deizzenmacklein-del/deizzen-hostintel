@@ -107,7 +107,13 @@ async def test_user_panel_and_admin_panel_are_separate_destinations():
     markup = (messages.edits + messages.replies)[-1][1]
     calls = callbacks_in(markup)
     assert "user:host_scanner" in calls
-    assert not any(value.startswith("admin:") for value in calls)
+    # 1001 is an administrator, so the User Panel offers the Admin Panel switch;
+    # an ordinary user's User Panel never contains an admin callback.
+    assert "admin:menu" in calls
+    from bot.keyboards.user_kb import user_main_menu
+    ordinary_calls = callbacks_in(user_main_menu(admin=False))
+    assert "user:host_scanner" in ordinary_calls
+    assert not any(value.startswith("admin:") for value in ordinary_calls)
 
     screens.reset()
     update = FakeUpdate("admin:menu", 1001)
@@ -119,7 +125,8 @@ async def test_user_panel_and_admin_panel_are_separate_destinations():
     assert "CONTROL CENTER" in text
     calls = callbacks_in((messages.edits + messages.replies)[-1][1])
     assert "admin:full" in calls
-    assert "user:host_scanner" in calls
+    assert "user:menu" in calls
+    assert "admin:invoices" in calls
 
 
 @pytest.mark.asyncio
@@ -272,12 +279,13 @@ def test_handoff_menu_has_exactly_the_six_agreed_actions():
         "scanview:SCAN-handoff:full",
         "export:SCAN-handoff:pdf",
         "export:SCAN-handoff:txt",
+        "export:SCAN-handoff:xlsx",
         "dscan:SCAN-discovery:menu",
         "user:menu",
     ]
     assert labels == [
-        "🔄 Rescan", "📄 Full Report", "📕 PDF", "📝 TXT",
-        "◀️ Back to Discovery Session", "🏠 Back to Main Dashboard",
+        "🔍 Run Host Scan", "📄 Full Report", "📕 PDF", "📝 TXT", "📗 Excel",
+        "↩️ Back to Section", "🏠 Back to Main Dashboard",
     ]
     for forbidden in ("dns", "ip", "tech", "http", "tls", "dnssec",
                       "security", "ports", "cdn", "perf", "related", "redirect"):
@@ -489,13 +497,14 @@ async def test_completed_handoff_scan_shows_only_the_six_actions(monkeypatch):
     messages = update.effective_message.replies
     assert any("HOST INTELLIGENCE REPORT" in visible(text) for text, _ in messages)
     calls = callbacks_in(messages[-1][1])
-    assert len(calls) == 6
+    assert len(calls) == 7
     assert calls[0].startswith("scanview:") and calls[0].endswith(":rescan")
     assert calls[1].endswith(":full")
     assert calls[2].endswith(":pdf")
     assert calls[3].endswith(":txt")
-    assert calls[4] == origin["back_callback"]
-    assert calls[5] == "user:menu"
+    assert calls[4].endswith(":xlsx")
+    assert calls[5] == origin["back_callback"]
+    assert calls[6] == "user:menu"
     assert not any(":dns" in value or ":security" in value for value in calls)
     job_id = calls[0].split(":")[1]
     cached = await load_scan(job_id)

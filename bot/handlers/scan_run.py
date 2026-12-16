@@ -20,6 +20,14 @@ from bot.handlers.scan_ref import new_scan_ref
 logger = logging.getLogger(__name__)
 
 
+async def _notify_scan(tg_id, job_id, scan_type, target, status):
+    try:
+        from notifications.centre import notify_scan_lifecycle
+        await notify_scan_lifecycle(tg_id, job_id, scan_type, target, status)
+    except Exception as e:
+        logger.debug("scan lifecycle notification skipped: %s", e)
+
+
 def _job_id():
     return new_scan_ref()
 
@@ -58,35 +66,46 @@ async def _send_isp_ledger_alert(update, tg_id, scan):
 
 
 def scan_options(mode, cats):
-    """Map the chosen mode to the optional live checks.
+    """Map the chosen mode to the live checks that should run.
 
-    DNS, HTTP, IP and server intelligence are the core host scan and always
-    run.  Port and subdomain checks are the expensive parts; automatic mode
-    includes them, custom mode includes them when selected.
+    Automatic and bulk scans run the comprehensive set.  A custom scan runs
+    only the categories the user selected, so one category never silently
+    forces every other category to run.
     """
     selected = set(cats or [])
-    automatic = mode == "auto" or not selected
+    if mode in ("auto", "bulk") or (mode != "custom" and not selected):
+        return {
+            "dns": True, "http": True, "ip": True, "server": True,
+            "ports": True, "subdomains": True,
+        }
+    if mode == "custom" and not selected:
+        return {
+            "dns": False, "http": False, "ip": False, "server": False,
+            "ports": False, "subdomains": False,
+        }
     return {
-        "dns": True,
-        "http": True,
-        "ip": True,
-        "server": True,
-        "ports": automatic or "ports" in selected,
-        "subdomains": automatic or "subdomains" in selected,
+        "dns": "dns" in selected,
+        "http": "http" in selected,
+        "ip": "ip" in selected,
+        "server": "server" in selected,
+        "ports": "ports" in selected,
+        "subdomains": "subdomains" in selected,
     }
 
 
 def _discovery_back_markup(origin):
     """Failure/cancel navigation for a Discovery-originated scan."""
-    rows = []
-    if origin:
-        rows.append([InlineKeyboardButton(
-            "◀️ Back to Discovery Session",
-            callback_data=origin.get("back_callback") or "user:usermenu",
-        )])
-    rows.append([InlineKeyboardButton(
-        "🏠 Back to Main Dashboard", callback_data="user:menu",
-    )])
+    from bot.keyboards.user_kb import (
+        BACK_SECTION, MAIN_DASHBOARD, back_row,
+    )
+    rows = [
+        back_row(),
+        [InlineKeyboardButton(
+            BACK_SECTION,
+            callback_data=(origin or {}).get("back_callback") or "user:usermenu",
+        )],
+        [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
+    ]
     return InlineKeyboardMarkup(rows)
 
 
@@ -161,6 +180,7 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
                 {"status": "FAILED", "finished_at": now_iso(), "error": error_text[:500]},
                 "job_id=?", (job_id,),
             )
+            await _notify_scan(tg_id, job_id, "HOST_SCAN", target, "FAILED")
             try:
                 await msg.edit_text(
                     render("\n".join([
@@ -187,6 +207,7 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
                 "job_id=?",
                 (job_id,),
             )
+            await _notify_scan(tg_id, job_id, "HOST_SCAN", target, "CANCELLED")
             await msg.edit_text(
                 render("\n".join([
                     design.category(design.GLYPH["cancel"], "Scan Cancelled"), "",
@@ -238,6 +259,7 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
             "scanned_at": now_iso(),
         })
         await db.update("scan_jobs", {"status": "COMPLETED", "finished_at": now_iso(), "result_summary": report[:500]}, "job_id=?", (job_id,))
+        await _notify_scan(tg_id, job_id, "HOST_SCAN", target, "COMPLETED")
         # Real-time registry update: any qualifying live observation, not only
         # HTTP 200.  A 403 or a DNS answer is still a real host.
         registry_note = ""
@@ -312,6 +334,7 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
     except Exception as e:
         logger.exception("scan failed")
         await db.update("scan_jobs", {"status": "FAILED", "finished_at": now_iso(), "error": str(e)}, "job_id=?", (job_id,))
+        await _notify_scan(tg_id, job_id, "HOST_SCAN", target, "FAILED")
         await msg.edit_text(
             render("\n".join([
                 design.category(design.GLYPH["bad"], "Scan Failed"), "",
@@ -319,5 +342,9 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
                 design.warning(str(e)[:300]),
             ])),
             parse_mode="HTML",
+            reply_markup=(
+                _discovery_back_markup(discovery_origin)
+                if discovery_origin else back_to_user_menu()
+            ),
         )
         return {"status": "FAILED", "job_id": job_id}

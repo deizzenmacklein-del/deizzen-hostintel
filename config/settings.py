@@ -48,6 +48,9 @@ class Config:
     BACKUP_OWNER_ID: int = _int("BACKUP_OWNER_ID", 0)
     # One configuration source for the administrator's Telegram profile link.
     CONTACT_USERNAME: str = os.getenv("CONTACT_USERNAME", "@deizzen")
+    CONTACT_PHONE: str = os.getenv("CONTACT_PHONE", "011 448 9522")
+    CONTACT_WHATSAPP: str = os.getenv("CONTACT_WHATSAPP", "011 44895 22")
+    CONTACT_WHATSAPP_USERNAME: str = os.getenv("CONTACT_WHATSAPP_USERNAME", "@deizzen001")
 
     # Deployment
     DEPLOYMENT_MODE: str = os.getenv("DEPLOYMENT_MODE", "polling")  # polling or webhook

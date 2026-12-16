@@ -163,6 +163,14 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "finished_at": now_iso(),
             "result_summary": report[:500],
         }, "job_id=?", (job_id,))
+        try:
+            from notifications.centre import notify_scan_lifecycle
+            await notify_scan_lifecycle(
+                tg_id, job_id, "PORT_SCAN", host,
+                "CANCELLED" if was_cancelled else "COMPLETED",
+            )
+        except Exception:
+            pass
         store_scan(job_id, "PORT_SCAN", scan, report, summary=summary, user_id=tg_id)
         try:
             import json as _json
@@ -194,6 +202,11 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         logger.exception("ports failed")
         await db.update("scan_jobs", {"status": "FAILED", "finished_at": now_iso(), "error": str(e)[:300]}, "job_id=?", (job_id,))
+        try:
+            from notifications.centre import notify_scan_lifecycle
+            await notify_scan_lifecycle(tg_id, job_id, "PORT_SCAN", host, "FAILED")
+        except Exception:
+            pass
         await msg.edit_text(
             render("\n".join([
                 design.category(design.GLYPH["bad"], "Port Diagnostics Failed"), "",
@@ -201,4 +214,5 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 design.warning(str(e)[:300]),
             ])),
             parse_mode="HTML",
+            reply_markup=back_to_user_menu(),
         )

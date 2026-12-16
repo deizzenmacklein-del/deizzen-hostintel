@@ -29,9 +29,22 @@ EVENT_GLYPHS = {
     "request_answered": "✅",
     "discovery_started": "🧭",
     "discovery_completed": "🌐",
+    "scan_completed": "✅",
     "scan_failed": "⚠️",
     "scan_cancelled": "🛑",
+    "report_ready": "📄",
+    "image_completed": "🖼️",
+    "image_failed": "⚠️",
+    "image_cancelled": "🛑",
+    "admin_message": "📩",
     "isp_ledger_finding": "🔎",
+    "invoice_issued": "🧾",
+    "invoice_cancelled": "🛑",
+    "invoice_paid": "✅",
+    "payment_recorded": "💳",
+    "payment_proof_submitted": "📤",
+    "payment_proof_approved": "✅",
+    "payment_proof_rejected": "❌",
     "system": "⚙️",
 }
 
@@ -48,6 +61,55 @@ def category_glyph(category):
 
 def event_glyph(event):
     return EVENT_GLYPHS.get(str(event or ""), DEFAULT_EVENT_GLYPH)
+
+
+async def notify_scan_lifecycle(owner_telegram_id, job_id, scan_type, target,
+                                status):
+    """Store one deduped completion/failure/cancel event for a scan job."""
+    st = str(status or "").upper()
+    label = {
+        "HOST_SCAN": "Host scan", "DISCOVERY": "Subdomain discovery",
+        "PORT_SCAN": "Port scan", "SNI_SCAN": "TLS/SNI analysis",
+        "WS_TEST": "WebSocket test",
+    }.get(str(scan_type or "").upper(), "Scan")
+    if st in ("COMPLETED", "SUCCESS", "PARTIAL", "NO_TARGETS"):
+        if str(scan_type or "").upper() == "DISCOVERY":
+            return False
+        event = "scan_completed"
+        subject = str(target or job_id)
+        detail = "%s complete · report ready · %s" % (label, job_id)
+    elif st in ("CANCELLED", "CANCELED"):
+        event = "scan_cancelled"
+        subject = str(target or job_id)
+        detail = "%s cancelled · %s" % (label, job_id)
+    else:
+        event = "scan_failed"
+        subject = str(target or job_id)
+        detail = "%s failed · %s" % (label, job_id)
+    category = DISCOVERY_UPDATES if str(scan_type or "").upper() == "DISCOVERY" else SYSTEM
+    return await add(
+        owner_telegram_id, category, event, subject=subject, detail=detail,
+        dedupe_key="%s:%s" % (event, job_id),
+    )
+
+
+async def notify_image_lifecycle(owner_telegram_id, scan_id, filename, status):
+    """Store one deduped Image Scanner lifecycle event."""
+    if not owner_telegram_id or not scan_id:
+        return False
+    st = str(status or "").upper()
+    if st in ("CANCELLED", "CANCELED"):
+        event, word = "image_cancelled", "Image scan cancelled"
+    elif st in ("FAILED", "ERROR"):
+        event, word = "image_failed", "Image scan failed"
+    else:
+        event, word = "image_completed", "Image scan complete"
+    return await add(
+        owner_telegram_id, SYSTEM, event,
+        subject=str(filename or scan_id),
+        detail="%s · report ready · %s" % (word, scan_id),
+        dedupe_key="%s:%s" % (event, scan_id),
+    )
 
 
 async def add(owner_telegram_id, category, event, subject=None, detail=None, dedupe_key=None):

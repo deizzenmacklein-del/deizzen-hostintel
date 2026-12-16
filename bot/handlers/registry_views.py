@@ -53,6 +53,9 @@ async def registry_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await has_permission(tg_id, REQUIRED_PERMISSION):
         await _denied(q, "This account lacks the required permission.")
         return
+    from bot.handlers.callbacks import _apply_navigation
+    if context is not None and getattr(context, "user_data", None) is not None:
+        _apply_navigation(data, context.user_data)
     if data.startswith(PREFIX + ":host:"):
         await registry_host_page(q, _number_from(data))
         return
@@ -113,10 +116,11 @@ async def registry_list_page(q, page=1, per_page=PER_PAGE):
     ]
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton("Prev", callback_data=f"{PREFIX}:page:{page-1}"))
+        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"{PREFIX}:page:{page-1}"))
     if page * per_page < total:
-        nav.append(InlineKeyboardButton("Next", callback_data=f"{PREFIX}:page:{page+1}"))
+        nav.append(InlineKeyboardButton("➡️ Next", callback_data=f"{PREFIX}:page:{page+1}"))
     keyboard = [host_row] + ([nav] if nav else [])
+    keyboard.extend(back_to_admin_menu().inline_keyboard)
     await say(q, admin_page("Registry", lines), markup=InlineKeyboardMarkup(keyboard))
 
 
@@ -168,8 +172,13 @@ async def registry_host_page(q, registry_number):
             lines.append(design.note(str(row["changed_at"])[:19]))
     else:
         lines.append(design.note("No changes recorded yet."))
-    back = InlineKeyboardButton("Back to list", callback_data=PREFIX)
+    from bot.keyboards.user_kb import BACK_SUBMENU, BACK_SECTION, MAIN_DASHBOARD, back_row
+    back = InlineKeyboardButton(BACK_SUBMENU, callback_data=PREFIX)
     await say(
         q, admin_page(f"Host #{entry['registry_number']}", lines),
-        markup=InlineKeyboardMarkup([[back], *back_to_admin_menu().inline_keyboard]),
+        markup=InlineKeyboardMarkup([
+            back_row(),
+            [back, InlineKeyboardButton(BACK_SECTION, callback_data="admin:menu")],
+            [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="admin:menu")],
+        ]),
     )

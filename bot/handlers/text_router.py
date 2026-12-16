@@ -23,6 +23,11 @@ async def text_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not text:
         return
 
+    if context.user_data.get("import_mode"):
+        from bot.handlers.import_ops import import_text_handler
+        if await import_text_handler(update, context, text):
+            return
+
     if context.user_data.get("image_mode"):
         # An upload prompt is for an image, not a hostname.  Clear the mode so
         # ordinary text cannot silently start a different workflow.

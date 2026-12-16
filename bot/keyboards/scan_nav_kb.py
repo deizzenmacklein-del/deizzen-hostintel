@@ -1,23 +1,30 @@
 """Keyboards for interactive scan result navigation."""
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-from bot.keyboards.user_kb import handoff_report_kb, nav_row
+from bot.keyboards.user_kb import back_row, handoff_report_kb, nav_row
 
 
 def _file_rows(job_id):
     return [
-        InlineKeyboardButton("📄 PDF", callback_data=f"export:{job_id}:pdf"),
+        InlineKeyboardButton("📕 PDF", callback_data=f"export:{job_id}:pdf"),
         InlineKeyboardButton("📝 TXT", callback_data=f"export:{job_id}:txt"),
+        InlineKeyboardButton("📊 CSV", callback_data=f"export:{job_id}:csv"),
+        InlineKeyboardButton("📗 Excel", callback_data=f"export:{job_id}:xlsx"),
     ]
 
 
 def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None,
                      provider=False, dead=False):
     # A conclusively dead host has no reachable service to investigate.  Its
-    # menu offers Subdomain Discovery and the main dashboard only.
+    # menu keeps the intelligence report and the applicable Full User Menu and
+    # Subdomain Discovery actions; host/DNS/IP/server submenus stay hidden.
     if kind == "HOST_SCAN" and dead and not discovery:
         return InlineKeyboardMarkup([
+            [InlineKeyboardButton("📄 Full Report", callback_data=f"scanview:{job_id}:full")],
+            _file_rows(job_id),
             [InlineKeyboardButton("🔎 Subdomain Discovery", callback_data="user:discovery")],
+            [InlineKeyboardButton("👥 Full User Menu", callback_data="user:usermenu")],
+            back_row(),
             [InlineKeyboardButton("🏠 Back to Main Dashboard", callback_data="user:menu")],
         ])
     # A Discovery handoff is a separate workflow.  Its report offers the six
@@ -35,6 +42,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None
             ],
             [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
             _file_rows(job_id),
+            back_row(),
             nav_row("user:host_scanner"),
         ]
         if cancellable:
@@ -48,6 +56,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None
             ],
             [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
             _file_rows(job_id),
+            back_row(),
             nav_row("user:usermenu"),
         ]
         return InlineKeyboardMarkup(rows)
@@ -59,6 +68,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None
             ],
             [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
             _file_rows(job_id),
+            back_row(),
             nav_row("user:usermenu"),
         ]
         return InlineKeyboardMarkup(rows)
@@ -96,6 +106,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None
         [InlineKeyboardButton("🔄 Rescan", callback_data=f"scanview:{job_id}:rescan")],
         [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
         _file_rows(job_id),
+        back_row(),
         nav_row("user:host_scanner"),
     ])
     if cancellable:
@@ -116,9 +127,10 @@ def section_nav(job_id, section, page=1, total=1, discovery=None):
             nav.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"scanview:{job_id}:{section}:{page-1}"))
         nav.append(InlineKeyboardButton(f"{page}/{total}", callback_data=f"scanview:{job_id}:{section}:{page}"))
         if page < total:
-            nav.append(InlineKeyboardButton("Next ➡️", callback_data=f"scanview:{job_id}:{section}:{page+1}"))
+            nav.append(InlineKeyboardButton("➡️ Next", callback_data=f"scanview:{job_id}:{section}:{page+1}"))
     if nav:
         rows.append(nav)
     rows.append([InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")])
+    rows.extend(back_row() for _ in (0,))
     rows.append(nav_row(f"scanview:{job_id}:menu"))
     return InlineKeyboardMarkup(rows)

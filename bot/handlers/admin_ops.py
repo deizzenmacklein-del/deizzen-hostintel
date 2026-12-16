@@ -2,6 +2,7 @@
 import logging
 from bot.ui import design
 from bot.ui.replies import denied, done, usage
+from bot.keyboards.admin_kb import back_to_admin_menu
 from config.settings import Config
 from security.auth import has_permission, is_admin
 from telegram import Update
@@ -59,7 +60,8 @@ async def approve_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await add(target, "USER_REQUESTS", "request_answered", subject="Registration approved", detail="Your access is now approved. Use /start to open the dashboard.", dedupe_key=f"approval:{target}:APPROVED")
     except Exception as e:
         logger.error("approve: store notification failed: %s", e)
-    await done(update, "User Approved", [design.field("Telegram ID", target)])
+    await done(update, "User Approved", [design.field("Telegram ID", target)],
+               markup=back_to_admin_menu())
     try:
         await enqueue_notification(target, "APPROVAL", {"text": "Your registration has been approved. Use /start to access the dashboard.", "target": str(target)}, notification_id=f"approval:{target}:APPROVED")
     except Exception as e:
@@ -102,7 +104,8 @@ async def reject_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await add(target, "USER_REQUESTS", "request_answered", subject="Registration rejected", detail=reason, dedupe_key=f"approval:{target}:REJECTED")
     except Exception as e:
         logger.error("reject: store notification failed: %s", e)
-    await done(update, "User Rejected", [design.field("Telegram ID", target), design.field("Reason", reason)])
+    await done(update, "User Rejected", [design.field("Telegram ID", target), design.field("Reason", reason)],
+               markup=back_to_admin_menu())
     try:
         await enqueue_notification(target, "REJECTION", {"text": f"Your registration was rejected. {reason}.", "target": str(target)}, notification_id=f"approval:{target}:REJECTED")
     except Exception as e:
@@ -138,7 +141,8 @@ async def block_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await add(target, "USER_REQUESTS", "request_answered", subject="Access blocked", detail=reason, dedupe_key=f"access:{target}:BLOCKED")
     except Exception as e:
         logger.error("block: store notification failed: %s", e)
-    await done(update, "User Blocked", [design.field("Telegram ID", target), design.field("Reason", reason)])
+    await done(update, "User Blocked", [design.field("Telegram ID", target), design.field("Reason", reason)],
+               markup=back_to_admin_menu())
     try:
         await enqueue_notification(target, "ACCESS_BLOCKED", {"text": f"Your access has been blocked. {reason}.", "target": str(target)}, notification_id=f"access:{target}:BLOCKED")
     except Exception as e:
@@ -174,7 +178,8 @@ async def suspend_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await add(target, "USER_REQUESTS", "request_answered", subject="Access suspended", detail=reason, dedupe_key=f"access:{target}:SUSPENDED")
     except Exception as e:
         logger.error("suspend: store notification failed: %s", e)
-    await done(update, "User Suspended", [design.field("Telegram ID", target), design.field("Reason", reason)])
+    await done(update, "User Suspended", [design.field("Telegram ID", target), design.field("Reason", reason)],
+               markup=back_to_admin_menu())
     try:
         await enqueue_notification(target, "ACCESS_SUSPENDED", {"text": f"Your access has been suspended. {reason}.", "target": str(target)}, notification_id=f"access:{target}:SUSPENDED")
     except Exception as e:
@@ -209,7 +214,8 @@ async def restore_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await add(target, "USER_REQUESTS", "request_answered", subject="Access restored", detail="Your access has been restored.", dedupe_key=f"access:{target}:RESTORED")
     except Exception as e:
         logger.error("restore: store notification failed: %s", e)
-    await done(update, "User Restored", [design.field("Telegram ID", target)])
+    await done(update, "User Restored", [design.field("Telegram ID", target)],
+               markup=back_to_admin_menu())
     try:
         await enqueue_notification(target, "ACCESS_RESTORED", {"text": "Your access has been restored. Use /start to access the dashboard.", "target": str(target)}, notification_id=f"access:{target}:RESTORED")
     except Exception as e:

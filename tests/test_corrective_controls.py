@@ -442,13 +442,26 @@ def test_discovery_pdf_keeps_emoji_capable_output_and_sanitised_text():
 
 
 def test_image_scanner_replaces_sni_in_the_primary_menus():
-    from bot.keyboards.admin_kb import admin_main_menu
+    from bot.keyboards.admin_kb import admin_main_menu, admin_full_menu
     from bot.keyboards.user_kb import user_main_menu
 
-    for markup in (user_main_menu(), admin_main_menu()):
-        callbacks = [button.callback_data for row in markup.inline_keyboard for button in row]
-        assert "user:image" in callbacks
-        assert "user:sni" not in callbacks
+    user_calls = [button.callback_data for row in user_main_menu().inline_keyboard for button in row]
+    assert "user:image" in user_calls
+    assert "user:sni" not in user_calls
+
+    admin_home = [button.callback_data for row in admin_main_menu().inline_keyboard for button in row]
+    assert "user:menu" in admin_home
+    assert "admin:full" in admin_home
+
+    admin_calls = [button.callback_data for row in admin_full_menu().inline_keyboard for button in row]
+    assert "user:menu" in admin_calls
+    assert "user:sni" not in admin_calls
+    admin_panel_calls = [
+        button.callback_data for row in user_main_menu(admin=True).inline_keyboard
+        for button in row
+    ]
+    assert "user:image" in admin_panel_calls
+    assert "user:sni" not in admin_panel_calls
 
 
 def test_redirect_hops_keep_measured_timing():

@@ -42,6 +42,8 @@ class Database:
             "ALTER TABLE registry_entries ADD COLUMN submitted_username TEXT",
             "ALTER TABLE registry_entries ADD COLUMN submission_source TEXT",
             "ALTER TABLE registry_entries ADD COLUMN submitted_at TEXT",
+            "ALTER TABLE admin_messages ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE admin_messages ADD COLUMN document_file_id TEXT",
         ):
             try:
                 await self.conn.execute(stmt)

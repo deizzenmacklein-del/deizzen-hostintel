@@ -47,13 +47,14 @@ BATCH_HOST_LIMIT = 10
 BATCH_DISCOVERY_LIMIT = 3
 
 
-def _nav(parent):
-    from bot.keyboards.user_kb import nav_row as user_nav_row
-    return user_nav_row(parent)
+def _nav(parent, label=None):
+    from bot.keyboards.user_kb import BACK_SECTION, nav_row as user_nav_row
+    return user_nav_row(parent, parent_label=label or BACK_SECTION, include_back=True)
 
 
 def _back_main():
-    return InlineKeyboardMarkup([_nav("user:image")])
+    from bot.keyboards.user_kb import nav_rows
+    return InlineKeyboardMarkup(nav_rows("user:image", include_back=True))
 
 
 async def _screen(q, text, markup=None):
@@ -188,8 +189,21 @@ async def _stage(message, scan_id, percent, stage, filename="image"):
     return True
 
 
+async def _notify_image(scan_id, status, tg_id=None, filename=None):
+    try:
+        scan = await store.load_scan(scan_id, tg_id) if tg_id else await store.load_scan(scan_id)
+        owner = (scan or {}).get("user_telegram_id") or tg_id
+        from notifications.centre import notify_image_lifecycle
+        await notify_image_lifecycle(
+            owner, scan_id, filename or (scan or {}).get("filename"), status,
+        )
+    except Exception as e:
+        logger.debug("image lifecycle notification skipped: %s", e)
+
+
 async def _finish_cancelled(message, scan_id):
     await store.mark_cancelled(scan_id)
+    await _notify_image(scan_id, "CANCELLED")
     scan = await store.load_scan(scan_id)
     try:
         await message.edit_text(
@@ -205,6 +219,7 @@ async def _fail_screen(message, scan_id, filename, reason):
         scan_id, status="FAILED", finished_at=now_iso(),
         error=str(reason)[:500],
     )
+    await _notify_image(scan_id, "FAILED", filename=filename)
     try:
         await message.edit_text(
             render("\n".join([
@@ -288,6 +303,7 @@ async def process_image_upload(update, context, tg_id, raw, filename, mime_type)
             scan_id, status=status, extracted_text=extracted_text,
             finished_at=now_iso(), selected_method="EXTRACTION",
         )
+        await _notify_image(scan_id, status, tg_id=tg_id, filename=filename)
         scan = await store.load_scan(scan_id, tg_id)
         if not await _stage(progress, scan_id, 92, "preparing the target screen", filename):
             await _finish_cancelled(progress, scan_id)
@@ -391,6 +407,7 @@ async def _cancel_image(q, tg_id, scan_id=None):
         ]), markup=image_result_kb(scan))
         return
     await store.mark_cancelled(scan["image_scan_id"])
+    await _notify_image(scan["image_scan_id"], "CANCELLED", tg_id=tg_id)
     # Cancel any Host Scanner or Discovery operation this image started, too.
     try:
         from bot.services.cancel_service import (
@@ -508,17 +525,21 @@ def _batch_summary(scan, lines, status=None):
     return "\n".join(body)
 
 
-def _batch_kb(scan_id, label="◀️ Back to Image Scan", remaining=0,
-              remaining_callback=None):
+def _batch_kb(scan_id, label=None, remaining=0, remaining_callback=None):
+    from bot.keyboards.user_kb import BACK_SUBMENU, nav_rows
     rows = []
     if remaining and remaining_callback:
         rows.append([InlineKeyboardButton(
             "▶️ Continue with %d remaining" % remaining,
             callback_data="%s:%s" % (remaining_callback, scan_id),
         )])
-    rows.append([InlineKeyboardButton(label, callback_data="image:open:%s" % scan_id)])
-    rows.append([InlineKeyboardButton("📊 Scan Results", callback_data="image:results:%s" % scan_id)])
-    rows.append([InlineKeyboardButton("🏠 Back to Main Dashboard", callback_data="user:menu")])
+    rows.append([InlineKeyboardButton(
+        "📊 Scan Results", callback_data="image:results:%s" % scan_id,
+    )])
+    rows.extend(nav_rows(
+        "image:open:%s" % scan_id, BACK_SUBMENU, include_back=True,
+        section_callback="user:image",
+    ))
     return InlineKeyboardMarkup(rows)
 
 
@@ -534,7 +555,7 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
             InlineKeyboardButton(
                 "❌ Cancel Image Scan", callback_data="image:cancel:%s" % scan.get("image_scan_id"),
             ),
-        ]]))
+        ], _nav("image:open:%s" % scan.get("image_scan_id"), label="↩️ Back to Submenu")]))
         return
     requested = list(targets or [])
     targets = requested[:BATCH_HOST_LIMIT]
@@ -605,6 +626,7 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
         final_status = "COMPLETED"
     if not await _is_cancelled(scan_id):
         await store.update_scan(scan_id, status=final_status, finished_at=now_iso())
+        await _notify_image(scan_id, final_status, tg_id=tg_id)
     scan = await store.load_scan(scan_id, tg_id)
     if await _is_cancelled(scan_id):
         try:
@@ -647,7 +669,7 @@ async def _discover_roots(q, context, tg_id, scan, roots):
             InlineKeyboardButton(
                 "❌ Cancel Image Scan", callback_data="image:cancel:%s" % scan.get("image_scan_id"),
             ),
-        ]]))
+        ], _nav("image:open:%s" % scan.get("image_scan_id"), label="↩️ Back to Submenu")]))
         return
     requested = list(roots or [])
     roots = requested[:BATCH_DISCOVERY_LIMIT]
@@ -718,6 +740,7 @@ async def _discover_roots(q, context, tg_id, scan, roots):
         final_status = "COMPLETED"
     if not await _is_cancelled(scan_id):
         await store.update_scan(scan_id, status=final_status, finished_at=now_iso())
+        await _notify_image(scan_id, final_status, tg_id=tg_id)
     scan = await store.load_scan(scan_id, tg_id)
     if await _is_cancelled(scan_id):
         try:
@@ -868,6 +891,7 @@ async def _automatic_run(update, context, tg_id, progress, scan):
             break
     if await _is_cancelled(scan_id):
         await store.mark_cancelled(scan_id)
+        await _notify_image(scan_id, "CANCELLED", tg_id=tg_id)
         scan = await store.load_scan(scan_id, tg_id)
         try:
             await batch_message.edit_text(
@@ -884,6 +908,7 @@ async def _automatic_run(update, context, tg_id, progress, scan):
     else:
         final_status = "COMPLETED"
     await store.update_scan(scan_id, status=final_status, finished_at=now_iso())
+    await _notify_image(scan_id, final_status, tg_id=tg_id)
     scan = await store.load_scan(scan_id, tg_id)
     lines = [
         design.field("Total targets", len(scan.get("targets") or [])),
@@ -902,12 +927,7 @@ async def _automatic_run(update, context, tg_id, progress, scan):
                 [InlineKeyboardButton(
                     "📊 Scan Results", callback_data="image:results:%s" % scan_id,
                 )],
-                [InlineKeyboardButton(
-                    "◀️ Back to Image Scan", callback_data="image:open:%s" % scan_id,
-                )],
-                [InlineKeyboardButton(
-                    "🏠 Back to Main Dashboard", callback_data="user:menu",
-                )],
+                _nav("image:open:%s" % scan_id),
             ]),
         )
     except Exception as e:
@@ -922,31 +942,14 @@ async def _export(q, tg_id, scan_id, fmt):
             design.warning("That image scan does not belong to this account."),
         ]), markup=_back_main())
         return
-    text = view.summary_report(scan)
-    if fmt == "pdf":
-        try:
-            from reports.pdf_report import text_report_pdf
-            # The PDF composer adds the branded footer itself.
-            pdf_text = text
-            if pdf_text.rstrip().endswith(design.SIGNATURE):
-                pdf_text = pdf_text.rsplit(design.SIGNATURE, 1)[0].rstrip()
-            doc = text_report_pdf(
-                "IMAGE INTELLIGENCE REPORT", pdf_text,
-                target=scan.get("filename") or "image",
-                reference=scan.get("image_scan_id"),
-            )
-        except Exception as e:
-            logger.error("image pdf build failed: %s", e)
-            from reports.reports import text_to_pdf
-            doc = text_to_pdf(
-                "DEIZZEN HOSTINTEL - %s" % scan.get("image_scan_id"), text,
-            )
-    else:
-        doc = text.encode("utf-8")
-    await q.message.reply_document(
-        document=doc,
-        filename="%s.%s" % (scan.get("image_scan_id"), "pdf" if fmt == "pdf" else "txt"),
-    )
+    fmt = str(fmt or "txt").lower()
+    if fmt not in ("pdf", "txt", "csv", "xlsx"):
+        fmt = "txt"
+    from bot.report_export import build_image_export
+    from bot.user_identity import get_user_identity
+    owner = await get_user_identity(scan.get("user_telegram_id") or tg_id)
+    doc, filename = await build_image_export(scan, fmt, owner=owner)
+    await q.message.reply_document(document=doc, filename=filename)
 
 
 async def handle_image_callback(q, context, tg_id, data):
@@ -1156,22 +1159,19 @@ async def handle_image_callback(q, context, tg_id, data):
         return
 
     if action == "report":
+        from bot.keyboards.user_kb import nav_rows
         await _report(
             q, view.summary_report(scan),
-            markup=InlineKeyboardMarkup([[
-                InlineKeyboardButton(
-                    "◀️ Back to Image Scan", callback_data="image:open:%s" % scan_id,
-                ),
-                InlineKeyboardButton(
-                    "🏠 Back to Main Dashboard", callback_data="user:menu",
-                ),
-            ]]),
+            markup=InlineKeyboardMarkup(nav_rows(
+                "image:open:%s" % scan_id, parent_label="↩️ Back to Submenu",
+                include_back=True, section_callback="user:image",
+            )),
         )
         return
 
     if action == "export":
         fmt = parts[3] if len(parts) > 3 else "txt"
-        await _export(q, tg_id, scan_id, "pdf" if fmt == "pdf" else "txt")
+        await _export(q, tg_id, scan_id, fmt)
         return
 
     await _screen(q, "\n".join([

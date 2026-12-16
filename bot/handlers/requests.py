@@ -98,7 +98,8 @@ async def start_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
         design.note("Send /cancel to stop without sending."),
     ]
     await q.message.reply_text(
-        render("\n".join(lines)), parse_mode="HTML", reply_markup=back_to_user_menu(),
+        render("\n".join(lines)), parse_mode="HTML",
+        reply_markup=back_to_user_menu(),
     )
     return ASKING
 
@@ -147,8 +148,21 @@ async def cancel_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return ConversationHandler.END
 
 
+async def _navigation_escape(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Let navigation leave this prompt without sending a request."""
+    from bot.handlers.callbacks import callback_router
+    await callback_router(update, context)
+    return ConversationHandler.END
+
+
 request_conversation = ConversationHandler(
     entry_points=[CallbackQueryHandler(start_request, pattern=r"^request:send$")],
     states={ASKING: [MessageHandler(filters.TEXT & ~filters.COMMAND, receive_request)]},
-    fallbacks=[CommandHandler("cancel", cancel_request)],
+    fallbacks=[
+        CommandHandler("cancel", cancel_request),
+        CallbackQueryHandler(
+            _navigation_escape,
+            pattern=r"^(nav:back|user:menu|user:usermenu|user:host_scanner|request:send)$",
+        ),
+    ],
 )

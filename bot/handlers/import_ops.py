@@ -1,0 +1,469 @@
+"""Telegram screens and file intake for the universal import system."""
+import logging
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.ext import ContextTypes
+
+from bot import importing
+from bot.ui import design
+from bot.ui.formatting import render
+from bot.keyboards.user_kb import (
+    BACK_SECTION, BACK_SUBMENU, MAIN_DASHBOARD, nav_row, nav_rows,
+)
+from bot.middleware.auth_middleware import rate_limit_check
+from database.db import get_db
+
+logger = logging.getLogger(__name__)
+
+IMPORT_MODE = "import_mode"
+
+
+def _import_nav(parent="import:menu"):
+    if parent == "import:menu":
+        return InlineKeyboardMarkup(nav_rows(
+            "import:menu", BACK_SUBMENU, include_back=True,
+            section_callback="user:usermenu",
+        ))
+    return InlineKeyboardMarkup([nav_row(parent, include_back=True)])
+
+
+def import_menu_kb():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(
+            "🖥️ Import Hosts for Host Scanner",
+            callback_data="import:module:hosts",
+        )],
+        [InlineKeyboardButton(
+            "🔎 Import Domains for Subdomain Discovery",
+            callback_data="import:module:discovery",
+        )],
+        [InlineKeyboardButton(
+            "🗂️ Import History", callback_data="import:history:1",
+        )],
+        nav_row("user:usermenu", include_back=True),
+    ])
+
+
+def import_module_kb(module_key):
+    return InlineKeyboardMarkup(nav_rows(
+        "import:menu", BACK_SUBMENU, include_back=True,
+        section_callback="user:usermenu",
+    ))
+
+
+def import_menu_text():
+    rows = [
+        design.category("📥", "Import"), "",
+        design.note("Import a file or a pasted list. Values are validated before they are stored."),
+        design.note("A repeated file is not stored twice for the same account."),
+    ]
+    return "\n".join(rows)
+
+
+def import_prompt_text(module_key):
+    info = importing.module_definition(module_key) or {}
+    return "\n".join([
+        design.category("📥", "Import · " + str(info.get("title") or "Data")), "",
+        design.field("Module", info.get("title") or "-"),
+        design.field("Description", info.get("description") or "-"),
+        design.field("Accepted", info.get("accept") or "-"),
+        "",
+        design.note("Send the file as a Telegram document now."),
+        design.note("You can also paste one value per line as a normal message."),
+        design.note("Use /cancel to stop without importing."),
+    ])
+
+
+def import_result_text(record):
+    items = record.get("items") or []
+    title = "Import Complete" if not record.get("reused") else "Import Already Recorded"
+    lines = [
+        design.category("✅", title), "",
+        design.field("Import reference", record.get("import_id")),
+        design.field("Module", record.get("module")),
+        design.field("Source", record.get("filename") or record.get("source_format")),
+        design.field("Total rows", record.get("total_rows")),
+        design.field("Accepted", record.get("accepted_rows")),
+        design.field("Rejected", record.get("rejected_rows")),
+        design.field("Duplicates", record.get("duplicate_rows")),
+    ]
+    if record.get("reused"):
+        lines.append(design.note(
+            "This exact file was already imported for this account. Existing records were kept."
+        ))
+    accepted = [item for item in items if item.get("validation_status") == "VALID"]
+    rejected = [item for item in items if item.get("validation_status") == "REJECTED"]
+    if accepted:
+        lines += ["", design.category("✅", "Accepted Values")]
+        for item in accepted[:10]:
+            lines.append(design.bullet(item.get("normalized_value") or item.get("raw_value")))
+        if len(accepted) > 10:
+            lines.append(design.note("Showing 10 of %d accepted values." % len(accepted)))
+    if rejected:
+        lines += ["", design.category("⚠️", "Rejected Values")]
+        for item in rejected[:10]:
+            lines.append(design.bullet("%s — %s" % (
+                item.get("raw_value") or "-", item.get("validation_message") or "invalid",
+            )))
+        if len(rejected) > 10:
+            lines.append(design.note("Showing 10 of %d rejected values." % len(rejected)))
+    return "\n".join(lines)
+
+
+def import_result_kb(record):
+    import_id = record.get("import_id")
+    rows = []
+    if record.get("accepted_rows"):
+        module = importing.key_for_module(record.get("module"))
+        if module == "hosts":
+            rows.append([InlineKeyboardButton(
+                "🚀 Scan Imported Hosts",
+                callback_data="import:scan:%s" % import_id,
+            )])
+        elif module == "discovery":
+            rows.append([InlineKeyboardButton(
+                "🔎 Discover Imported Domains",
+                callback_data="import:discover:%s" % import_id,
+            )])
+    rows.append([InlineKeyboardButton(
+        "📋 View Imported Items",
+        callback_data="import:view:%s:1" % import_id,
+    )])
+    rows.extend(nav_rows(
+        "import:menu", BACK_SUBMENU, include_back=True,
+        section_callback="user:usermenu",
+    ))
+    return InlineKeyboardMarkup(rows)
+
+
+def import_items_text(record, page=1, per_page=10):
+    items = record.get("items") or []
+    pages = max(1, (len(items) + per_page - 1) // per_page)
+    try:
+        page = min(max(1, int(page)), pages)
+    except (TypeError, ValueError):
+        page = 1
+    shown = items[(page - 1) * per_page:page * per_page]
+    lines = [
+        design.category("📋", "Imported Items"), "",
+        design.field("Import reference", record.get("import_id")),
+        design.field("Module", record.get("module")),
+        design.field("Page", "%d/%d" % (page, pages)),
+        "",
+    ]
+    for item in shown:
+        glyph = {
+            "VALID": "✅", "REJECTED": "❌", "DUPLICATE": "🟡",
+        }.get(item.get("validation_status"), "⚪")
+        lines.append(design.bullet("%s %s. %s" % (
+            glyph, item.get("item_number"),
+            item.get("normalized_value") or item.get("raw_value") or "-",
+        )))
+        if item.get("validation_status") != "VALID":
+            lines.append(design.note("  " + str(item.get("validation_message") or "")))
+    return "\n".join(lines), page, pages
+
+
+def import_history_text(rows, page, pages, total):
+    lines = [
+        design.category("🗂️", "Import History"), "",
+        design.field("Imports", "%d · page %d/%d" % (total, page, pages)),
+        "",
+    ]
+    if not rows:
+        lines.append(design.note("No imports yet."))
+    for row in rows:
+        lines.append(design.bullet(
+            "📥 %s · %s · %s" % (
+                row.get("import_id"), row.get("module"), row.get("status"),
+            )
+        ))
+        lines.append(design.note(
+            "  %s · accepted %s · rejected %s · duplicates %s · %s" % (
+                row.get("filename") or "-", row.get("accepted_rows") or 0,
+                row.get("rejected_rows") or 0, row.get("duplicate_rows") or 0,
+                str(row.get("created_at") or "")[:16],
+            )
+        ))
+    return "\n".join(lines)
+
+
+async def show_import_menu(q, context=None):
+    if context is not None and getattr(context, "user_data", None) is not None:
+        context.user_data.pop(IMPORT_MODE, None)
+    from bot.handlers.callbacks import replace_screen
+    await replace_screen(q, render(import_menu_text()), markup=import_menu_kb())
+
+
+async def show_import_history(q, tg_id, page=1):
+    from bot.handlers.callbacks import replace_screen
+    rows, page, pages, total = await importing.history(tg_id, page)
+    markup_rows = []
+    for row in rows[:6]:
+        markup_rows.append([InlineKeyboardButton(
+            "📋 %s · %s" % (row.get("import_id"), row.get("module")),
+            callback_data="import:view:%s:1" % row.get("import_id"),
+        )])
+    nav = []
+    if page > 1:
+        nav.append(InlineKeyboardButton(
+            "⬅️ Prev", callback_data="import:history:%d" % (page - 1),
+        ))
+    if page < pages:
+        nav.append(InlineKeyboardButton(
+            "➡️ Next", callback_data="import:history:%d" % (page + 1),
+        ))
+    if nav:
+        markup_rows.append(nav)
+    markup_rows.extend(nav_rows(
+        "import:menu", BACK_SUBMENU, include_back=True,
+        section_callback="user:usermenu",
+    ))
+    await replace_screen(
+        q, render(import_history_text(rows, page, pages, total)),
+        markup=InlineKeyboardMarkup(markup_rows),
+    )
+
+
+async def show_import_record(q, record):
+    from bot.handlers.callbacks import replace_screen
+    await replace_screen(
+        q, render(import_result_text(record)), markup=import_result_kb(record),
+    )
+
+
+async def handle_import_callback(q, context, tg_id, data):
+    from bot.handlers.callbacks import replace_screen, page_message
+    parts = str(data or "").split(":")
+    action = parts[1] if len(parts) > 1 else "menu"
+    if action == "menu":
+        await show_import_menu(q, context)
+        return
+    if action == "module":
+        module_key = importing.key_for_module(parts[2] if len(parts) > 2 else "")
+        if not importing.module_definition(module_key):
+            await page_message(
+                q, "Import Type Not Found",
+                [design.warning("That import type is not supported.")],
+                markup=_import_nav(), emoji=design.GLYPH["warning"],
+            )
+            return
+        if context is not None and getattr(context, "user_data", None) is not None:
+            for key in ("scan_mode", "scan_cats", "discovery_mode", "image_mode"):
+                context.user_data.pop(key, None)
+            context.user_data[IMPORT_MODE] = module_key
+        await replace_screen(
+            q, render(import_prompt_text(module_key)),
+            markup=import_module_kb(module_key),
+        )
+        return
+    if action == "history":
+        try:
+            page = int(parts[2]) if len(parts) > 2 else 1
+        except (TypeError, ValueError):
+            page = 1
+        await show_import_history(q, tg_id, page)
+        return
+    import_id = parts[2] if len(parts) > 2 else ""
+    record = await importing.load_record(import_id, tg_id)
+    if not record:
+        await page_message(
+            q, "Import Not Found",
+            [design.warning("That import does not belong to this account or no longer exists.")],
+            markup=_import_nav(), emoji=design.GLYPH["denied"],
+        )
+        return
+    if action == "view":
+        try:
+            page = int(parts[3]) if len(parts) > 3 else 1
+        except (TypeError, ValueError):
+            page = 1
+        text, page, pages = import_items_text(record, page)
+        rows = []
+        if pages > 1:
+            nav = []
+            if page > 1:
+                nav.append(InlineKeyboardButton(
+                    "⬅️ Prev", callback_data="import:view:%s:%d" % (import_id, page - 1),
+                ))
+            if page < pages:
+                nav.append(InlineKeyboardButton(
+                    "➡️ Next", callback_data="import:view:%s:%d" % (import_id, page + 1),
+                ))
+            rows.append(nav)
+        rows.extend(nav_rows(
+            "import:history:1", BACK_SUBMENU, include_back=True,
+            section_callback="user:usermenu",
+        ))
+        await replace_screen(q, render(text), markup=InlineKeyboardMarkup(rows))
+        return
+    if action in ("scan", "discover"):
+        targets, record = await importing.accepted_targets(import_id, tg_id)
+        if not targets:
+            await page_message(
+                q, "No Accepted Values",
+                [design.warning("This import has no valid targets to use.")],
+                markup=import_result_kb(record), emoji=design.GLYPH["warning"],
+            )
+            return
+        module = importing.key_for_module(record.get("module"))
+        if action == "scan" and module != "hosts":
+            await page_message(
+                q, "Import Type Mismatch",
+                [design.warning("This import contains domains, not Host Scanner targets.")],
+                markup=import_result_kb(record), emoji=design.GLYPH["denied"],
+            )
+            return
+        if action == "discover" and module != "discovery":
+            await page_message(
+                q, "Import Type Mismatch",
+                [design.warning("This import contains scanner targets, not discovery domains.")],
+                markup=import_result_kb(record), emoji=design.GLYPH["denied"],
+            )
+            return
+        if not await rate_limit_check(tg_id, "import"):
+            await page_message(
+                q, "Rate Limit",
+                [design.warning("Rate limit exceeded. Try again later.")],
+                markup=import_result_kb(record), emoji=design.GLYPH["warning"],
+            )
+            return
+        await importing.mark_used(import_id, tg_id)
+        if action == "scan":
+            from bot.handlers.commands import scan_targets
+            fake = type("ImportUpdate", (), {
+                "effective_user": q.from_user,
+                "effective_message": q.message,
+                "message": q.message,
+            })()
+            await scan_targets(fake, context, targets)
+        else:
+            from bot.handlers.discover_ops import run_discovery
+            fake = type("ImportUpdate", (), {
+                "effective_user": q.from_user,
+                "effective_message": q.message,
+                "message": q.message,
+            })()
+            for target in targets[:10]:
+                await run_discovery(fake, context, target)
+        return
+    await show_import_record(q, record)
+
+
+async def _finish_import(update, context, tg_id, module_key, filename, raw):
+    from bot.ui.formatting import render
+    from bot.handlers.callbacks import replace_screen
+    try:
+        record = await importing.run_import(tg_id, module_key, filename, raw)
+        markup = import_result_kb(record)
+        fake_q = type("ImportQuery", (), {
+            "from_user": update.effective_user,
+            "message": update.effective_message,
+            "data": "",
+        })()
+        try:
+            await replace_screen(
+                fake_q, render(import_result_text(record)), markup=markup,
+            )
+        except Exception:
+            await update.effective_message.reply_text(
+                render(import_result_text(record)), parse_mode="HTML",
+                reply_markup=markup,
+            )
+    except importing.ImportValidationError as e:
+        from bot.ui import design
+        await update.effective_message.reply_text(
+            render("\n".join([
+                design.category(design.GLYPH["bad"], "Import Failed"), "",
+                design.warning(str(e)[:300]),
+                "",
+                design.note("Nothing was stored. Fix the file and send it again."),
+            ])),
+            parse_mode="HTML", reply_markup=import_menu_kb(),
+        )
+    except Exception as e:
+        logger.exception("import failed: %s", e)
+        from bot.ui import design
+        await update.effective_message.reply_text(
+            render("\n".join([
+                design.category(design.GLYPH["bad"], "Import Failed"), "",
+                design.warning("The import could not be completed."),
+            ])),
+            parse_mode="HTML", reply_markup=import_menu_kb(),
+        )
+
+
+async def import_message_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle a .txt/.csv document while an import prompt is armed."""
+    user_data = getattr(context, "user_data", None)
+    module_key = (user_data or {}).get(IMPORT_MODE)
+    if not module_key:
+        return
+    message = update.effective_message
+    document = getattr(message, "document", None)
+    if document is None:
+        return
+    user_data.pop(IMPORT_MODE, None)
+    tg_id = update.effective_user.id
+    from security.auth import check_scan_access
+    allowed, reason = await check_scan_access(tg_id)
+    if not allowed:
+        await message.reply_text(
+            "⛔ Access not allowed: %s" % reason, reply_markup=import_menu_kb(),
+        )
+        return
+    if int(getattr(document, "file_size", 0) or 0) > importing.MAX_FILE_BYTES:
+        await message.reply_text(
+            "⚠️ The file is too large. Maximum is %d KB." % (importing.MAX_FILE_BYTES // 1024),
+            reply_markup=import_menu_kb(),
+        )
+        return
+    try:
+        telegram_file = await context.bot.get_file(document.file_id)
+        raw = bytes(await telegram_file.download_as_bytearray())
+    except Exception as e:
+        logger.error("import download failed: %s", e)
+        await message.reply_text(
+            "⚠️ The file could not be downloaded from Telegram. Try again.",
+            reply_markup=import_menu_kb(),
+        )
+        return
+    await _finish_import(
+        update, context, tg_id, module_key,
+        getattr(document, "file_name", None) or "import.txt", raw,
+    )
+
+
+async def import_text_handler(update, context, text):
+    """Handle a pasted list while an import prompt is armed."""
+    user_data = getattr(context, "user_data", None)
+    module_key = (user_data or {}).pop(IMPORT_MODE, None)
+    if not module_key:
+        return False
+    tg_id = update.effective_user.id
+    from security.auth import check_scan_access
+    allowed, reason = await check_scan_access(tg_id)
+    if not allowed:
+        await update.effective_message.reply_text(
+            "⛔ Access not allowed: %s" % reason, reply_markup=import_menu_kb(),
+        )
+        return True
+    await _finish_import(
+        update, context, tg_id, module_key, "pasted text",
+        str(text or "").encode("utf-8"),
+    )
+    return True
+
+
+async def import_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    tg_id = update.effective_user.id
+    from security.auth import check_scan_access
+    allowed, reason = await check_scan_access(tg_id)
+    if not allowed:
+        await update.effective_message.reply_text(
+            "⛔ Access not allowed: %s" % reason, reply_markup=import_menu_kb(),
+        )
+        return
+    await update.effective_message.reply_text(
+        render(import_menu_text()), parse_mode="HTML", reply_markup=import_menu_kb(),
+    )

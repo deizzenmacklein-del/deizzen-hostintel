@@ -57,7 +57,7 @@ def category_lines(category, rows, unread=None):
     return lines
 
 
-def category_buttons(prefix="notif"):
+def category_buttons(prefix="notif", with_nav=False):
     """Rows of category buttons, so the centre is a working menu."""
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
     rows = []
@@ -68,4 +68,7 @@ def category_buttons(prefix="notif"):
             callback_data="%s:%s" % (prefix, category),
         )])
     rows.append([InlineKeyboardButton("🔔 All Notifications", callback_data="%s:MENU" % prefix)])
+    if with_nav:
+        from bot.keyboards.user_kb import nav_row
+        rows.append(nav_row("user:usermenu", include_back=True))
     return InlineKeyboardMarkup(rows)
