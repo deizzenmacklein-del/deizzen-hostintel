@@ -1,4 +1,5 @@
 """Command handlers for scans and features."""
+from bot.ui.emoji import get as _emoji_get
 import logging
 import time
 import uuid
@@ -85,7 +86,7 @@ async def run_bulk_scan(update, context, targets, mode, cats):
     bulk_id = await create_bulk_operation(tg_id, targets, scan_type="HOST_SCAN")
     await update.message.reply_text(
         render("\n".join([
-            design.category("📦", "Bulk Scan"), "",
+            design.category((_emoji_get('ui.glyph_package_221887', '📦')), "Bulk Scan"), "",
             design.field("Bulk reference", bulk_id),
             design.field("Targets", len(targets)),
             design.note("Each target gets an independent scan reference and result."),
@@ -149,7 +150,7 @@ async def run_bulk_scan(update, context, targets, mode, cats):
     bulk = await refresh_bulk_operation(bulk_id)
     await update.message.reply_text(
         render("\n".join([
-            design.category("📦", "Bulk Scan Summary"), "",
+            design.category((_emoji_get('ui.glyph_package_221887', '📦')), "Bulk Scan Summary"), "",
             design.field("Bulk reference", bulk_id),
             design.field("Status", (bulk or {}).get("status")),
             design.field("Completed", (bulk or {}).get("completed", 0)),

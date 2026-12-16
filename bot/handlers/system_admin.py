@@ -1,5 +1,6 @@
 """Admin Features 06 — System Administration (except Emoji Management, which
 lives in bot.handlers.emoji_ops)."""
+from bot.ui.emoji import get as _emoji_get
 import json
 import logging
 import re
@@ -8,7 +9,6 @@ from zoneinfo import ZoneInfo
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-from bot.ui.emoji import get as _emoji_get
 from bot import app_info
 from bot.keyboards.admin_kb import feature_section_menu, submenu_kb
 from bot.operations import new_id
@@ -34,7 +34,7 @@ PROVIDERS = [
 
 SETTING_DEFS = {
     "app_name": ("Application name", "str", "DEIZZEN HOSTINTEL"),
-    "branding_signature": ("Brand signature", "str", "⚡ POWERED BY DEIZEN 001"),
+    "branding_signature": ("Brand signature", "str", (_emoji_get('ui.powered_deizen_001_a1b45e', '⚡') + " POWERED BY DEIZEN 001")),
     "timezone": ("Timezone", "timezone", "UTC"),
     "registration_enabled": ("Registration enabled", "bool", "true"),
     "scanner_default_mode": ("Scanner default mode", "choice:auto,custom", "auto"),
@@ -162,15 +162,15 @@ async def dashboard(q, tg_id):
         design.field("Maintenance status", "ATTENTION NEEDED" if failed_ops or emoji_missing else "NORMAL"),
     ]
     markup = feature_section_menu("system", [
-        ("⚙️ General Configuration", "admin:sys:settings"),
-        ("🔐 Security & Access Policies", "admin:sys:security"),
-        ("🔗 Provider Integrations", "admin:sys:providers"),
-        ("🔔 Notification Management", "admin:sys:notifications"),
-        ("📜 Audit Logs", "admin:sys:audit:all:1"),
-        ("🗄️ Database Management", "admin:sys:db"),
-        ("💾 Backup & Recovery", "admin:sys:backups"),
-        ("🧹 Data Retention", "admin:sys:retention"),
-        ("🛠️ Maintenance & Recovery", "admin:sys:maintenance"),
+        ((_emoji_get('ui.general_configuration_157ae6', '⚙️') + " General Configuration"), "admin:sys:settings"),
+        ((_emoji_get('ui.security_access_policies_25e373', '🔐') + " Security & Access Policies"), "admin:sys:security"),
+        ((_emoji_get('ui.provider_integrations_ad8c4a', '🔗') + " Provider Integrations"), "admin:sys:providers"),
+        ((_emoji_get('notifications.center', '🔔') + " Notification Management"), "admin:sys:notifications"),
+        ((_emoji_get('ui.audit_logs_cf5fd5', '📜') + " Audit Logs"), "admin:sys:audit:all:1"),
+        ((_emoji_get('ui.database_management_41e940', '🗄️') + " Database Management"), "admin:sys:db"),
+        ((_emoji_get('ui.backup_recovery_fad7ad', '💾') + " Backup & Recovery"), "admin:sys:backups"),
+        ((_emoji_get('ui.data_retention_b14a7f', '🧹') + " Data Retention"), "admin:sys:retention"),
+        ((_emoji_get('ui.maintenance_recovery_de50e1', '🛠️') + " Maintenance & Recovery"), "admin:sys:maintenance"),
         ("ℹ️ Application Information", "admin:sys:app"),
     ])
     await _screen(q, "\n".join(lines), markup)
@@ -261,10 +261,10 @@ async def general_config(q, tg_id):
             shown = "%d characters configured" % len(str(shown))
         lines.append(design.field(label, shown or "-"))
         kb.append([InlineKeyboardButton(
-            "✏️ %s" % label, callback_data="admin:sys:setedit:%s" % key,
+            (_emoji_get('ui.glyph_pencil_def78f', '✏️') + " %s") % label, callback_data="admin:sys:setedit:%s" % key,
         )])
     kb.append([InlineKeyboardButton(
-        "😀 Emoji Management", callback_data="admin:sys:config:emoji",
+        (_emoji_get('ui.emoji_management_3abe78', '😀') + " Emoji Management"), callback_data="admin:sys:config:emoji",
     )])
     await _screen(q, "\n".join(lines), _settings_nav(kb))
 
@@ -285,7 +285,7 @@ async def setting_prompt(q, key):
         design.note("Send the new value as your next message. Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), _settings_nav([[InlineKeyboardButton(
-        ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:sys:settings",
+        ("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:sys:settings",
     )]]))
 
 
@@ -319,7 +319,7 @@ async def security_policies(q, tg_id):
         "OR action LIKE '%permission%' ORDER BY id DESC LIMIT 10"
     )
     if events:
-        lines += ["", design.category("🛡️", "Recent Security Actions")]
+        lines += ["", design.category((_emoji_get('ui.glyph_shield_6e1910', '🛡️')), "Recent Security Actions")]
         for row in events:
             lines.append(design.bullet("%s · %s · actor %s · %s" % (
                 str(row.get("timestamp") or "")[:19], row.get("action"),
@@ -328,8 +328,8 @@ async def security_policies(q, tg_id):
     else:
         lines += ["", design.note("No security actions recorded yet.")]
     await _screen(q, "\n".join(lines), feature_section_menu("system", [
-        ("📜 Audit Logs", "admin:sys:audit:security:1"),
-        ("↻ Refresh", "admin:sys:security"),
+        ((_emoji_get('ui.audit_logs_cf5fd5', '📜') + " Audit Logs"), "admin:sys:audit:security:1"),
+        ((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), "admin:sys:security"),
     ]))
 
 
@@ -372,7 +372,7 @@ async def providers_screen(q, tg_id):
             (name,),
         ) or {}
         health = row.get("health_status") or "UNKNOWN"
-        glyph = "✅" if has_key and enabled and health not in ("ERROR", "FAILED") else "⚠️" if has_key else "⚪"
+        glyph = (_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅')) if has_key and enabled and health not in ("ERROR", "FAILED") else (_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')) if has_key else (_emoji_get('ui.glyph_medium_white_circle_ab075e', '⚪'))
         lines.append(design.bullet("%s %s · %s · credentials %s · enabled %s · health %s" % (
             glyph, label, name, "CONFIGURED" if has_key else "MISSING",
             "yes" if enabled else "no", health,
@@ -417,7 +417,7 @@ async def provider_detail(q, tg_id, name):
         "",
         design.note("Credentials are configured only through secure environment variables (%s). They cannot be entered in Telegram chat." % env),
         "",
-        design.category("📜", "Provider Request History"),
+        design.category((_emoji_get('ui.glyph_scroll_ab67c3', '📜')), "Provider Request History"),
     ]
     if not requests:
         lines.append(design.note("No provider requests recorded."))
@@ -428,9 +428,9 @@ async def provider_detail(q, tg_id, name):
             (" · " + str(req.get("error"))[:100]) if req.get("error") else "",
         )))
     kb = [[
-        InlineKeyboardButton("🔌 Test Connection", callback_data="admin:sys:prov:test:%s" % name),
+        InlineKeyboardButton((_emoji_get('ui.test_connection_203e38', '🔌') + " Test Connection"), callback_data="admin:sys:prov:test:%s" % name),
         InlineKeyboardButton(
-            "⏸️ Disable" if row.get("enabled") else "▶️ Enable",
+            (_emoji_get('ui.disable_491938', '⏸️') + " Disable") if row.get("enabled") else "▶️ Enable",
             callback_data="admin:sys:prov:toggle:%s" % name,
         ),
     ]]
@@ -539,7 +539,7 @@ async def test_provider(q, tg_id, name):
         design.field("Error", error or "-"),
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:providers", [
-        [InlineKeyboardButton("↩️ Provider Detail", callback_data="admin:sys:prov:view:%s" % name)],
+        [InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Provider Detail'), callback_data="admin:sys:prov:view:%s" % name)],
     ]))
 
 
@@ -584,11 +584,11 @@ async def notifications_screen(q, tg_id):
         design.note("System-wide announcements, private administrator notices and automatic event notifications are kept distinct."),
     ]
     markup = feature_section_menu("system", [
-        ("📣 System Announcements", "admin:sys:ann"),
-        ("🛡️ Administrator Notifications", "admin:sys:annote"),
-        ("👥 User Notification Policies", "admin:sys:notifpol"),
-        ("📬 Delivery History", "admin:sys:nd:1"),
-        ("📝 Notification Templates", "admin:sys:ntpl"),
+        ((_emoji_get('ui.system_announcements_a1e2dd', '📣') + " System Announcements"), "admin:sys:ann"),
+        ((_emoji_get('ui.administrator_notifications_252955', '🛡️') + " Administrator Notifications"), "admin:sys:annote"),
+        ((_emoji_get('ui.user_notification_policies_4fedd6', '👥') + " User Notification Policies"), "admin:sys:notifpol"),
+        ((_emoji_get('ui.delivery_history_0ecb63', '📬') + " Delivery History"), "admin:sys:nd:1"),
+        ((_emoji_get('ui.notification_templates_7bcf71', '📝') + " Notification Templates"), "admin:sys:ntpl"),
     ])
     await _screen(q, "\n".join(lines), markup)
 
@@ -601,23 +601,23 @@ async def announcements(q, tg_id):
         design.display("SYSTEM ANNOUNCEMENTS"), "",
         design.note("Announcements are system-wide notices for eligible users."), "",
     ]
-    kb = [[InlineKeyboardButton("➕ New Announcement", callback_data="admin:sys:ann:add")]]
+    kb = [[InlineKeyboardButton((_emoji_get('ui.new_announcement_402e9b', '➕') + " New Announcement"), callback_data="admin:sys:ann:add")]]
     if not rows:
         lines.append(design.note("No announcements have been created."))
     for row in rows:
         lines.append(design.bullet("%s %s · %s · %s · %s" % (
-            "📣" if row.get("active") else "⚪", row.get("announcement_id"),
+            (_emoji_get('ui.glyph_cheering_megaphone_2058e1', '📣')) if row.get("active") else (_emoji_get('ui.glyph_medium_white_circle_ab075e', '⚪')), row.get("announcement_id"),
             row.get("severity"), "ACTIVE" if row.get("active") else "INACTIVE",
             str(row.get("created_at") or "")[:19],
         )))
         lines.append(design.note("  %s: %s" % (row.get("title"), row.get("message"))))
         kb.append([
             InlineKeyboardButton(
-                "⏸️ Deactivate" if row.get("active") else "▶️ Activate",
+                (_emoji_get('ui.deactivate_70707d', '⏸️') + " Deactivate") if row.get("active") else "▶️ Activate",
                 callback_data="admin:sys:ann:toggle:%s" % row.get("announcement_id"),
             ),
             InlineKeyboardButton(
-                "📨 Send to Users", callback_data="admin:sys:ann:send:%s" % row.get("announcement_id"),
+                (_emoji_get('ui.send_users_a736c0', '📨') + " Send to Users"), callback_data="admin:sys:ann:send:%s" % row.get("announcement_id"),
             ),
         ])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:notifications", kb))
@@ -633,7 +633,7 @@ async def announcement_prompt(q):
         design.note("Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:notifications", [[
-        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:sys:ann"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:sys:ann"),
     ]]))
 
 
@@ -698,7 +698,7 @@ async def send_announcement(q, context, tg_id, announcement_id):
         recipient = user["telegram_id"]
         delivery_id = new_id("NDL")
         now = now_iso()
-        text = "📣 %s\n\n%s\n\n⚡ POWERED BY DEIZZEN 001" % (row.get("title"), row.get("message"))
+        text = (_emoji_get('ui.n_n_n_n_powered_247317', '📣') + " %s\n\n%s\n\n" + _emoji_get('ui.powered_deizzen_001_30ab6b', '⚡') + " POWERED BY DEIZZEN 001") % (row.get("title"), row.get("message"))
         if bot is None:
             await db.insert("notification_deliveries", {
                 "delivery_id": delivery_id, "notification_ref": announcement_id,
@@ -742,7 +742,7 @@ async def send_announcement(q, context, tg_id, announcement_id):
         design.note("DELIVERED means Telegram accepted the message. It does not mean the user read it."),
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:notifications", [
-        [InlineKeyboardButton("📬 Delivery History", callback_data="admin:sys:nd:1")],
+        [InlineKeyboardButton((_emoji_get('ui.delivery_history_0ecb63', '📬') + " Delivery History"), callback_data="admin:sys:nd:1")],
     ]))
 
 
@@ -760,18 +760,18 @@ async def admin_notifications(q, tg_id):
         design.display("ADMINISTRATOR NOTIFICATIONS"), "",
         design.note("Private alerts for authorized administrators. These are separate from user policies and public announcements."),
         "",
-        design.category("📋", "Configured Admin Alerts"),
+        design.category((_emoji_get('ui.glyph_clipboard_acb0f4', '📋')), "Configured Admin Alerts"),
     ]
     kb = []
     for row in policies:
         lines.append(design.bullet("%s %s · %s" % (
-            "🟢" if row.get("enabled") else "⚪", row.get("event_type"), row.get("policy_key"),
+            (_emoji_get('ui.glyph_large_green_circle_5bbab2', '🟢')) if row.get("enabled") else (_emoji_get('ui.glyph_medium_white_circle_ab075e', '⚪')), row.get("event_type"), row.get("policy_key"),
         )))
         kb.append([InlineKeyboardButton(
-            "🟢 Disable" if row.get("enabled") else "⚪ Enable",
+            (_emoji_get('ui.disable_e80658', '🟢') + " Disable") if row.get("enabled") else (_emoji_get('ui.enable_1833aa', '⚪') + " Enable"),
             callback_data="admin:sys:notifpol:toggle:%s" % row.get("policy_key"),
         )])
-    lines += ["", design.category("⚠️", "Unresolved Operational Events")]
+    lines += ["", design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "Unresolved Operational Events")]
     if not failed_ops:
         lines.append(design.note("No open operational failures."))
     for row in failed_ops:
@@ -796,10 +796,10 @@ async def user_policies(q, tg_id):
     kb = []
     for row in rows:
         lines.append(design.bullet("%s %s · %s" % (
-            "🟢" if row.get("enabled") else "⚪", row.get("event_type"), row.get("policy_key"),
+            (_emoji_get('ui.glyph_large_green_circle_5bbab2', '🟢')) if row.get("enabled") else (_emoji_get('ui.glyph_medium_white_circle_ab075e', '⚪')), row.get("event_type"), row.get("policy_key"),
         )))
         kb.append([InlineKeyboardButton(
-            "🟢 Disable" if row.get("enabled") else "⚪ Enable",
+            (_emoji_get('ui.disable_e80658', '🟢') + " Disable") if row.get("enabled") else (_emoji_get('ui.enable_1833aa', '⚪') + " Enable"),
             callback_data="admin:sys:notifpol:toggle:%s" % row.get("policy_key"),
         )])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:notifications", kb))
@@ -859,17 +859,17 @@ async def delivery_history(q, tg_id, page=1):
         )))
         if str(row.get("status") or "").upper() == "FAILED":
             kb.append([InlineKeyboardButton(
-                "🔁 Retry %s" % row.get("delivery_id"),
+                (_emoji_get('ui.retry_0ce9f5', '🔁') + " Retry %s") % row.get("delivery_id"),
                 callback_data="admin:sys:nd:retry:%s" % row.get("delivery_id"),
             )])
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:sys:nd:%d" % (page - 1)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:sys:nd:%d" % (page - 1)))
     if page < pages:
-        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:sys:nd:%d" % (page + 1)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:sys:nd:%d" % (page + 1)))
     if nav:
         kb.append(nav)
-    kb.append([InlineKeyboardButton("↻ Refresh", callback_data="admin:sys:nd:%d" % page)])
+    kb.append([InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data="admin:sys:nd:%d" % page)])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:notifications", kb))
 
 
@@ -887,7 +887,7 @@ async def retry_delivery(q, context, tg_id, delivery_id):
             design.category(design.GLYPH["warning"], "Already Delivered"), "",
             design.note("Successful deliveries are not retried, so the user does not receive duplicate messages."),
         ]), submenu_kb("admin:sys:notifications", [
-            [InlineKeyboardButton("📬 Delivery History", callback_data="admin:sys:nd:1")],
+            [InlineKeyboardButton((_emoji_get('ui.delivery_history_0ecb63', '📬') + " Delivery History"), callback_data="admin:sys:nd:1")],
         ]))
         return
     bot = getattr(context, "bot", None)
@@ -935,12 +935,12 @@ async def notification_templates(q, tg_id):
     kb = []
     for row in rows:
         lines.append(design.bullet("%s %s · %s · %s" % (
-            "🟢" if row.get("active") else "⚪", row.get("template_id"),
+            (_emoji_get('ui.glyph_large_green_circle_5bbab2', '🟢')) if row.get("active") else (_emoji_get('ui.glyph_medium_white_circle_ab075e', '⚪')), row.get("template_id"),
             row.get("category"), row.get("name"),
         )))
         lines.append(design.note("  " + str(row.get("body"))[:240]))
         kb.append([InlineKeyboardButton(
-            "🟢 Disable" if row.get("active") else "⚪ Enable",
+            (_emoji_get('ui.disable_e80658', '🟢') + " Disable") if row.get("active") else (_emoji_get('ui.enable_1833aa', '⚪') + " Enable"),
             callback_data="admin:sys:ntpl:toggle:%s" % row.get("template_id"),
         )])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:notifications", kb))
@@ -1037,26 +1037,26 @@ async def audit_logs(q, tg_id, filter_key="all", page=1, query=None, range_key="
     filter_buttons = []
     for key in ("all", "users", "admin", "security", "scan", "invoice", "backup"):
         filter_buttons.append(InlineKeyboardButton(
-            ("✅ " if key == filter_key else "") + key.title(),
+            ((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅') + " ") if key == filter_key else "") + key.title(),
             callback_data="admin:sys:audit:%s:1" % key,
         ))
     kb.append(filter_buttons[:4])
     kb.append(filter_buttons[4:])
     kb.append([
-        InlineKeyboardButton(("✅ " if range_key == "all" else "") + "All time", callback_data="admin:sys:audit:%s:1:%s" % (filter_key, "all")),
-        InlineKeyboardButton(("✅ " if range_key == "7d" else "") + "7 days", callback_data="admin:sys:audit:%s:1:%s" % (filter_key, "7d")),
-        InlineKeyboardButton(("✅ " if range_key == "30d" else "") + "30 days", callback_data="admin:sys:audit:%s:1:%s" % (filter_key, "30d")),
+        InlineKeyboardButton(((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅') + " ") if range_key == "all" else "") + "All time", callback_data="admin:sys:audit:%s:1:%s" % (filter_key, "all")),
+        InlineKeyboardButton(((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅') + " ") if range_key == "7d" else "") + "7 days", callback_data="admin:sys:audit:%s:1:%s" % (filter_key, "7d")),
+        InlineKeyboardButton(((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅') + " ") if range_key == "30d" else "") + "30 days", callback_data="admin:sys:audit:%s:1:%s" % (filter_key, "30d")),
     ])
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:sys:audit:%s:%d:%s" % (filter_key, page - 1, range_key)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:sys:audit:%s:%d:%s" % (filter_key, page - 1, range_key)))
     if page < pages:
-        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:sys:audit:%s:%d:%s" % (filter_key, page + 1, range_key)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:sys:audit:%s:%d:%s" % (filter_key, page + 1, range_key)))
     if nav:
         kb.append(nav)
     kb.append([
-        InlineKeyboardButton("🔍 Search", callback_data="admin:sys:audit:search:%s" % filter_key),
-        InlineKeyboardButton("↻ Refresh", callback_data="admin:sys:audit:%s:%d:%s" % (filter_key, page, range_key)),
+        InlineKeyboardButton((_emoji_get('ui.search_f8298a', '🔍') + " Search"), callback_data="admin:sys:audit:search:%s" % filter_key),
+        InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data="admin:sys:audit:%s:%d:%s" % (filter_key, page, range_key)),
     ])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:security", kb))
 
@@ -1075,20 +1075,20 @@ async def database_screen(q, tg_id):
         design.field("Integrity check", info["integrity"]),
         design.field("Tables", len(info["tables"])),
         "",
-        design.category("🗂️", "Table Record Counts"),
+        design.category((_emoji_get('ui.glyph_card_index_dividers_e82c39', '🗂️')), "Table Record Counts"),
     ]
     for table in info["tables"]:
         lines.append(design.bullet("%s · %s" % (
             table["name"], table["rows"] if table.get("rows") is not None else "unreadable",
         )))
-    lines += ["", design.category("🧱", "Migration History")]
+    lines += ["", design.category((_emoji_get('ui.glyph_brick_2a8f7e', '🧱')), "Migration History")]
     if not info["migrations"]:
         lines.append(design.note("No migration records found."))
     for row in info["migrations"]:
         lines.append(design.bullet("v%s · %s · %s" % (
             row.get("version"), row.get("name"), str(row.get("applied_at") or "")[:19],
         )))
-    lines += ["", design.category("⚠️", "Recent Database Errors")]
+    lines += ["", design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "Recent Database Errors")]
     if not info["recent_errors"]:
         lines.append(design.note("No recent database errors recorded."))
     for row in info["recent_errors"]:
@@ -1097,10 +1097,10 @@ async def database_screen(q, tg_id):
         )))
     lines += ["", design.note("Destructive database reset and deletion controls are intentionally not provided.")]
     await _screen(q, "\n".join(lines), feature_section_menu("system", [
-        ("💾 Backup & Recovery", "admin:sys:backups"),
-        ("🛠️ Maintenance & Recovery", "admin:sys:maintenance"),
-        ("↻ Refresh", "admin:sys:db"),
-        ("🗄️ Database Management", "admin:sys:db"),
+        ((_emoji_get('ui.backup_recovery_fad7ad', '💾') + " Backup & Recovery"), "admin:sys:backups"),
+        ((_emoji_get('ui.maintenance_recovery_de50e1', '🛠️') + " Maintenance & Recovery"), "admin:sys:maintenance"),
+        ((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), "admin:sys:db"),
+        ((_emoji_get('ui.database_management_41e940', '🗄️') + " Database Management"), "admin:sys:db"),
     ]))
 
 
@@ -1115,13 +1115,13 @@ async def backups_screen(q, tg_id):
         design.note("A backup is reported successful only when the file was written and verified."),
         "",
     ]
-    kb = [[InlineKeyboardButton("➕ Create Backup", callback_data="admin:sys:backups:create")]]
+    kb = [[InlineKeyboardButton((_emoji_get('ui.create_backup_36cdba', '➕') + " Create Backup"), callback_data="admin:sys:backups:create")]]
     if not rows:
         lines.append(design.note("No backups have been created yet."))
     for row in rows:
         verified = bool(row.get("verified"))
         lines.append(design.bullet("%s %s · %s · %s · %s · %s · verified %s" % (
-            "✅" if verified else "⚠️", row.get("reference") or ("BK-%s" % row.get("id")),
+            (_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅')) if verified else (_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), row.get("reference") or ("BK-%s" % row.get("id")),
             row.get("backup_type") or "MANUAL", row.get("status") or "UNKNOWN",
             str(row.get("created_at") or "")[:19],
             ("%.1f KB" % (row.get("size_bytes", 0) / 1024)) if row.get("size_bytes") else "-",
@@ -1132,15 +1132,15 @@ async def backups_screen(q, tg_id):
             str(row.get("checksum") or "-")[:16],
         )))
         actions = [InlineKeyboardButton(
-            "🔍 Verify", callback_data="admin:sys:backups:verify:%s" % row.get("id"),
+            (_emoji_get('ui.verify_6b87d9', '🔍') + " Verify"), callback_data="admin:sys:backups:verify:%s" % row.get("id"),
         )]
         if row.get("file_available"):
             actions.append(InlineKeyboardButton(
-                "📥 Download", callback_data="admin:sys:backups:download:%s" % row.get("id"),
+                (_emoji_get('ui.download_108f02', '📥') + " Download"), callback_data="admin:sys:backups:download:%s" % row.get("id"),
             ))
         if verified and row.get("file_available"):
             actions.append(InlineKeyboardButton(
-                "♻️ Restore", callback_data="admin:sys:backups:restore:%s" % row.get("id"),
+                (_emoji_get('ui.restore_7a1dd7', '♻️') + " Restore"), callback_data="admin:sys:backups:restore:%s" % row.get("id"),
             ))
         kb.append(actions)
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:maintenance", kb))
@@ -1164,7 +1164,7 @@ async def create_backup_and_show(q, tg_id):
             design.warning(str(error)[:300]),
             design.note("No backup was reported as successful."),
         ]), submenu_kb("admin:sys:maintenance", [
-            [InlineKeyboardButton("↩️ Backups", callback_data="admin:sys:backups")],
+            [InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Backups'), callback_data="admin:sys:backups")],
         ]))
         return
     await log_audit(tg_id, "backup_created", "backup", filename, "verified backup")
@@ -1186,7 +1186,7 @@ async def verify_backup_action(q, tg_id, backup_id):
         design.field("Verification", "OK" if ok else "FAILED"),
         design.field("Detail", detail),
     ]), submenu_kb("admin:sys:maintenance", [
-        [InlineKeyboardButton("↩️ Backups", callback_data="admin:sys:backups")],
+        [InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Backups'), callback_data="admin:sys:backups")],
     ]))
 
 
@@ -1226,9 +1226,9 @@ async def restore_confirm(q, tg_id, backup_id):
     ]
     kb = [
         [InlineKeyboardButton(
-            "✅ Confirm Restore", callback_data="admin:sys:backups:restore:confirm:%s" % backup_id,
+            (_emoji_get('ui.confirm_restore_5d8dd9', '✅') + " Confirm Restore"), callback_data="admin:sys:backups:restore:confirm:%s" % backup_id,
         )],
-        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:sys:backups")],
+        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:sys:backups")],
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:maintenance", kb))
 
@@ -1252,7 +1252,7 @@ async def restore_execute(q, tg_id, backup_id):
         design.field("Backup ID", backup_id),
         design.warning(message[:300]),
     ]), submenu_kb("admin:sys:maintenance", [
-        [InlineKeyboardButton("↩️ Backups", callback_data="admin:sys:backups")],
+        [InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Backups'), callback_data="admin:sys:backups")],
     ]))
 
 
@@ -1298,18 +1298,18 @@ async def retention_screen(q, tg_id):
     kb = []
     for row in rows:
         lines.append(design.bullet("%s %s · table %s · retention %s days · protected %s" % (
-            "🔒" if row.get("protected") else "🟢", row.get("policy_key"),
+            (_emoji_get('ui.glyph_lock_9a5903', '🔒')) if row.get("protected") else (_emoji_get('ui.glyph_large_green_circle_5bbab2', '🟢')), row.get("policy_key"),
             row.get("table_name"), row.get("retention_days") if row.get("retention_days") else "KEEP",
             design.flag(row.get("protected")),
         )))
         if not row.get("protected"):
             kb.append([InlineKeyboardButton(
-                "🧹 Preview cleanup · %s" % row.get("policy_key"),
+                (_emoji_get('ui.preview_cleanup_31a4e1', '🧹') + " Preview cleanup · %s") % row.get("policy_key"),
                 callback_data="admin:sys:retention:preview:%s" % row.get("policy_key"),
             )])
     kb.append([
-        InlineKeyboardButton("🧹 Preview All Eligible Cleanup", callback_data="admin:sys:retention:preview:all"),
-        InlineKeyboardButton("↻ Refresh", callback_data="admin:sys:retention"),
+        InlineKeyboardButton((_emoji_get('ui.preview_all_eligible_cleanup_e7df51', '🧹') + " Preview All Eligible Cleanup"), callback_data="admin:sys:retention:preview:all"),
+        InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data="admin:sys:retention"),
     ])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:maintenance", kb))
 
@@ -1356,12 +1356,12 @@ async def retention_preview(q, tg_id, key):
         )))
         if candidates:
             kb.append([InlineKeyboardButton(
-                "🧹 Clean %s (%d)" % (policy.get("policy_key"), len(candidates)),
+                (_emoji_get('ui.clean_2d12cf', '🧹') + " Clean %s (%d)") % (policy.get("policy_key"), len(candidates)),
                 callback_data="admin:sys:retention:run:%s" % policy.get("policy_key"),
             )])
     lines += ["", design.field("Total affected records", total)]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:maintenance", kb + [[
-        InlineKeyboardButton("↩️ Data Retention", callback_data="admin:sys:retention"),
+        InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Data Retention'), callback_data="admin:sys:retention"),
     ]]))
 
 
@@ -1380,7 +1380,7 @@ async def retention_run(q, tg_id, key):
             design.category(design.GLYPH["denied"], "Protected Policy"), "",
             design.warning("Protected financial, audit and keep-forever policies cannot be cleaned."),
         ]), submenu_kb("admin:sys:maintenance", [[
-            InlineKeyboardButton("↩️ Data Retention", callback_data="admin:sys:retention"),
+            InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Data Retention'), callback_data="admin:sys:retention"),
         ]]))
         return
     table = policy["table_name"]
@@ -1416,7 +1416,7 @@ async def retention_run(q, tg_id, key):
         design.field("Records removed", removed),
         design.note("Financial records and audit history were not touched."),
     ]), submenu_kb("admin:sys:maintenance", [[
-        InlineKeyboardButton("↩️ Data Retention", callback_data="admin:sys:retention"),
+        InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Data Retention'), callback_data="admin:sys:retention"),
     ]]))
 
 
@@ -1455,12 +1455,12 @@ async def maintenance_screen(q, tg_id):
         )))
     lines += ["", design.note("Recovery actions are explicit, permission-checked and logged. Navigating away never stops an active scan.")]
     kb = [
-        [InlineKeyboardButton("🔎 Inspect Stale Scans", callback_data="admin:sys:maint:stale")],
-        [InlineKeyboardButton("🩺 Queue & Job Diagnostics", callback_data="admin:sys:maint:queue")],
-        [InlineKeyboardButton("💽 Storage Check", callback_data="admin:sys:maint:storage")],
-        [InlineKeyboardButton("🛠️ Failed Operations", callback_data="admin:ops:failures")],
-        [InlineKeyboardButton("👷 Worker Recovery", callback_data="admin:sys:maint:workers")],
-        [InlineKeyboardButton("🗄️ Database Diagnostics", callback_data="admin:sys:db")],
+        [InlineKeyboardButton((_emoji_get('ui.inspect_stale_scans_1a78e2', '🔎') + " Inspect Stale Scans"), callback_data="admin:sys:maint:stale")],
+        [InlineKeyboardButton((_emoji_get('ui.queue_job_diagnostics_832876', '🩺') + " Queue & Job Diagnostics"), callback_data="admin:sys:maint:queue")],
+        [InlineKeyboardButton((_emoji_get('ui.storage_check_39b608', '💽') + " Storage Check"), callback_data="admin:sys:maint:storage")],
+        [InlineKeyboardButton((_emoji_get('ui.failed_operations_1da5fe', '🛠️') + " Failed Operations"), callback_data="admin:ops:failures")],
+        [InlineKeyboardButton((_emoji_get('ui.worker_recovery_558a13', '👷') + " Worker Recovery"), callback_data="admin:sys:maint:workers")],
+        [InlineKeyboardButton((_emoji_get('ui.database_diagnostics_f12e32', '🗄️') + " Database Diagnostics"), callback_data="admin:sys:db")],
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:maintenance", kb))
 
@@ -1487,10 +1487,10 @@ async def maintenance_stale(q, tg_id):
     kb = []
     if rows:
         kb.append([InlineKeyboardButton(
-            "🛠️ Mark Stale Scans Interrupted (confirm)",
+            (_emoji_get('ui.mark_stale_scans_interrupted_confirm_373ac4', '🛠️') + " Mark Stale Scans Interrupted (confirm)"),
             callback_data="admin:sys:maint:stale:confirm",
         )])
-    kb.append([InlineKeyboardButton("↩️ Maintenance", callback_data="admin:sys:maintenance")])
+    kb.append([InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Maintenance'), callback_data="admin:sys:maintenance")])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:maintenance", kb))
 
 
@@ -1517,7 +1517,7 @@ async def maintenance_stale_confirm(q, tg_id):
         design.field("Scans marked INTERRUPTED", len(rows)),
         design.note("The action was logged in Audit Logs."),
     ]), submenu_kb("admin:sys:maintenance", [[
-        InlineKeyboardButton("↩️ Maintenance", callback_data="admin:sys:maintenance"),
+        InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Maintenance'), callback_data="admin:sys:maintenance"),
     ]]))
 
 
@@ -1539,13 +1539,13 @@ async def maintenance_queue(q, tg_id):
         "WHERE status='FAILED' ORDER BY id DESC LIMIT 10"
     )
     if failed:
-        lines += ["", design.category("⚠️", "Recent Failed Jobs")]
+        lines += ["", design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "Recent Failed Jobs")]
         for row in failed:
             lines.append(design.bullet("%s · %s · %s · %s" % (
                 row["job_id"], row["job_type"], row.get("target"), str(row.get("error") or "")[:120],
             )))
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:maintenance", [
-        [InlineKeyboardButton("↻ Refresh", callback_data="admin:sys:maint:queue")],
+        [InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data="admin:sys:maint:queue")],
     ]))
 
 
@@ -1578,7 +1578,7 @@ async def maintenance_storage(q, tg_id):
         design.field("Backup directory files", backup_count),
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:maintenance", [
-        [InlineKeyboardButton("↻ Refresh", callback_data="admin:sys:maint:storage")],
+        [InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data="admin:sys:maint:storage")],
     ]))
 
 
@@ -1609,10 +1609,10 @@ async def maintenance_workers(q, tg_id):
     kb = []
     if stale_ids:
         kb.append([InlineKeyboardButton(
-            "🛠️ Mark Stale Workers OFFLINE (confirm)",
+            (_emoji_get('ui.mark_stale_workers_offline_confirm_591552', '🛠️') + " Mark Stale Workers OFFLINE (confirm)"),
             callback_data="admin:sys:maint:workers:confirm",
         )])
-    kb.append([InlineKeyboardButton("↩️ Maintenance", callback_data="admin:sys:maintenance")])
+    kb.append([InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Maintenance'), callback_data="admin:sys:maintenance")])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:maintenance", kb))
 
 
@@ -1644,7 +1644,7 @@ async def maintenance_workers_confirm(q, tg_id):
         design.field("Workers marked OFFLINE", changed),
         design.note("The action was logged in Audit Logs."),
     ]), submenu_kb("admin:sys:maintenance", [[
-        InlineKeyboardButton("↩️ Worker Recovery", callback_data="admin:sys:maint:workers"),
+        InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Worker Recovery'), callback_data="admin:sys:maint:workers"),
     ]]))
 
 
@@ -1668,7 +1668,7 @@ async def app_screen(q, tg_id):
         design.field("Hostname", rt["hostname"]),
         design.field("Timezone", rt["timezone"]),
         "",
-        design.category("🧩", "Installed Components"),
+        design.category((_emoji_get('ui.glyph_jigsaw_puzzle_piece_0aa4d6', '🧩')), "Installed Components"),
         design.bullet("Telegram bot (python-telegram-bot)"),
         design.bullet("Host Scanner: DNS, IP, HTTP, TLS/SNI, redirects, ports, WebSocket"),
         design.bullet("Subdomain Discovery"),
@@ -1681,8 +1681,8 @@ async def app_screen(q, tg_id):
         design.note("No environment variables or secrets are shown on this screen."),
     ]
     await _screen(q, "\n".join(lines), feature_section_menu("system", [
-        ("↻ Refresh", "admin:sys:app"),
-        ("🗄️ Database Management", "admin:sys:db"),
+        ((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), "admin:sys:app"),
+        ((_emoji_get('ui.database_management_41e940', '🗄️') + " Database Management"), "admin:sys:db"),
     ]))
 
 
@@ -1712,33 +1712,33 @@ async def handle_text(update, context, text):
     if mode.startswith("setting:"):
         key = mode.split(":", 1)[1]
         if not await _permitted(tg_id, PERM_SYSTEM_SETTINGS):
-            await update.message.reply_text("⛔ System settings permission required.")
+            await update.message.reply_text((_emoji_get('security.denied', '⛔') + " System settings permission required."))
             return True
         try:
             value = await _set_setting(tg_id, key, text.strip())
         except ValueError as e:
-            await update.message.reply_text("⚠️ " + str(e))
+            await update.message.reply_text((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️') + " ") + str(e))
             await setting_prompt(q, key)
             return True
-        await update.message.reply_text("✅ Setting saved: %s" % SETTING_DEFS[key][0])
+        await update.message.reply_text((_emoji_get('ui.setting_saved_e8ed0f', '✅') + " Setting saved: %s") % SETTING_DEFS[key][0])
         await general_config(q, tg_id)
         return True
     if mode == "announcement":
         if not await _permitted(tg_id, PERM_NOTIFICATIONS):
-            await update.message.reply_text("⛔ Notification permission required.")
+            await update.message.reply_text((_emoji_get('security.denied', '⛔') + " Notification permission required."))
             return True
         try:
             aid = await save_announcement(tg_id, text.strip())
         except ValueError as e:
-            await update.message.reply_text("⚠️ " + str(e))
+            await update.message.reply_text((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️') + " ") + str(e))
             await announcement_prompt(q)
             return True
-        await update.message.reply_text("✅ Announcement saved: %s" % aid)
+        await update.message.reply_text((_emoji_get('ui.announcement_saved_49da39', '✅') + " Announcement saved: %s") % aid)
         await announcements(q, tg_id)
         return True
     if mode.startswith("audit:"):
         if not await _permitted(tg_id, PERM_AUDIT_LOGS):
-            await update.message.reply_text("⛔ Audit log permission required.")
+            await update.message.reply_text((_emoji_get('security.denied', '⛔') + " Audit log permission required."))
             return True
         filter_key = mode.split(":", 1)[1]
         await audit_logs(q, tg_id, filter_key, 1, query=text.strip())

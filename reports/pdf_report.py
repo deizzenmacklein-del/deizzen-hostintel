@@ -9,6 +9,8 @@ import os
 import re
 from xml.sax.saxutils import escape
 
+from bot.ui import emoji as _registry
+
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
@@ -28,7 +30,6 @@ from reportlab.platypus import (
 from reports.branding import (
     BRAND,
     CONTACT_PHONE,
-    POWERED_BY,
     PREPARED_BY,
     TELEGRAM_USERNAME,
     WHATSAPP,
@@ -417,7 +418,7 @@ def _story(scan, styles, owner=None, scan_type=None, reference=None):
     story.append(Spacer(1, 4))
     story.append(Paragraph(_rich("👑 Project Owner: Deizzen"), styles["note"]))
     story.append(Paragraph(_rich("🛠️ Developed by: Team Deizzen"), styles["note"]))
-    story.append(Paragraph(_rich(POWERED_BY), styles["note"]))
+    story.append(Paragraph(_rich(_registry.get("brand.signature", "⚡") + " POWERED BY DEIZZEN 001"), styles["note"]))
     return story
 
 
@@ -520,7 +521,7 @@ def text_report_pdf(title, text, target="-", reference=None, owner=None,
     story.append(Spacer(1, 8))
     story.append(Paragraph(_rich("👑 Project Owner: Deizzen"), styles["note"]))
     story.append(Paragraph(_rich("🛠️ Developed by: Team Deizzen"), styles["note"]))
-    story.append(Paragraph(_rich(POWERED_BY), styles["note"]))
+    story.append(Paragraph(_rich(_registry.get("brand.signature", "⚡") + " POWERED BY DEIZZEN 001"), styles["note"]))
     doc.build(story)
     return buf.getvalue()
 

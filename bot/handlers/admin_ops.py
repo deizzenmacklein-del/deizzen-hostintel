@@ -1,4 +1,5 @@
 """User administration commands."""
+from bot.ui.emoji import get as _emoji_get
 import logging
 from bot.ui import design
 from bot.ui.replies import denied, done, usage
@@ -20,7 +21,7 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     from bot.keyboards.admin_kb import admin_main_menu
     await update.message.reply_text(
-        "👑 ADMIN CONTROL CENTER\n" + design.RULE + "\n" + design.OWNER_LINE + "\n" + design.DEV_LINE + "\n" + design.SIGNATURE,
+        (_emoji_get('ui.admin_control_center_n_6d776c', '👑') + " ADMIN CONTROL CENTER\n") + design.RULE + "\n" + design.OWNER_LINE + "\n" + design.DEV_LINE + "\n" + design.SIGNATURE,
         reply_markup=admin_main_menu(),
     )
 

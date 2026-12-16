@@ -3,6 +3,7 @@
 These keep usage hints, denials and confirmations inside the same visual
 system as the dashboards and intelligence reports.
 """
+from bot.ui.emoji import get as _emoji_get
 from bot.ui import design
 from bot.ui.formatting import render
 
@@ -27,7 +28,7 @@ async def denied(update, reason, title="Access Denied"):
 
 async def usage(update, command):
     return await reply(
-        update, "Command Format", [design.field("Usage", command)], emoji="❓",
+        update, "Command Format", [design.field("Usage", command)], emoji=(_emoji_get('ui.glyph_black_question_mark_ornament_a7c1b8', '❓')),
     )
 
 

@@ -4,12 +4,12 @@ Complete user lifecycle management: pending, approved, rejected, blocked and
 suspended users, administrator roles and permissions, search, selection and
 confirmed bulk approval/rejection, and account activity.
 """
+from bot.ui.emoji import get as _emoji_get
 import logging
 from datetime import datetime, timedelta, timezone
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-from bot.ui.emoji import get as _emoji_get
 from bot.keyboards.admin_kb import (
     back_to_features, back_to_admin_menu, feature_section_menu, submenu_kb,
 )
@@ -103,16 +103,16 @@ async def dashboard(q, tg_id):
         design.note("Manage identities, access status, roles and permissions."),
     ]
     markup = feature_section_menu("users", [
-        ("%s Pending Requests" % emoji_get("users.pending", "🕒"), "admin:ua:pending"),
-        ("%s Approved Users" % emoji_get("users.approved", "✅"), "admin:ua:list:APPROVED:1"),
-        ("%s Rejected Users" % emoji_get("users.rejected", "❌"), "admin:ua:list:REJECTED:1"),
-        ("%s Blocked Users" % emoji_get("users.blocked", "🚫"), "admin:ua:list:BLOCKED:1"),
-        ("%s Suspended Users" % emoji_get("users.suspended", "⏸️"), "admin:ua:list:SUSPENDED:1"),
-        ("%s Administrators" % emoji_get("users.administrators", "👑"), "admin:ua:admins"),
-        ("%s All Registered Users" % emoji_get("users.all", "👥"), "admin:ua:list:ALL:1"),
-        ("%s User Search" % emoji_get("users.search", "🔍"), "admin:ua:search"),
-        ("%s Access & Permissions" % emoji_get("users.permissions", "🔐"), "admin:ua:perms"),
-        ("%s User Activity" % emoji_get("users.activity", "📜"), "admin:ua:activity"),
+        ("%s Pending Requests" % emoji_get("users.pending", (_emoji_get('ui.glyph_clock_face_three_oclock_8d8757', '🕒'))), "admin:ua:pending"),
+        ("%s Approved Users" % emoji_get("users.approved", (_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅'))), "admin:ua:list:APPROVED:1"),
+        ("%s Rejected Users" % emoji_get("users.rejected", (_emoji_get('ui.glyph_cross_mark_dc95ab', '❌'))), "admin:ua:list:REJECTED:1"),
+        ("%s Blocked Users" % emoji_get("users.blocked", (_emoji_get('ui.glyph_no_entry_sign_1fee3b', '🚫'))), "admin:ua:list:BLOCKED:1"),
+        ("%s Suspended Users" % emoji_get("users.suspended", (_emoji_get('ui.glyph_double_vertical_bar_a09806', '⏸️'))), "admin:ua:list:SUSPENDED:1"),
+        ("%s Administrators" % emoji_get("users.administrators", (_emoji_get('ui.glyph_crown_798373', '👑'))), "admin:ua:admins"),
+        ("%s All Registered Users" % emoji_get("users.all", (_emoji_get('ui.glyph_busts_in_silhouette_b5848e', '👥'))), "admin:ua:list:ALL:1"),
+        ("%s User Search" % emoji_get("users.search", (_emoji_get('ui.glyph_left_pointing_magnifying_glass_4019c4', '🔍'))), "admin:ua:search"),
+        ("%s Access & Permissions" % emoji_get("users.permissions", (_emoji_get('ui.glyph_closed_lock_with_key_0e524b', '🔐'))), "admin:ua:perms"),
+        ("%s User Activity" % emoji_get("users.activity", (_emoji_get('ui.glyph_scroll_ab67c3', '📜'))), "admin:ua:activity"),
     ])
     await _screen(q, "\n".join(lines), markup)
 
@@ -175,7 +175,7 @@ async def show_user_list(q, tg_id, status="PENDING", page=1, query=None,
     keyboard = []
     for row in rows:
         glyph, _ = design.status_word(row.get("state"))
-        ticks = "☑️" if row["telegram_id"] in active else "⬜"
+        ticks = (_emoji_get('ui.glyph_ballot_box_with_check_b07bbb', '☑️')) if row["telegram_id"] in active else (_emoji_get('ui.glyph_white_large_square_5495b3', '⬜'))
         lines.append(design.bullet("%s %s · %s · %s · registered %s" % (
             glyph, row["telegram_id"], _row_label(row), row.get("state"),
             str(row.get("created_at") or "")[:16],
@@ -186,7 +186,7 @@ async def show_user_list(q, tg_id, status="PENDING", page=1, query=None,
                 callback_data="admin:ua:user:%s" % row["telegram_id"],
             ),
             InlineKeyboardButton(
-                "☑️ Select" if row["telegram_id"] not in active else "⬜ Unselect",
+                (_emoji_get('ui.select_3c535d', '☑️') + " Select") if row["telegram_id"] not in active else (_emoji_get('ui.unselect_68552a', '⬜') + " Unselect"),
                 callback_data="admin:ua:select:%s:%s:%d" % (row["telegram_id"], status, page),
             ),
         ])
@@ -195,41 +195,41 @@ async def show_user_list(q, tg_id, status="PENDING", page=1, query=None,
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(
-            ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:ua:list:%s:%d" % (status, page - 1),
+            ("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:ua:list:%s:%d" % (status, page - 1),
         ))
     if page < pages:
         nav.append(InlineKeyboardButton(
-            ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:ua:list:%s:%d" % (status, page + 1),
+            ("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:ua:list:%s:%d" % (status, page + 1),
         ))
     if nav:
         keyboard.append(nav)
     # Selection controls clearly distinguish current page from all matching.
     keyboard.append([
         InlineKeyboardButton(
-            "☑️ Select Current Page",
+            (_emoji_get('ui.select_current_page_aa6732', '☑️') + " Select Current Page"),
             callback_data="admin:ua:selectpage:%s:%d" % (status, page),
         ),
         InlineKeyboardButton(
-            "☑️ Select All Matching (%d)" % total,
+            (_emoji_get('ui.select_all_matching_752463', '☑️') + " Select All Matching (%d)") % total,
             callback_data="admin:ua:selectall:%s" % status,
         ),
     ])
     if active:
         keyboard.append([
-            InlineKeyboardButton(("%s Clear Selection" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:ua:clear"),
+            InlineKeyboardButton(("%s Clear Selection" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:ua:clear"),
             InlineKeyboardButton(
-                "✅ Approve Selected (%d)" % len(active),
+                (_emoji_get('status.approved', '✅') + " Approve Selected (%d)") % len(active),
                 callback_data="admin:ua:bulk:approve",
             ),
         ])
         keyboard.append([InlineKeyboardButton(
-            "❌ Reject Selected (%d)" % len(active),
+            (_emoji_get('ui.reject_selected_fd004f', '❌') + " Reject Selected (%d)") % len(active),
             callback_data="admin:ua:bulk:reject",
         )])
     keyboard.append([
-        InlineKeyboardButton("🕒 Pending", callback_data="admin:ua:pending"),
-        InlineKeyboardButton("👥 All Users", callback_data="admin:ua:list:ALL:1"),
-        InlineKeyboardButton("🔍 Search", callback_data="admin:ua:search"),
+        InlineKeyboardButton((_emoji_get('status.pending', '🕒') + " Pending"), callback_data="admin:ua:pending"),
+        InlineKeyboardButton((_emoji_get('admin.users_access', '👥') + " All Users"), callback_data="admin:ua:list:ALL:1"),
+        InlineKeyboardButton((_emoji_get('users.search', '🔍') + " Search"), callback_data="admin:ua:search"),
     ])
     markup = submenu_kb("admin:sec:users", keyboard)
     await _screen(q, "\n".join(lines), markup)
@@ -296,7 +296,7 @@ async def show_user_profile(q, tg_id, target_id, context=None):
         design.field("Approved at", str(user.get("approved_at") or "-")[:19]),
         design.field("Approving administrator", user.get("approved_by") or "-"),
         "",
-        design.category("📊", "Activity Summary"),
+        design.category((_emoji_get('ui.glyph_bar_chart_f63294', '📊')), "Activity Summary"),
         design.field("Scans", scans),
         design.field("Image scans", images),
         design.field("Reports", reports),
@@ -318,7 +318,7 @@ async def show_user_profile(q, tg_id, target_id, context=None):
             str(user.get("suspended_until"))[:19] if user.get("suspended_until")
             else "INDEFINITE",
         ))
-    lines.append(design.category("🗂️", "Status History"))
+    lines.append(design.category((_emoji_get('ui.glyph_card_index_dividers_e82c39', '🗂️')), "Status History"))
     if history:
         for item in history:
             lines.append(design.bullet("%s · %s → %s · actor %s%s" % (
@@ -333,36 +333,36 @@ async def show_user_profile(q, tg_id, target_id, context=None):
     rows = []
     if state == "PENDING":
         rows.append([
-            InlineKeyboardButton(("%s Approve" % _emoji_get("status.approved", "✅")), callback_data="admin:ua:act:approve:%s" % target_id),
-            InlineKeyboardButton(("%s Reject" % _emoji_get("status.rejected", "❌")), callback_data="admin:ua:act:reject:%s" % target_id),
+            InlineKeyboardButton(("%s Approve" % _emoji_get("status.approved", '✅')), callback_data="admin:ua:act:approve:%s" % target_id),
+            InlineKeyboardButton(("%s Reject" % _emoji_get("status.rejected", '❌')), callback_data="admin:ua:act:reject:%s" % target_id),
         ])
         rows.append([InlineKeyboardButton(
-            "❌ Reject with Reason",
+            (_emoji_get('ui.reject_reason_7da205', '❌') + " Reject with Reason"),
             callback_data="admin:ua:act:reject_reason:%s" % target_id,
         )])
     if state == "APPROVED":
         rows.append([
-            InlineKeyboardButton(("%s Suspend" % _emoji_get("status.suspended", "⏸️")), callback_data="admin:ua:act:suspend_reason:%s" % target_id),
-            InlineKeyboardButton(("%s Block" % _emoji_get("status.blocked", "🚫")), callback_data="admin:ua:act:block_reason:%s" % target_id),
+            InlineKeyboardButton(("%s Suspend" % _emoji_get("status.suspended", '⏸️')), callback_data="admin:ua:act:suspend_reason:%s" % target_id),
+            InlineKeyboardButton(("%s Block" % _emoji_get("status.blocked", '🚫')), callback_data="admin:ua:act:block_reason:%s" % target_id),
         ])
     if state == "REJECTED":
         rows.append([
-            InlineKeyboardButton("🕒 Restore to Pending", callback_data="admin:ua:act:pending:%s" % target_id),
-            InlineKeyboardButton("✅ Reconsider & Approve", callback_data="admin:ua:act:approve:%s" % target_id),
+            InlineKeyboardButton((_emoji_get('status.pending', '🕒') + " Restore to Pending"), callback_data="admin:ua:act:pending:%s" % target_id),
+            InlineKeyboardButton((_emoji_get('status.approved', '✅') + " Reconsider & Approve"), callback_data="admin:ua:act:approve:%s" % target_id),
         ])
     if state == "BLOCKED":
-        rows.append([InlineKeyboardButton("🔓 Unblock", callback_data="admin:ua:act:unblock:%s" % target_id)])
+        rows.append([InlineKeyboardButton((_emoji_get('ui.unblock_26412d', '🔓') + " Unblock"), callback_data="admin:ua:act:unblock:%s" % target_id)])
     if state == "SUSPENDED":
         rows.append([
-            InlineKeyboardButton("📅 Extend Suspension", callback_data="admin:ua:act:extend_suspension:%s" % target_id),
+            InlineKeyboardButton((_emoji_get('ui.extend_suspension_6bf882', '📅') + " Extend Suspension"), callback_data="admin:ua:act:extend_suspension:%s" % target_id),
             InlineKeyboardButton("▶️ End Suspension", callback_data="admin:ua:act:unsuspend:%s" % target_id),
         ])
     rows.append([
-        InlineKeyboardButton("✉️ Message User", callback_data="admin:msg:user:%s" % target_id),
-        InlineKeyboardButton("🗂️ Activity", callback_data="admin:ua:activity:%s" % target_id),
+        InlineKeyboardButton((_emoji_get('ui.message_user_60c00b', '✉️') + " Message User"), callback_data="admin:msg:user:%s" % target_id),
+        InlineKeyboardButton((_emoji_get('ui.activity_9c239a', '🗂️') + " Activity"), callback_data="admin:ua:activity:%s" % target_id),
     ])
     rows.append([InlineKeyboardButton(
-        "↩️ Back to %s" % STATUS_LABELS.get(state, "Pending Requests"),
+        (_emoji_get("navigation.back", "↩️") + ' Back to %s') % STATUS_LABELS.get(state, "Pending Requests"),
         callback_data="admin:ua:pending" if state == "PENDING" else "admin:ua:list:%s:1" % state,
     )])
     markup = submenu_kb("admin:sec:users", rows)
@@ -377,7 +377,7 @@ async def show_search_prompt(q):
         design.note("Send /cancel to stop."),
     ]
     markup = submenu_kb("admin:sec:users", [[
-        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:ua:pending"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:ua:pending"),
     ]])
     await _screen(q, "\n".join(lines), markup)
 
@@ -398,7 +398,7 @@ async def show_search_results(q, tg_id, query, page=1, context=None):
             glyph, row["telegram_id"], _row_label(row), row.get("state"),
         )))
         kb.append([InlineKeyboardButton(
-            "👤 %s · %s" % (_row_label(row)[:26], row["telegram_id"]),
+            (_emoji_get('ui.label_3ac90a', '👤') + " %s · %s") % (_row_label(row)[:26], row["telegram_id"]),
             callback_data="admin:ua:user:%s" % row["telegram_id"],
         )])
     if not rows:
@@ -406,13 +406,13 @@ async def show_search_results(q, tg_id, query, page=1, context=None):
     if pages > 1:
         nav = []
         if page > 1:
-            nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:ua:searchpage:%d" % (page - 1)))
+            nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:ua:searchpage:%d" % (page - 1)))
         if page < pages:
-            nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:ua:searchpage:%d" % (page + 1)))
+            nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:ua:searchpage:%d" % (page + 1)))
         kb.append(nav)
     kb.append([
-        InlineKeyboardButton("🔍 Search Again", callback_data="admin:ua:search"),
-        InlineKeyboardButton("👥 All Users", callback_data="admin:ua:list:ALL:1"),
+        InlineKeyboardButton((_emoji_get('users.search', '🔍') + " Search Again"), callback_data="admin:ua:search"),
+        InlineKeyboardButton((_emoji_get('admin.users_access', '👥') + " All Users"), callback_data="admin:ua:list:ALL:1"),
     ])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:users", kb))
 
@@ -521,8 +521,8 @@ async def perform_individual(q, tg_id, action, target_id):
         msg if not ok else design.note("The account status was saved and the user was notified."),
     ]
     await _screen(q, "\n".join(lines), InlineKeyboardMarkup([
-        [InlineKeyboardButton(("%s View Profile" % _emoji_get("user.account", "👤")), callback_data="admin:ua:user:%s" % target_id)],
-        [InlineKeyboardButton("🕒 Pending Requests", callback_data="admin:ua:pending")],
+        [InlineKeyboardButton(("%s View Profile" % _emoji_get("user.account", '👤')), callback_data="admin:ua:user:%s" % target_id)],
+        [InlineKeyboardButton((_emoji_get('status.pending', '🕒') + " Pending Requests"), callback_data="admin:ua:pending")],
         *[list(r) for r in back_to_features("admin:sec:users").inline_keyboard],
     ]))
 
@@ -577,10 +577,10 @@ async def select_all_matching(q, tg_id, status, context=None):
         design.note("This selected every record that matches the active filter, not only the current page."),
     ]
     await _screen(q, "\n".join(lines), InlineKeyboardMarkup([
-        [InlineKeyboardButton("✅ Approve Selected", callback_data="admin:ua:bulk:approve")],
-        [InlineKeyboardButton("❌ Reject Selected", callback_data="admin:ua:bulk:reject")],
-        [InlineKeyboardButton(("%s Clear Selection" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:ua:clear")],
-        [InlineKeyboardButton("👥 View Records", callback_data="admin:ua:list:%s:1" % status)],
+        [InlineKeyboardButton((_emoji_get('status.approved', '✅') + " Approve Selected"), callback_data="admin:ua:bulk:approve")],
+        [InlineKeyboardButton((_emoji_get('ui.reject_selected_8c41c8', '❌') + " Reject Selected"), callback_data="admin:ua:bulk:reject")],
+        [InlineKeyboardButton(("%s Clear Selection" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:ua:clear")],
+        [InlineKeyboardButton((_emoji_get('ui.view_records_f29d48', '👥') + " View Records"), callback_data="admin:ua:list:%s:1" % status)],
         *[list(r) for r in back_to_features("admin:sec:users").inline_keyboard],
     ]))
 
@@ -626,10 +626,10 @@ async def bulk_confirm(q, tg_id, decision, context=None):
     ]
     await _screen(q, "\n".join(lines), InlineKeyboardMarkup([
         [InlineKeyboardButton(
-            "✅ Confirm %s %d" % (ACTION_LABELS.get(decision, decision), len(eligible)),
+            (_emoji_get('ui.confirm_e78630', '✅') + " Confirm %s %d") % (ACTION_LABELS.get(decision, decision), len(eligible)),
             callback_data="admin:ua:bulk:confirm:%s" % decision,
         )],
-        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:ua:bulk:cancel")],
+        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:ua:bulk:cancel")],
     ]))
 
 
@@ -666,11 +666,11 @@ async def bulk_execute(q, tg_id, decision, context=None):
         design.field("Excluded", len(ids) - ok_count),
     ]
     if failures:
-        lines += ["", design.category("⚠️", "Exclusions")]
+        lines += ["", design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "Exclusions")]
         lines += [design.bullet(item) for item in failures[:12]]
     await _screen(q, "\n".join(lines), InlineKeyboardMarkup([
-        [InlineKeyboardButton("🕒 Pending Requests", callback_data="admin:ua:pending")],
-        [InlineKeyboardButton("👥 Users & Access", callback_data="admin:sec:users")],
+        [InlineKeyboardButton((_emoji_get('status.pending', '🕒') + " Pending Requests"), callback_data="admin:ua:pending")],
+        [InlineKeyboardButton((_emoji_get('admin.users_access', '👥') + " Users & Access"), callback_data="admin:sec:users")],
         *[list(r) for r in back_to_features("admin:sec:users").inline_keyboard],
     ]))
 
@@ -705,19 +705,19 @@ async def show_admins(q, tg_id):
         lines.append(design.note("  permissions: " + perms[:160]))
         if not row.get("is_primary_owner"):
             kb.append([
-                InlineKeyboardButton("👑 Backup Owner", callback_data="admin:ua:admins:role:%s:backup_owner" % row["telegram_id"]),
-                InlineKeyboardButton("👤 Delegated", callback_data="admin:ua:admins:role:%s:delegated" % row["telegram_id"]),
-                InlineKeyboardButton("🛑 Revoke", callback_data="admin:ua:admins:revoke:%s" % row["telegram_id"]),
+                InlineKeyboardButton((_emoji_get('ui.backup_owner_494411', '👑') + " Backup Owner"), callback_data="admin:ua:admins:role:%s:backup_owner" % row["telegram_id"]),
+                InlineKeyboardButton((_emoji_get('user.account', '👤') + " Delegated"), callback_data="admin:ua:admins:role:%s:delegated" % row["telegram_id"]),
+                InlineKeyboardButton((_emoji_get('ui.revoke_b9f854', '🛑') + " Revoke"), callback_data="admin:ua:admins:revoke:%s" % row["telegram_id"]),
             ])
             if active:
                 kb.append([InlineKeyboardButton(
-                    "🔐 Change Permissions · %s" % row["telegram_id"],
+                    (_emoji_get('ui.change_permissions_23ac8f', '🔐') + " Change Permissions · %s") % row["telegram_id"],
                     callback_data="admin:ua:admins:perms:%s" % row["telegram_id"],
                 )])
-    kb.append([InlineKeyboardButton("➕ Add Administrator", callback_data="admin:ua:admins:add")])
+    kb.append([InlineKeyboardButton((_emoji_get('ui.add_administrator_56c5e8', '➕') + " Add Administrator"), callback_data="admin:ua:admins:add")])
     lines += ["", design.note("Commands: /appoint_admin <telegram_id> <permissions> and /remove_admin <telegram_id>.")]
-    kb.append([InlineKeyboardButton("📜 Administrator History", callback_data="admin:ua:admins:history")])
-    kb.append([InlineKeyboardButton("🔐 Access & Permissions", callback_data="admin:ua:perms")])
+    kb.append([InlineKeyboardButton((_emoji_get('ui.administrator_history_c1cd27', '📜') + " Administrator History"), callback_data="admin:ua:admins:history")])
+    kb.append([InlineKeyboardButton((_emoji_get('ui.access_permissions_23cf0b', '🔐') + " Access & Permissions"), callback_data="admin:ua:perms")])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:users", kb))
 
 
@@ -736,7 +736,7 @@ async def change_role(q, tg_id, target_id, role):
         design.field("Role", role),
         msg if not ok else design.note("The administrator role change was audited."),
     ]), InlineKeyboardMarkup([
-        [InlineKeyboardButton("👑 Administrators", callback_data="admin:ua:admins")],
+        [InlineKeyboardButton((_emoji_get('users.administrators', '👑') + " Administrators"), callback_data="admin:ua:admins")],
         *[list(r) for r in back_to_features("admin:sec:users").inline_keyboard],
     ]))
 
@@ -755,7 +755,7 @@ async def revoke_admin(q, tg_id, target_id):
         design.field("Telegram ID", target_id),
         msg if not ok else design.note("The revocation was audited. The primary owner cannot be removed."),
     ]), InlineKeyboardMarkup([
-        [InlineKeyboardButton("👑 Administrators", callback_data="admin:ua:admins")],
+        [InlineKeyboardButton((_emoji_get('users.administrators', '👑') + " Administrators"), callback_data="admin:ua:admins")],
         *[list(r) for r in back_to_features("admin:sec:users").inline_keyboard],
     ]))
 
@@ -768,20 +768,20 @@ async def show_permissions(q, tg_id):
         design.display("ACCESS & PERMISSIONS"), "",
         design.note("Permissions are enforced on the server for every privileged action."),
         "",
-        design.category("🔐", "Permissions"),
+        design.category((_emoji_get('ui.glyph_closed_lock_with_key_0e524b', '🔐')), "Permissions"),
     ]
     from security.auth import PERMISSION_LABELS
     for perm in ALL_PERMS:
         lines.append(design.bullet("%s — %s" % (perm, PERMISSION_LABELS.get(perm, perm))))
-    lines += ["", design.category("👑", "Active Administrators")]
+    lines += ["", design.category((_emoji_get('ui.glyph_crown_798373', '👑')), "Active Administrators")]
     for row in admins:
         lines.append(design.bullet("%s · %s · %s" % (
             row.get("telegram_id"), row.get("role") or "administrator",
             row.get("permissions") or "all (primary owner)",
         )))
     await _screen(q, "\n".join(lines), feature_section_menu("users", [
-        ("👑 Administrators", "admin:ua:admins"),
-        ("📜 User Activity", "admin:ua:activity"),
+        ((_emoji_get('users.administrators', '👑') + " Administrators"), "admin:ua:admins"),
+        ((_emoji_get('ui.user_activity_c28f0f', '📜') + " User Activity"), "admin:ua:activity"),
     ]))
 
 
@@ -810,8 +810,8 @@ async def show_activity(q, tg_id, target_id=None):
             (" · " + str(row.get("detail"))[:160]) if row.get("detail") else "",
         )))
     await _screen(q, "\n".join(lines), feature_section_menu("users", [
-        ("🕒 Pending Requests", "admin:ua:pending"),
-        ("👥 All Registered Users", "admin:ua:list:ALL:1"),
+        ((_emoji_get('status.pending', '🕒') + " Pending Requests"), "admin:ua:pending"),
+        ((_emoji_get('users.all', '👥') + " All Registered Users"), "admin:ua:list:ALL:1"),
     ]))
 
 
@@ -882,7 +882,7 @@ async def prompt_action(q, context, tg_id, action, target_id):
         design.note(spec[2]),
         design.note("Send /cancel to stop."),
     ]), InlineKeyboardMarkup([[InlineKeyboardButton(
-        ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:ua:user:%s" % target_id,
+        ("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:ua:user:%s" % target_id,
     )]]))
 
 
@@ -906,7 +906,7 @@ async def prompt_admin_add(q, context, tg_id):
         design.note("Available permissions: " + ", ".join(ALL_PERMS)),
         design.note("Send /cancel to stop."),
     ]), InlineKeyboardMarkup([[InlineKeyboardButton(
-        ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:ua:admins",
+        ("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:ua:admins",
     )]]))
 
 
@@ -936,7 +936,7 @@ async def prompt_admin_perms(q, context, tg_id, target_id):
         design.note("Available permissions: " + ", ".join(ALL_PERMS)),
         design.note("Send /cancel to stop."),
     ]), InlineKeyboardMarkup([[InlineKeyboardButton(
-        ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:ua:admins",
+        ("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:ua:admins",
     )]]))
 
 
@@ -950,7 +950,7 @@ async def handle_text(update, context, text):
         return False
     if not await is_admin(tg_id):
         data.pop("admin_ua_mode", None)
-        await update.message.reply_text("⛔ Administrators only.")
+        await update.message.reply_text((_emoji_get('security.denied', '⛔') + " Administrators only."))
         return True
     data.pop("admin_ua_mode", None)
     q = type("TextQuery", (), {
@@ -983,7 +983,7 @@ async def handle_text(update, context, text):
             permitted = (await has_permission(tg_id, PERM_BLOCK_SUSPEND)
                          or await has_permission(tg_id, PERM_USER_MGMT))
         if not permitted:
-            await update.message.reply_text("⛔ Insufficient permissions.")
+            await update.message.reply_text((_emoji_get('security.denied', '⛔') + " Insufficient permissions."))
             return True
         reason = text.strip()[:500] or "No reason provided."
         ok, msg = await apply_action(target, action, tg_id, reason=reason)
@@ -997,7 +997,7 @@ async def handle_text(update, context, text):
                 design.field("Reason", reason) if ok else design.warning(msg),
             ])), parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(
-                ("%s View Profile" % _emoji_get("user.account", "👤")), callback_data="admin:ua:user:%s" % target,
+                ("%s View Profile" % _emoji_get("user.account", '👤')), callback_data="admin:ua:user:%s" % target,
             )]]),
         )
         return True
@@ -1005,13 +1005,13 @@ async def handle_text(update, context, text):
         target = int(mode.split(":", 1)[1])
         if not (await has_permission(tg_id, PERM_BLOCK_SUSPEND)
                 or await has_permission(tg_id, PERM_USER_MGMT)):
-            await update.message.reply_text("⛔ Insufficient permissions.")
+            await update.message.reply_text((_emoji_get('security.denied', '⛔') + " Insufficient permissions."))
             return True
         until = _parse_extension(text)
         if not until:
             data["admin_ua_mode"] = mode
             await update.message.reply_text(
-                "⚠️ Send a number of days (for example 7) or a future date as YYYY-MM-DD."
+                (_emoji_get('ui.send_number_days_example_7_f712e7', '⚠️') + " Send a number of days (for example 7) or a future date as YYYY-MM-DD.")
             )
             return True
         ok, msg = await extend_suspension(
@@ -1025,19 +1025,19 @@ async def handle_text(update, context, text):
                 design.field("New expiry", until[:19]) if ok else design.warning(msg),
             ])), parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(
-                ("%s View Profile" % _emoji_get("user.account", "👤")), callback_data="admin:ua:user:%s" % target,
+                ("%s View Profile" % _emoji_get("user.account", '👤')), callback_data="admin:ua:user:%s" % target,
             )]]),
         )
         return True
     if mode == "add_admin":
         if not is_primary_owner(tg_id):
-            await update.message.reply_text("⛔ Only the primary owner can add administrators.")
+            await update.message.reply_text((_emoji_get('security.denied', '⛔') + " Only the primary owner can add administrators."))
             return True
         parts = [p.strip() for p in text.split("|")]
         try:
             target = int(parts[0])
         except (IndexError, ValueError):
-            await update.message.reply_text("⚠️ Send: telegram_id | permissions | role")
+            await update.message.reply_text((_emoji_get('ui.send_telegram_id_permissions_role_22c13d', '⚠️') + " Send: telegram_id | permissions | role"))
             data["admin_ua_mode"] = "add_admin"
             return True
         raw_perms = parts[1].lower() if len(parts) > 1 else ""
@@ -1047,7 +1047,7 @@ async def handle_text(update, context, text):
             perms = [p.strip() for p in raw_perms.split(",") if p.strip()]
         role = parts[2].strip().lower() if len(parts) > 2 and parts[2].strip() else None
         if role and role not in ("delegated", "backup_owner"):
-            await update.message.reply_text("⚠️ Role must be delegated or backup_owner.")
+            await update.message.reply_text((_emoji_get('ui.role_must_delegated_backup_owner_603aa4', '⚠️') + " Role must be delegated or backup_owner."))
             data["admin_ua_mode"] = "add_admin"
             return True
         ok, msg = await appoint_admin(target, perms, tg_id, role=role)
@@ -1060,13 +1060,13 @@ async def handle_text(update, context, text):
                 design.field("Permissions", ", ".join(perms) if ok else msg),
             ])), parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(
-                "👑 Administrators", callback_data="admin:ua:admins",
+                (_emoji_get('users.administrators', '👑') + " Administrators"), callback_data="admin:ua:admins",
             )]]),
         )
         return True
     if mode.startswith("admin_perms:"):
         if not is_primary_owner(tg_id):
-            await update.message.reply_text("⛔ Only the primary owner can change permissions.")
+            await update.message.reply_text((_emoji_get('security.denied', '⛔') + " Only the primary owner can change permissions."))
             return True
         target = int(mode.split(":", 1)[1])
         raw_perms = text.strip().lower()
@@ -1075,7 +1075,7 @@ async def handle_text(update, context, text):
         else:
             perms = [p.strip() for p in raw_perms.split(",") if p.strip()]
         if not perms:
-            await update.message.reply_text("⚠️ Send all or a comma-separated list of permissions.")
+            await update.message.reply_text((_emoji_get('ui.send_all_comma_separated_list_35f45e', '⚠️') + " Send all or a comma-separated list of permissions."))
             data["admin_ua_mode"] = mode
             return True
         ok, msg = await update_admin_permissions(target, perms, tg_id)
@@ -1087,7 +1087,7 @@ async def handle_text(update, context, text):
                 design.field("Permissions", ", ".join(perms) if ok else msg),
             ])), parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(
-                "👑 Administrators", callback_data="admin:ua:admins",
+                (_emoji_get('users.administrators', '👑') + " Administrators"), callback_data="admin:ua:admins",
             )]]),
         )
         return True

@@ -311,7 +311,7 @@ async def show_full_menu(q, context, tg_id, admin_only=False):
             await _admin_only(q)
             return
         lines = [
-            "👑 DEIZZEN HOSTINTEL · ADMIN PANEL",
+            (_emoji_get('brand.admin', '👑') + " DEIZZEN HOSTINTEL · ADMIN PANEL"),
             design.ADMIN_RULE,
             design.display("ALL ADMIN TOOLS"),
             "",
@@ -436,7 +436,7 @@ async def show_scan_state(q, tg_id, job_id):
         cancel_kind = {"HOST_SCAN": "host", "PORT_SCAN": "port"}.get(kind)
         if cancel_kind:
             rows.append([InlineKeyboardButton(
-                "❌ Cancel Scan",
+                (_emoji_get('navigation.cancel', '❌') + " Cancel Scan"),
                 callback_data=f"scan_cancel:{job_id}:{cancel_kind}",
             )])
     elif status in ("FAILED", "ERROR"):
@@ -604,13 +604,13 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await page_message(
             q, "Access Request",
             [
-                "💙 Your access request has been received!",
+                (_emoji_get('ui.your_access_request_has_been_f38348', '💙') + " Your access request has been received!"),
                 "",
                 "Our administrator will review your request shortly.",
                 "",
-                "⏳ Thank you for your patience. You'll be notified when access is approved.",
+                (_emoji_get('ui.thank_you_your_patience_you_bb638f', '⏳') + " Thank you for your patience. You'll be notified when access is approved."),
             ],
-            emoji="💙",
+            emoji=(_emoji_get('ui.glyph_blue_heart_14a648', '💙')),
         )
         from security.audit import log_audit
         await log_audit(tg_id, "access_requested", "user", tg_id)
@@ -804,7 +804,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         lines = [
             design.category(design.GLYPH["scan"], "Host Scanner"), "",
             design.note("Choose a scan mode, then send the target."),
-            design.note("🔎 Domain, hostname, URL or IP address."),
+            design.note((_emoji_get('ui.domain_hostname_url_ip_address_2a770e', '🔎') + " Domain, hostname, URL or IP address.")),
         ]
         await replace_screen(q, render("\n".join(lines)), markup=scan_mode_kb())
     elif data == "user:sni":
@@ -818,7 +818,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if context is not None and getattr(context, "user_data", None) is not None:
             context.user_data["ws_mode"] = True
         lines = [
-            design.category("🌐", "WebSocket Tester"), "",
+            design.category((_emoji_get('ui.glyph_globe_with_meridians_c21061', '🌐')), "WebSocket Tester"), "",
             design.field("Endpoint", "wss://host/path or ws://host/path"),
             "",
             design.note("Send the WebSocket endpoint as your next message."),
@@ -866,13 +866,13 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         lines = [
             design.category(design.GLYPH["scan"], "Automatic Scan"), "",
             design.note("Send the domain, hostname, URL or IP address to scan."),
-            design.note("💡 Example: example.org"),
+            design.note((_emoji_get('ui.example_example_org_d23342', '💡') + " Example: example.org")),
         ]
         await replace_screen(q, render("\n".join(lines)), markup=scan_input_kb())
     elif data == "scan:custom":
         custom_selections.setdefault(tg_id, set())
         lines = [
-            design.category("🎛️", "Custom Scan"), "",
+            design.category((_emoji_get('ui.glyph_control_knobs_9a013e', '🎛️')), "Custom Scan"), "",
             design.note("Select the scan categories to include."),
         ]
         await replace_screen(
@@ -887,7 +887,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             s.add(cat)
         lines = [
-            design.category("🎛️", "Custom Scan"), "",
+            design.category((_emoji_get('ui.glyph_control_knobs_9a013e', '🎛️')), "Custom Scan"), "",
             design.note("Select the scan categories to include."),
         ]
         await replace_screen(q, render("\n".join(lines)), markup=custom_scan_categories_kb(s))
@@ -901,22 +901,22 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     design.note("Tap one or more categories to mark them selected."),
                 ],
                 markup=custom_scan_categories_kb(custom_selections.get(tg_id, set())),
-                emoji="🎛️",
+                emoji=(_emoji_get('ui.glyph_control_knobs_9a013e', '🎛️')),
             )
             return
         context.user_data["scan_mode"] = "custom"
         context.user_data["scan_cats"] = selected
         custom_selections.pop(tg_id, None)
         lines = [
-            design.category("🎛️", "Custom Scan"), "",
+            design.category((_emoji_get('ui.glyph_control_knobs_9a013e', '🎛️')), "Custom Scan"), "",
             design.note("Send the domain, hostname, URL or IP address to scan."),
-            design.note("💡 Example: example.org"),
+            design.note((_emoji_get('ui.example_example_org_d23342', '💡') + " Example: example.org")),
         ]
         await replace_screen(q, render("\n".join(lines)), markup=scan_input_kb())
     elif data == "scan:bulk":
         context.user_data["scan_mode"] = "bulk"
         lines = [
-            design.category("📦", "Bulk Scan"), "",
+            design.category((_emoji_get('ui.glyph_package_221887', '📦')), "Bulk Scan"), "",
             design.field("Format", "one host per line"),
             design.note("Example: example.com then example.org on the next line."),
         ]
@@ -1000,7 +1000,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 [design.warning(DEAD_HOST_MESSAGE)],
                 markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton(
-                        "🔎 Subdomain Discovery", callback_data="user:discovery",
+                        (_emoji_get('ui.subdomain_discovery_d83260', '🔎') + " Subdomain Discovery"), callback_data="user:discovery",
                     )],
                     back_row(),
                     nav_row("user:usermenu", include_back=False),
@@ -1106,8 +1106,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     design.field("Telegram message ID", result.get("message_id")),
                     design.note("Telegram accepted the delivery on retry."),
                 ],
-                markup=_IKM([[ _IKB("📜 Delivery History", callback_data="admin:msg:history") ],
-                             *_IKM([[_IKB(("%s Admin Panel" % _emoji_get("brand.admin", "👑")), callback_data="admin:menu")]]).inline_keyboard,
+                markup=_IKM([[ _IKB((_emoji_get('ui.delivery_history_e5e572', '📜') + " Delivery History"), callback_data="admin:msg:history") ],
+                             *_IKM([[_IKB(("%s Admin Panel" % _emoji_get("brand.admin", '👑')), callback_data="admin:menu")]]).inline_keyboard,
                              *[list(row) for row in back_to_admin_menu().inline_keyboard]]),
                 emoji=design.GLYPH["ok"],
             )
@@ -1115,8 +1115,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await page_message(
                 q, "Retry Not Completed",
                 [design.warning(str(result.get("error") or "Telegram rejected the delivery.")[:300])],
-                markup=_IKM([[ _IKB("📜 Delivery History", callback_data="admin:msg:history") ],
-                             *_IKM([[_IKB(("%s Admin Panel" % _emoji_get("brand.admin", "👑")), callback_data="admin:menu")]]).inline_keyboard,
+                markup=_IKM([[ _IKB((_emoji_get('ui.delivery_history_e5e572', '📜') + " Delivery History"), callback_data="admin:msg:history") ],
+                             *_IKM([[_IKB(("%s Admin Panel" % _emoji_get("brand.admin", '👑')), callback_data="admin:menu")]]).inline_keyboard,
                              *[list(row) for row in back_to_admin_menu().inline_keyboard]]),
                 emoji=design.GLYPH["bad"],
             )
@@ -1268,14 +1268,14 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 subject = n.get("subject", "")
                 detail = n.get("detail", "")
                 created = str(n.get("created_at", ""))[:12]
-                lines.append(design.bullet(f"🗂️ {subject} — {created}"))
+                lines.append(design.bullet(f"{_emoji_get('ui.glyph_card_index_dividers_e82c39', '🗂️')} {subject} — {created}"))
                 if detail:
                     lines[-1] += f": {detail}"
             if len(cat_notifs) > 8:
                 lines.append(design.note(f"…and {len(cat_notifs) - 8} more"))
             lines.append("")
         total_unread = await total_unread(tg_id)
-        lines.append(design.category("⚙️", f"Total unread: {total_unread}"))
+        lines.append(design.category((_emoji_get('ui.glyph_gear_0de6be', '⚙️')), f"Total unread: {total_unread}"))
         lines.append(design.note("Select a category for details."))
         await say(q, render("\n".join(lines)), markup=back_to_user_menu())
     else:
@@ -1505,7 +1505,7 @@ async def show_user_history(q, tg_id, page=1, per_page=8):
         )
         return
     lines = [
-        design.category("🗂️", "My Scan History"), "",
+        design.category((_emoji_get('ui.glyph_card_index_dividers_e82c39', '🗂️')), "My Scan History"), "",
         design.field("Page", "%d of %d" % (page, pages)),
         design.field("Total scans", total),
         design.note("Tap a scan to reopen its saved record."),
@@ -1534,21 +1534,21 @@ async def show_user_history(q, tg_id, page=1, per_page=8):
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(
-            ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="user:history:page:%d" % (page - 1),
+            ("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="user:history:page:%d" % (page - 1),
         ))
     if page < pages:
         nav.append(InlineKeyboardButton(
-            ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="user:history:page:%d" % (page + 1),
+            ("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="user:history:page:%d" % (page + 1),
         ))
     if nav:
         rows_kb.append(nav)
     rows_kb.append([InlineKeyboardButton(
-        "📗 Export History (Excel)", callback_data="user:history:export",
+        (_emoji_get('ui.export_history_excel_a2ea76', '📗') + " Export History (Excel)"), callback_data="user:history:export",
     )])
     rows_kb.append(back_row())
     rows_kb.append([
         InlineKeyboardButton(("%s Back to Section" % _emoji_get("navigation.back_section", "↩️")), callback_data="user:usermenu"),
-        InlineKeyboardButton(("%s Back to Main Dashboard" % _emoji_get("navigation.dashboard", "🏠")), callback_data="user:menu"),
+        InlineKeyboardButton(("%s Back to Main Dashboard" % _emoji_get("navigation.dashboard", '🏠')), callback_data="user:menu"),
     ])
     await replace_screen(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(rows_kb))
 
@@ -1632,30 +1632,30 @@ async def show_user_reports(q, tg_id, page=1, per_page=8):
             str(item["created_at"])[:16].replace("T", " "),
         ))
         buttons.append([InlineKeyboardButton(
-            "%s 📂 %s" % (glyph, str(item["target"])[:28]),
+            ("%s " + _emoji_get('ui.glyph_open_file_folder_ccb8de', '📂') + " %s") % (glyph, str(item["target"])[:28]),
             callback_data=item["open_cb"],
         )])
         buttons.append([
-            InlineKeyboardButton("📕 PDF", callback_data=item["pdf_cb"]),
-            InlineKeyboardButton("📝 TXT", callback_data=item["txt_cb"]),
-            InlineKeyboardButton("📊 CSV", callback_data=item["csv_cb"]),
-            InlineKeyboardButton("📗 Excel", callback_data=item["xlsx_cb"]),
+            InlineKeyboardButton((_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data=item["pdf_cb"]),
+            InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data=item["txt_cb"]),
+            InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data=item["csv_cb"]),
+            InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data=item["xlsx_cb"]),
         ])
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(
-            ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="user:reports:page:%d" % (page - 1),
+            ("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="user:reports:page:%d" % (page - 1),
         ))
     if page < pages:
         nav.append(InlineKeyboardButton(
-            ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="user:reports:page:%d" % (page + 1),
+            ("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="user:reports:page:%d" % (page + 1),
         ))
     if nav:
         buttons.append(nav)
     buttons.append(back_row())
     buttons.append([
         InlineKeyboardButton(("%s Back to Section" % _emoji_get("navigation.back_section", "↩️")), callback_data="user:usermenu"),
-        InlineKeyboardButton(("%s Back to Main Dashboard" % _emoji_get("navigation.dashboard", "🏠")), callback_data="user:menu"),
+        InlineKeyboardButton(("%s Back to Main Dashboard" % _emoji_get("navigation.dashboard", '🏠')), callback_data="user:menu"),
     ])
     await replace_screen(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(buttons))
 
@@ -1708,7 +1708,7 @@ async def show_account(q, tg_id):
         username = "@" + username
     glyph, state_word = design.status_word(u.get("state"))
     lines = [
-        category_line("👤", "My Account"), "",
+        category_line((_emoji_get('ui.glyph_bust_in_silhouette_ec12ea', '👤')), "My Account"), "",
         design.field("Telegram ID", u.get("telegram_id")),
         design.field("Username", username or "-"),
         design.field("Display name", u.get("display_name") or "-"),
@@ -1716,7 +1716,7 @@ async def show_account(q, tg_id):
         design.field("Registered", str(u.get("created_at") or "-")[:16]),
         design.field("Last activity", str(u.get("last_activity") or "-")[:16]),
         "",
-        design.category("📊", "Personal Activity"),
+        design.category((_emoji_get('ui.glyph_bar_chart_f63294', '📊')), "Personal Activity"),
         design.field("Host scans", host_total),
         design.field("Completed scans", host_completed),
         design.field("Discovery sessions", discovery_total),
@@ -1726,18 +1726,18 @@ async def show_account(q, tg_id):
     ]
     markup = InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("📄 My Reports", callback_data="user:reports"),
-            InlineKeyboardButton("🗂️ Scan History", callback_data="user:history"),
+            InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " My Reports"), callback_data="user:reports"),
+            InlineKeyboardButton((_emoji_get('ui.scan_history_c3cc36', '🗂️') + " Scan History"), callback_data="user:history"),
         ],
         [
-            InlineKeyboardButton("🔔 Notifications", callback_data="user:notifications"),
-            InlineKeyboardButton("📥 Import", callback_data="import:menu"),
+            InlineKeyboardButton((_emoji_get('notifications.center', '🔔') + " Notifications"), callback_data="user:notifications"),
+            InlineKeyboardButton((_emoji_get('user.import', '📥') + " Import"), callback_data="import:menu"),
         ],
-        [InlineKeyboardButton("❓ Help & Contact", callback_data="user:help")],
+        [InlineKeyboardButton((_emoji_get('user.help', '❓') + " Help & Contact"), callback_data="user:help")],
         back_row(),
         [
             InlineKeyboardButton(("%s Back to Section" % _emoji_get("navigation.back_section", "↩️")), callback_data="user:usermenu"),
-            InlineKeyboardButton(("%s Back to Main Dashboard" % _emoji_get("navigation.dashboard", "🏠")), callback_data="user:menu"),
+            InlineKeyboardButton(("%s Back to Main Dashboard" % _emoji_get("navigation.dashboard", '🏠')), callback_data="user:menu"),
         ],
     ])
     await replace_screen(q, render("\n".join(lines)), markup=markup)
@@ -1759,27 +1759,27 @@ async def show_help(q):
     whatsapp_url = "https://wa.me/%s" % international
     call_url = "tel:+%s" % international
     lines = [
-        category_line("❓", "Help and Contact"), "",
-        design.category("🔍", "Host Scanner"),
+        category_line((_emoji_get('ui.glyph_black_question_mark_ornament_a7c1b8', '❓')), "Help and Contact"), "",
+        design.category((_emoji_get('ui.glyph_left_pointing_magnifying_glass_4019c4', '🔍')), "Host Scanner"),
         design.field("Automatic", "Submit one hostname, URL or IP address"),
         design.field("Custom", "Select one or more scan categories"),
         design.field("Bulk", "Submit multiple hosts; each host keeps its result"),
-        design.category("🔎", "Subdomain Discovery"),
+        design.category((_emoji_get('ui.glyph_right_pointing_magnifying_glass_032312', '🔎')), "Subdomain Discovery"),
         design.field("Input", "A public domain name"),
         design.field("Output", "Verified, priority, limited and rejected candidates"),
-        design.category("🖼️", "Image Scanner"),
+        design.category((_emoji_get('ui.glyph_frame_with_picture_91a642', '🖼️')), "Image Scanner"),
         design.field("Input", "Upload a screenshot or send an image"),
         design.field("Output", "OCR targets → Host Scanner / Subdomain Discovery"),
-        design.category("🌐", "WebSocket Tester"),
+        design.category((_emoji_get('ui.glyph_globe_with_meridians_c21061', '🌐')), "WebSocket Tester"),
         design.field("Command", "/ws <wss://endpoint>"),
-        design.category("📥", "Universal Import"),
+        design.category((_emoji_get('ui.glyph_inbox_tray_c7c7f3', '📥')), "Universal Import"),
         design.field("Input", ".txt or .csv file, or pasted values"),
-        design.category("🗂️", "History, Reports and Account"),
+        design.category((_emoji_get('ui.glyph_card_index_dividers_e82c39', '🗂️')), "History, Reports and Account"),
         design.field("History", "/history"),
         design.field("Account", "/account"),
         design.field("Notifications", "/notifications"),
         "",
-        design.category("📞", "Contact the Administrator"),
+        design.category((_emoji_get('ui.glyph_telephone_receiver_72215e', '📞')), "Contact the Administrator"),
         design.field("Telegram", "%s · %s" % (contact_user, telegram_url)),
         design.field("WhatsApp", "%s · %s" % (whatsapp_display, whatsapp_username)),
         design.field("Phone", phone_display),
@@ -1788,10 +1788,10 @@ async def show_help(q):
     ]
     markup = InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("✈️ Telegram", url=telegram_url),
-            InlineKeyboardButton("💬 WhatsApp", url=whatsapp_url),
+            InlineKeyboardButton((_emoji_get('ui.telegram_f52820', '✈️') + " Telegram"), url=telegram_url),
+            InlineKeyboardButton((_emoji_get('ui.whatsapp_a30a2d', '💬') + " WhatsApp"), url=whatsapp_url),
         ],
-        [InlineKeyboardButton("📞 Call %s" % phone_display, url=call_url)],
+        [InlineKeyboardButton((_emoji_get('ui.call_de578b', '📞') + " Call %s") % phone_display, url=call_url)],
         [
             InlineKeyboardButton(BACK, callback_data="nav:back"),
             InlineKeyboardButton(BACK_SECTION, callback_data="user:usermenu"),
@@ -1826,7 +1826,7 @@ async def admin_overview(q):
     host_scans = stats["host_scans"]
     discovery = stats["discovery"]
     lines = [
-        design.category("📊", "Platform Totals"),
+        design.category((_emoji_get('ui.glyph_bar_chart_f63294', '📊')), "Platform Totals"),
         design.field("Total users", users["total"]),
         design.field("Approved", users["approved"]),
         design.field("Pending", users["pending"]),
@@ -1836,14 +1836,14 @@ async def admin_overview(q):
         design.field("Registry hosts", hosts["c"]),
         design.field("Total scans", scans["c"]),
         "",
-        design.category("🖼️", "Image Scanner"),
+        design.category((_emoji_get('ui.glyph_frame_with_picture_91a642', '🖼️')), "Image Scanner"),
         design.field("Total image scans", images["total"]),
         design.field("Completed", images["completed"]),
         design.field("Partial", images["partial"]),
         design.field("Failed", images["failed"]),
         design.field("Cancelled", images["cancelled"]),
         "",
-        design.category("🖥️", "Host Scanner and Discovery"),
+        design.category((_emoji_get('ui.glyph_desktop_computer_716bbe', '🖥️')), "Host Scanner and Discovery"),
         design.field("Host scans", host_scans["total"]),
         design.field("Completed", host_scans["completed"]),
         design.field("Discovery operations", discovery["total"]),
@@ -1869,13 +1869,13 @@ async def admin_users_list(q, tg_id):
     lines = []
     kb_rows = []
     if pending:
-        lines.append(design.category("📝", "Pending Approvals"))
+        lines.append(design.category((_emoji_get('ui.glyph_memo_edc472', '📝')), "Pending Approvals"))
         lines.append(design.note(f"{len(pending)} pending requests awaiting action."))
         if await has_permission(tg_id, "user_management"):
             for r in pending[:4]:
                 kb_rows.append([
-                    InlineKeyboardButton(f"✅ Approve {r['telegram_id']}", callback_data=f"admin:approve:{r['telegram_id']}"),
-                    InlineKeyboardButton(f"❌ Reject {r['telegram_id']}", callback_data=f"admin:reject:{r['telegram_id']}"),
+                    InlineKeyboardButton(f"{_emoji_get('status.approved', '✅')} Approve {r['telegram_id']}", callback_data=f"admin:approve:{r['telegram_id']}"),
+                    InlineKeyboardButton(f"{_emoji_get('ui.reject_9ca17c', '❌')} Reject {r['telegram_id']}", callback_data=f"admin:reject:{r['telegram_id']}"),
                 ])
             lines.append(design.note("Use the buttons below to approve or reject pending requests."))
         for r in pending:
@@ -1923,9 +1923,9 @@ async def admin_registry_page(q, page=1):
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
     btns = []
     if page > 1:
-        btns.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data=f"admin:registry:page:{page-1}"))
+        btns.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data=f"admin:registry:page:{page-1}"))
     if page * 8 < total:
-        btns.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data=f"admin:registry:page:{page+1}"))
+        btns.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data=f"admin:registry:page:{page+1}"))
     rows_kb = [btns] if btns else []
     rows_kb.extend(back_to_admin_menu().inline_keyboard)
     text = admin_page("Registry", lines)

@@ -3,6 +3,7 @@
 Real database metrics, report archive, report generation, image & visual
 evidence gallery, templates, export records and scheduled reports.
 """
+from bot.ui.emoji import get as _emoji_get
 import json
 import logging
 from datetime import datetime, timedelta, timezone
@@ -18,7 +19,6 @@ from database.db import get_db, now_iso
 from security.audit import log_audit
 from security.auth import PERM_REPORTS, has_permission, is_admin, is_primary_owner
 
-from bot.ui.emoji import get as _emoji_get
 logger = logging.getLogger(__name__)
 
 RANGES = {"all": ("All time", None), "today": ("Today", 1),
@@ -40,7 +40,7 @@ DEFAULT_TEMPLATE = {
     "captions": True,
     "timestamps": True,
     "references": True,
-    "footer": "⚡ POWERED BY DEIZZEN 001",
+    "footer": (_emoji_get('ui.powered_deizzen_001_30ab6b', '⚡') + " POWERED BY DEIZZEN 001"),
     "contact": "Telegram @deizzen · WhatsApp @deizzen001 · Phone 011 448 9522",
 }
 
@@ -142,20 +142,20 @@ async def dashboard(q, tg_id, range_key="all"):
         design.note("Every value is calculated from stored database records."),
     ]
     markup = feature_section_menu("reports", [
-        ("%s Analytics Dashboard" % emoji_get("reports.analytics", "📊"), "admin:rep:analytics:%s" % range_key),
-        ("%s Scan Statistics" % emoji_get("reports.scans", "🔢"), "admin:rep:scans:%s" % range_key),
-        ("%s User Activity Analytics" % emoji_get("reports.users", "👥"), "admin:rep:users:%s" % range_key),
-        ("%s Source & Discovery Analytics" % emoji_get("reports.sources", "🛰️"), "admin:rep:sources:%s" % range_key),
-        ("%s Report Archive" % emoji_get("reports.archive", "🗄️"), "admin:rep:archive:1"),
-        ("%s Report Generation" % emoji_get("reports.generate", "📄"), "admin:rep:generate"),
-        ("%s Image & Visual Evidence" % emoji_get("reports.evidence", "🖼️"), "admin:rep:evidence:1"),
-        ("%s Report Templates" % emoji_get("reports.templates", "📋"), "admin:rep:templates"),
-        ("%s Export Management" % emoji_get("reports.exports", "📤"), "admin:rep:exports:1"),
-        ("%s Scheduled Reports" % emoji_get("reports.schedules", "🗓️"), "admin:rep:schedules"),
+        ("%s Analytics Dashboard" % emoji_get("reports.analytics", (_emoji_get('ui.glyph_bar_chart_f63294', '📊'))), "admin:rep:analytics:%s" % range_key),
+        ("%s Scan Statistics" % emoji_get("reports.scans", (_emoji_get('ui.glyph_input_symbol_for_numbers_53fc8d', '🔢'))), "admin:rep:scans:%s" % range_key),
+        ("%s User Activity Analytics" % emoji_get("reports.users", (_emoji_get('ui.glyph_busts_in_silhouette_b5848e', '👥'))), "admin:rep:users:%s" % range_key),
+        ("%s Source & Discovery Analytics" % emoji_get("reports.sources", (_emoji_get('ui.glyph_satellite_5fbd2b', '🛰️'))), "admin:rep:sources:%s" % range_key),
+        ("%s Report Archive" % emoji_get("reports.archive", (_emoji_get('ui.glyph_file_cabinet_a0d1e7', '🗄️'))), "admin:rep:archive:1"),
+        ("%s Report Generation" % emoji_get("reports.generate", (_emoji_get('ui.glyph_page_facing_up_c898d4', '📄'))), "admin:rep:generate"),
+        ("%s Image & Visual Evidence" % emoji_get("reports.evidence", (_emoji_get('ui.glyph_frame_with_picture_91a642', '🖼️'))), "admin:rep:evidence:1"),
+        ("%s Report Templates" % emoji_get("reports.templates", (_emoji_get('ui.glyph_clipboard_acb0f4', '📋'))), "admin:rep:templates"),
+        ("%s Export Management" % emoji_get("reports.exports", (_emoji_get('ui.glyph_outbox_tray_c96c4f', '📤'))), "admin:rep:exports:1"),
+        ("%s Scheduled Reports" % emoji_get("reports.schedules", (_emoji_get('ui.glyph_spiral_calendar_pad_07d246', '🗓️'))), "admin:rep:schedules"),
     ])
     range_row = [
         InlineKeyboardButton(
-            ("✅ " if key == range_key else "") + label,
+            ((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅') + " ") if key == range_key else "") + label,
             callback_data="admin:rep:home:%s" % key,
         ) for key, (label, _days) in RANGES.items()
     ]
@@ -184,16 +184,16 @@ async def analytics(q, tg_id, range_key="all"):
             round(m["successful_scans"] / m["total_scans"] * 100) if m["total_scans"] else 0
         )),
         "",
-        design.category("📅", "Last 7 Days"),
+        design.category((_emoji_get('ui.glyph_calendar_200ef7', '📅')), "Last 7 Days"),
     ]
     for day, values in days.items():
         lines.append(design.bullet("%s · scans %d · images %d · reports %d" % (
             day, values["scans"], values["images"], values["reports"],
         )))
     await _screen(q, "\n".join(lines), feature_section_menu("reports", [
-        ("🔢 Scan Statistics", "admin:rep:scans:%s" % range_key),
-        ("👥 User Activity Analytics", "admin:rep:users:%s" % range_key),
-        ("🗄️ Report Archive", "admin:rep:archive:1"),
+        ((_emoji_get('ui.scan_statistics_cf92c9', '🔢') + " Scan Statistics"), "admin:rep:scans:%s" % range_key),
+        ((_emoji_get('ui.user_activity_analytics_98e82d', '👥') + " User Activity Analytics"), "admin:rep:users:%s" % range_key),
+        ((_emoji_get('ui.report_archive_569898', '🗄️') + " Report Archive"), "admin:rep:archive:1"),
     ]))
 
 
@@ -229,21 +229,21 @@ async def scan_statistics(q, tg_id, range_key="all"):
                                 " AND status IN ('FAILED','ERROR')", params)
             cancelled = await _one(db, "SELECT COUNT(*) c FROM scan_jobs" + where +
                                    " AND status='CANCELLED'", params)
-        lines.append(design.category("🔢", kind))
+        lines.append(design.category((_emoji_get('ui.glyph_input_symbol_for_numbers_53fc8d', '🔢')), kind))
         lines.append(design.field("Total", total))
         lines.append(design.field("Completed", completed))
         lines.append(design.field("Failed", failed))
         lines.append(design.field("Cancelled", cancelled))
     bulk = await db.fetchall("SELECT status, COUNT(*) c FROM bulk_operations GROUP BY status")
-    lines += ["", design.category("📦", "Bulk Operations")]
+    lines += ["", design.category((_emoji_get('ui.glyph_package_221887', '📦')), "Bulk Operations")]
     if bulk:
         for row in bulk:
             lines.append(design.bullet("%s: %s" % (row["status"], row["c"])))
     else:
         lines.append(design.note("No bulk operations recorded."))
     await _screen(q, "\n".join(lines), feature_section_menu("reports", [
-        ("👥 User Activity Analytics", "admin:rep:users:%s" % range_key),
-        ("📊 Analytics Dashboard", "admin:rep:analytics:%s" % range_key),
+        ((_emoji_get('ui.user_activity_analytics_98e82d', '👥') + " User Activity Analytics"), "admin:rep:users:%s" % range_key),
+        ((_emoji_get('ui.analytics_dashboard_7e2b4d', '📊') + " Analytics Dashboard"), "admin:rep:analytics:%s" % range_key),
     ]))
 
 
@@ -275,8 +275,8 @@ async def user_analytics(q, tg_id, range_key="all"):
             row["scans"], row["completed"], reports,
         )))
     await _screen(q, "\n".join(lines), feature_section_menu("reports", [
-        ("🔢 Scan Statistics", "admin:rep:scans:%s" % range_key),
-        ("🗄️ Report Archive", "admin:rep:archive:1"),
+        ((_emoji_get('ui.scan_statistics_cf92c9', '🔢') + " Scan Statistics"), "admin:rep:scans:%s" % range_key),
+        ((_emoji_get('ui.report_archive_569898', '🗄️') + " Report Archive"), "admin:rep:archive:1"),
     ]))
 
 
@@ -308,7 +308,7 @@ async def source_analytics(q, tg_id, range_key="all"):
         design.field("Accepted import items", imports_ok),
         design.field("Rejected import items", import_items - imports_ok - await _one(db, "SELECT COUNT(*) c FROM import_items WHERE validation_status='DUPLICATE'")),
         "",
-        design.category("🗂️", "Discovery Outcomes"),
+        design.category((_emoji_get('ui.glyph_card_index_dividers_e82c39', '🗂️')), "Discovery Outcomes"),
     ]
     outcomes = await db.fetchall(
         "SELECT classification, COUNT(*) c FROM discovered_hosts GROUP BY classification ORDER BY c DESC LIMIT 20"
@@ -319,8 +319,8 @@ async def source_analytics(q, tg_id, range_key="all"):
     else:
         lines.append(design.note("No discovery outcomes stored."))
     await _screen(q, "\n".join(lines), feature_section_menu("reports", [
-        ("🗄️ Report Archive", "admin:rep:archive:1"),
-        ("📊 Analytics Dashboard", "admin:rep:home:%s" % range_key),
+        ((_emoji_get('ui.report_archive_569898', '🗄️') + " Report Archive"), "admin:rep:archive:1"),
+        ((_emoji_get('ui.analytics_dashboard_7e2b4d', '📊') + " Analytics Dashboard"), "admin:rep:home:%s" % range_key),
     ]))
 
 
@@ -407,26 +407,26 @@ async def report_archive(q, tg_id, page=1):
         ref = item.get("reference") or ""
         if item.get("scan") and str(ref).startswith("SCAN-"):
             kb.append([
-                InlineKeyboardButton("📕 PDF", callback_data="admin:rep:reexport:pdf:%s" % ref),
-                InlineKeyboardButton("📝 TXT", callback_data="admin:rep:reexport:txt:%s" % ref),
-                InlineKeyboardButton("📊 CSV", callback_data="admin:rep:reexport:csv:%s" % ref),
-                InlineKeyboardButton("📗 Excel", callback_data="admin:rep:reexport:xlsx:%s" % ref),
+                InlineKeyboardButton((_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data="admin:rep:reexport:pdf:%s" % ref),
+                InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data="admin:rep:reexport:txt:%s" % ref),
+                InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data="admin:rep:reexport:csv:%s" % ref),
+                InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data="admin:rep:reexport:xlsx:%s" % ref),
             ])
         elif str(ref).startswith("IMG-"):
             kb.append([
-                InlineKeyboardButton("📕 PDF", callback_data="image:export:%s:pdf" % ref),
-                InlineKeyboardButton("📗 Excel", callback_data="image:export:%s:xlsx" % ref),
+                InlineKeyboardButton((_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data="image:export:%s:pdf" % ref),
+                InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data="image:export:%s:xlsx" % ref),
             ])
     if not shown:
         lines.append(design.note("No archived reports yet."))
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:rep:archive:%d" % (page - 1)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:rep:archive:%d" % (page - 1)))
     if page < pages:
-        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:rep:archive:%d" % (page + 1)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:rep:archive:%d" % (page + 1)))
     if nav:
         kb.append(nav)
-    kb.append([InlineKeyboardButton("📄 Generate Report", callback_data="admin:rep:generate")])
+    kb.append([InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Generate Report"), callback_data="admin:rep:generate")])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
 
@@ -464,7 +464,7 @@ async def _wizard_type_screen(q, tg_id, state, note=None):
         kb.append([InlineKeyboardButton(
             info["label"], callback_data="admin:rep:wizard:type:%s" % key,
         )])
-    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:home:all")])
+    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:rep:home:all")])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
 
@@ -518,7 +518,7 @@ async def _wizard_scope_screen(q, tg_id, state, note=None):
         kb.append([InlineKeyboardButton(label[:60], callback_data="admin:rep:wizard:scope:%d" % index)])
     kb.append([
         InlineKeyboardButton(("%s Back" % _emoji_get("navigation.back", "↩️")), callback_data="admin:rep:wizard:back:type"),
-        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:wizard:cancel"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:rep:wizard:cancel"),
     ])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
@@ -545,17 +545,17 @@ async def _wizard_sections_screen(q, tg_id, state, note=None):
         lines.append(design.warning(note))
     kb = []
     for key, _label in REPORT_TYPES[report_type]["sections"]:
-        mark = "✅" if key in selected else "⬜"
+        mark = (_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅')) if key in selected else (_emoji_get('ui.glyph_white_large_square_5495b3', '⬜'))
         kb.append([InlineKeyboardButton(
             "%s %s" % (mark, labels.get(key, key)),
             callback_data="admin:rep:wizard:sec:%s" % key,
         )])
     kb.append([
-        InlineKeyboardButton("➡️ Continue to Layout", callback_data="admin:rep:wizard:sections_done"),
+        InlineKeyboardButton((_emoji_get('ui.continue_layout_3b76e6', '➡️') + " Continue to Layout"), callback_data="admin:rep:wizard:sections_done"),
     ])
     kb.append([
         InlineKeyboardButton(("%s Back" % _emoji_get("navigation.back", "↩️")), callback_data="admin:rep:wizard:back:scope"),
-        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:wizard:cancel"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:rep:wizard:cancel"),
     ])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
@@ -576,9 +576,9 @@ async def _wizard_layout_screen(q, tg_id, state):
     ]
     kb = [
         [InlineKeyboardButton("▫️ Compact", callback_data="admin:rep:wizard:layout:compact"),
-         InlineKeyboardButton("🔹 Detailed", callback_data="admin:rep:wizard:layout:detailed")],
+         InlineKeyboardButton((_emoji_get('ui.detailed_2875ef', '🔹') + " Detailed"), callback_data="admin:rep:wizard:layout:detailed")],
         [InlineKeyboardButton(("%s Back" % _emoji_get("navigation.back", "↩️")), callback_data="admin:rep:wizard:back:sections")],
-        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:wizard:cancel")],
+        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:rep:wizard:cancel")],
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
@@ -595,12 +595,12 @@ async def _wizard_format_screen(q, tg_id, state):
         design.note("PDF, TXT, CSV and genuine XLSX are supported for every offered report type."),
     ]
     kb = [
-        [InlineKeyboardButton("📄 PDF", callback_data="admin:rep:wizard:format:pdf"),
-         InlineKeyboardButton("📝 TXT", callback_data="admin:rep:wizard:format:txt")],
-        [InlineKeyboardButton("📊 CSV", callback_data="admin:rep:wizard:format:csv"),
-         InlineKeyboardButton("📗 XLSX", callback_data="admin:rep:wizard:format:xlsx")],
+        [InlineKeyboardButton((_emoji_get('reports.pdf', '📄') + " PDF"), callback_data="admin:rep:wizard:format:pdf"),
+         InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data="admin:rep:wizard:format:txt")],
+        [InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data="admin:rep:wizard:format:csv"),
+         InlineKeyboardButton((_emoji_get('ui.xlsx_0ca926', '📗') + " XLSX"), callback_data="admin:rep:wizard:format:xlsx")],
         [InlineKeyboardButton(("%s Back" % _emoji_get("navigation.back", "↩️")), callback_data="admin:rep:wizard:back:layout")],
-        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:wizard:cancel")],
+        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:rep:wizard:cancel")],
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
@@ -623,8 +623,8 @@ async def _wizard_preview_screen(q, tg_id, state, note=None):
             design.note("No report was generated. Change the scope or cancel."),
         ]
         await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [
-            [InlineKeyboardButton("↩️ Choose Scope", callback_data="admin:rep:wizard:back:scope")],
-            [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:wizard:cancel")],
+            [InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Choose Scope'), callback_data="admin:rep:wizard:back:scope")],
+            [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:rep:wizard:cancel")],
         ]))
         return None
     template = prepared["template"]
@@ -645,7 +645,7 @@ async def _wizard_preview_screen(q, tg_id, state, note=None):
         design.field("Unavailable or empty sections",
                     ", ".join(prepared["unavailable"]) or "None"),
         "",
-        design.category("📋", "Configuration to apply"),
+        design.category((_emoji_get('ui.glyph_clipboard_acb0f4', '📋')), "Configuration to apply"),
         design.bullet("Title: %s" % template.get("title")),
         design.bullet("Sections: %s" % ", ".join(prepared["section_labels"])),
         design.bullet("Layout: %s" % prepared["layout"].title()),
@@ -662,10 +662,10 @@ async def _wizard_preview_screen(q, tg_id, state, note=None):
         lines.append(design.warning(note))
     lines += ["", design.note("No final file has been generated yet. Confirm to generate and receive it.")]
     kb = [
-        [InlineKeyboardButton("✅ Generate Report", callback_data="admin:rep:wizard:confirm")],
-        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:wizard:cancel")],
-        [InlineKeyboardButton("↩️ Change Sections", callback_data="admin:rep:wizard:back:sections"),
-         InlineKeyboardButton("↩️ Change Format", callback_data="admin:rep:wizard:back:format")],
+        [InlineKeyboardButton((_emoji_get('ui.generate_report_b34b97', '✅') + " Generate Report"), callback_data="admin:rep:wizard:confirm")],
+        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:rep:wizard:cancel")],
+        [InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Change Sections'), callback_data="admin:rep:wizard:back:sections"),
+         InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Change Format'), callback_data="admin:rep:wizard:back:format")],
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
     return prepared
@@ -818,8 +818,8 @@ async def handle_wizard_callback(q, tg_id, ud, parts):
                 design.note("The failure was recorded in report records, exports and operation failures."),
             ]
             await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [
-                [InlineKeyboardButton("📄 Generate Another Report", callback_data="admin:rep:generate")],
-                [InlineKeyboardButton("🗄️ Report Archive", callback_data="admin:rep:archive:1")],
+                [InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Generate Another Report"), callback_data="admin:rep:generate")],
+                [InlineKeyboardButton((_emoji_get('ui.report_archive_569898', '🗄️') + " Report Archive"), callback_data="admin:rep:archive:1")],
             ]))
             return
         delivery_error = None
@@ -843,8 +843,8 @@ async def handle_wizard_callback(q, tg_id, ud, parts):
         else:
             lines.append(design.note("The generated report was sent to this chat and recorded in the archive."))
         await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [
-            [InlineKeyboardButton("📄 Generate Another Report", callback_data="admin:rep:generate")],
-            [InlineKeyboardButton("🗄️ Report Archive", callback_data="admin:rep:archive:1")],
+            [InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Generate Another Report"), callback_data="admin:rep:generate")],
+            [InlineKeyboardButton((_emoji_get('ui.report_archive_569898', '🗄️') + " Report Archive"), callback_data="admin:rep:archive:1")],
         ]))
         return
     return await _wizard_type_screen(q, tg_id, state)
@@ -901,7 +901,7 @@ async def generate_export(q, tg_id, fmt, reference, image=False):
             design.warning(error[:300]),
             design.note("The failure was recorded in report records and Export Management."),
         ]), submenu_kb("admin:sec:reports", [
-            [InlineKeyboardButton("📤 Export Management", callback_data="admin:rep:exports:1")],
+            [InlineKeyboardButton((_emoji_get('ui.export_management_3e1754', '📤') + " Export Management"), callback_data="admin:rep:exports:1")],
         ]))
         return None, None
     try:
@@ -931,7 +931,7 @@ async def evidence_gallery(q, tg_id, page=1, query=None, category=None):
     lines.append("")
     kb = []
     for row in rows:
-        mark = "🖼️" if row.get("file_available") else "📄"
+        mark = (_emoji_get('ui.glyph_frame_with_picture_91a642', '🖼️')) if row.get("file_available") else (_emoji_get('ui.glyph_page_facing_up_c898d4', '📄'))
         lines.append(design.bullet("%s %s · %s · %s" % (
             mark, row.get("evidence_id"), row.get("image_scan_id") or "-",
             row.get("target") or row.get("filename") or "-",
@@ -949,14 +949,14 @@ async def evidence_gallery(q, tg_id, page=1, query=None, category=None):
         lines.append(design.note("No image evidence records found."))
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:rep:evidence:%d" % (page - 1)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:rep:evidence:%d" % (page - 1)))
     if page < pages:
-        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:rep:evidence:%d" % (page + 1)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:rep:evidence:%d" % (page + 1)))
     if nav:
         kb.append(nav)
     kb.append([
-        InlineKeyboardButton("🔍 Search Evidence", callback_data="admin:rep:evsearch"),
-        InlineKeyboardButton("↻ Refresh", callback_data="admin:rep:evidence:1"),
+        InlineKeyboardButton((_emoji_get('ui.search_evidence_c204a9', '🔍') + " Search Evidence"), callback_data="admin:rep:evsearch"),
+        InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data="admin:rep:evidence:1"),
     ])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
@@ -995,11 +995,11 @@ async def evidence_detail(q, tg_id, evidence_id):
     kb = []
     if available:
         kb.append([InlineKeyboardButton(
-            "🖼️ View Image", callback_data="admin:rep:evimg:%s" % row.get("evidence_id"),
+            (_emoji_get('ui.view_image_d93f74', '🖼️') + " View Image"), callback_data="admin:rep:evimg:%s" % row.get("evidence_id"),
         )])
     if row.get("image_scan_id"):
         kb.append([InlineKeyboardButton(
-            "🖼️ Open Image Scan", callback_data="image:open:%s" % row.get("image_scan_id"),
+            (_emoji_get('ui.open_image_scan_babb27', '🖼️') + " Open Image Scan"), callback_data="image:open:%s" % row.get("image_scan_id"),
         )])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
@@ -1020,7 +1020,7 @@ async def send_evidence_image(q, tg_id, evidence_id):
             design.category(design.GLYPH["warning"], "Image Preview Unavailable"), "",
             design.warning(str(e)[:200]),
         ]), submenu_kb("admin:sec:reports", [
-            [InlineKeyboardButton("👁️ Evidence Detail", callback_data="admin:rep:ev:%s" % evidence_id)],
+            [InlineKeyboardButton((_emoji_get('ui.evidence_detail_a0e4d8', '👁️') + " Evidence Detail"), callback_data="admin:rep:ev:%s" % evidence_id)],
         ]))
 
 
@@ -1065,31 +1065,31 @@ async def show_templates(q, tg_id):
     ]
     sec_kb = []
     for key, label in TEMPLATE_SECTION_CHOICES:
-        mark = "✅" if key in (config.get("sections") or []) else "⬜"
+        mark = (_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅')) if key in (config.get("sections") or []) else (_emoji_get('ui.glyph_white_large_square_5495b3', '⬜'))
         sec_kb.append(InlineKeyboardButton(
             "%s %s" % (mark, label), callback_data="admin:rep:tpl:toggle:section:%s" % key,
         ))
     section_rows = [sec_kb[i:i + 2] for i in range(0, len(sec_kb), 2)]
     kb = [
         [InlineKeyboardButton(
-            "📐 Layout: %s" % str(config.get("layout", "detailed")).title(),
+            (_emoji_get('ui.layout_ba7f92', '📐') + " Layout: %s") % str(config.get("layout", "detailed")).title(),
             callback_data="admin:rep:tpl:toggle:layout",
         ), InlineKeyboardButton(
-            "🖼️ Evidence images: %s" % ("ON" if config.get("evidence_images") else "OFF"),
+            (_emoji_get('ui.evidence_images_a91599', '🖼️') + " Evidence images: %s") % ("ON" if config.get("evidence_images") else "OFF"),
             callback_data="admin:rep:tpl:toggle:evidence_images",
         )],
         [InlineKeyboardButton(
-            "📋 Tables: %s" % ("ON" if config.get("tables") else "OFF"),
+            (_emoji_get('ui.tables_5927cc', '📋') + " Tables: %s") % ("ON" if config.get("tables") else "OFF"),
             callback_data="admin:rep:tpl:toggle:tables",
         ), InlineKeyboardButton(
-            "🏷️ Captions: %s" % ("ON" if config.get("captions") else "OFF"),
+            (_emoji_get('ui.captions_a53052', '🏷️') + " Captions: %s") % ("ON" if config.get("captions") else "OFF"),
             callback_data="admin:rep:tpl:toggle:captions",
         )],
         [InlineKeyboardButton(
-            "🕒 Timestamps: %s" % ("ON" if config.get("timestamps") else "OFF"),
+            (_emoji_get('ui.timestamps_8f84f5', '🕒') + " Timestamps: %s") % ("ON" if config.get("timestamps") else "OFF"),
             callback_data="admin:rep:tpl:toggle:timestamps",
         ), InlineKeyboardButton(
-            "🆔 References: %s" % ("ON" if config.get("references") else "OFF"),
+            (_emoji_get('ui.references_120a37', '🆔') + " References: %s") % ("ON" if config.get("references") else "OFF"),
             callback_data="admin:rep:tpl:toggle:references",
         )],
         *section_rows,
@@ -1179,9 +1179,9 @@ async def show_exports(q, tg_id, page=1):
         )))
     kb = []
     if page > 1:
-        kb.append([InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:rep:exports:%d" % (page - 1))])
+        kb.append([InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:rep:exports:%d" % (page - 1))])
     if page < pages:
-        kb.append([InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:rep:exports:%d" % (page + 1))])
+        kb.append([InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:rep:exports:%d" % (page + 1))])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
 
@@ -1217,13 +1217,13 @@ async def show_schedules(q, tg_id):
         ))
         kb.append([
             InlineKeyboardButton(
-                "🟢 Disable" if row.get("enabled") else "⚪ Enable",
+                (_emoji_get('ui.disable_e80658', '🟢') + " Disable") if row.get("enabled") else (_emoji_get('ui.enable_1833aa', '⚪') + " Enable"),
                 callback_data="admin:rep:schedule:toggle:%s" % row.get("schedule_id"),
             ),
-            InlineKeyboardButton("✏️ Edit", callback_data="admin:rep:schedule:edit:%s" % row.get("schedule_id")),
-            InlineKeyboardButton("🗑️ Delete", callback_data="admin:rep:schedule:delete:%s" % row.get("schedule_id")),
+            InlineKeyboardButton((_emoji_get('ui.edit_d7a706', '✏️') + " Edit"), callback_data="admin:rep:schedule:edit:%s" % row.get("schedule_id")),
+            InlineKeyboardButton((_emoji_get('ui.delete_7e639f', '🗑️') + " Delete"), callback_data="admin:rep:schedule:delete:%s" % row.get("schedule_id")),
         ])
-    kb.append([InlineKeyboardButton("➕ Add Schedule", callback_data="admin:rep:schedule:add")])
+    kb.append([InlineKeyboardButton((_emoji_get('ui.add_schedule_50a654', '➕') + " Add Schedule"), callback_data="admin:rep:schedule:add")])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
 
@@ -1240,7 +1240,7 @@ async def schedule_add_prompt(q):
         design.note("Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [[
-        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:schedules"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:rep:schedules"),
     ]]))
 
 
@@ -1356,6 +1356,8 @@ def _normalize_schedule_payload(raw, existing=None):
 
 
 async def save_schedule(tg_id, raw):
+    if not await has_permission(tg_id, PERM_REPORTS):
+        raise PermissionError("Reports permission is required.")
     from reports.scheduled_execution import compute_next_run
     data = _normalize_schedule_payload(raw)
     legacy = data.pop("legacy")
@@ -1395,11 +1397,13 @@ async def edit_schedule_prompt(q, tg_id, schedule_id):
         design.note("Format: name | report_type | scope | recipients | frequency | format | timezone | time | sections | layout"),
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [[
-        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:schedules"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:rep:schedules"),
     ]]))
 
 
 async def edit_schedule(tg_id, schedule_id, raw):
+    if not await has_permission(tg_id, PERM_REPORTS):
+        raise PermissionError("Reports permission is required.")
     from reports.scheduled_execution import compute_next_run
     db = await get_db()
     row = await db.fetchone("SELECT * FROM scheduled_reports WHERE schedule_id=?", (schedule_id,))
@@ -1481,8 +1485,8 @@ async def schedule_delete_confirm(q, tg_id, schedule_id):
         design.warning("The schedule stops. Historical execution records are kept."),
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [
-        [InlineKeyboardButton("🗑️ Confirm Delete", callback_data="admin:rep:schedule:delete_confirm:%s" % schedule_id)],
-        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:schedules")],
+        [InlineKeyboardButton((_emoji_get('ui.confirm_delete_a5966c', '🗑️') + " Confirm Delete"), callback_data="admin:rep:schedule:delete_confirm:%s" % schedule_id)],
+        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:rep:schedules")],
     ]))
 
 
@@ -1504,7 +1508,7 @@ async def delete_schedule(q, tg_id, schedule_id):
                     design.display("SCHEDULE BUSY"), "",
                     design.warning("This schedule is currently executing. Delete it after the execution finishes."),
                 ]), submenu_kb("admin:sec:reports", [[
-                    InlineKeyboardButton("↩️ Scheduled Reports", callback_data="admin:rep:schedules"),
+                    InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Scheduled Reports'), callback_data="admin:rep:schedules"),
                 ]]))
                 return False
         except ValueError:
@@ -1533,25 +1537,25 @@ async def handle_text(update, context, text):
         return True
     if mode == "schedule_add":
         if not await has_permission(tg_id, PERM_REPORTS):
-            await update.message.reply_text("⛔ Insufficient permissions.")
+            await update.message.reply_text((_emoji_get('security.denied', '⛔') + " Insufficient permissions."))
             return True
         try:
             sid = await save_schedule(tg_id, text.strip())
-        except ValueError as e:
-            await update.message.reply_text("⚠️ " + str(e))
+        except (ValueError, PermissionError) as e:
+            await update.message.reply_text((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️') + " ") + str(e))
             return True
-        await update.message.reply_text("✅ Scheduled report saved: %s" % sid)
+        await update.message.reply_text((_emoji_get('ui.scheduled_report_saved_d844b4', '✅') + " Scheduled report saved: %s") % sid)
         return True
     if str(mode).startswith("schedule_edit:"):
         if not await has_permission(tg_id, PERM_REPORTS):
-            await update.message.reply_text("⛔ Insufficient permissions.")
+            await update.message.reply_text((_emoji_get('security.denied', '⛔') + " Insufficient permissions."))
             return True
         schedule_id = str(mode).split(":", 1)[1]
         try:
             await edit_schedule(tg_id, schedule_id, text.strip())
-        except ValueError as e:
-            await update.message.reply_text("⚠️ " + str(e))
+        except (ValueError, PermissionError) as e:
+            await update.message.reply_text((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️') + " ") + str(e))
             return True
-        await update.message.reply_text("✅ Scheduled report updated: %s" % schedule_id)
+        await update.message.reply_text((_emoji_get('ui.scheduled_report_updated_bc3c59', '✅') + " Scheduled report updated: %s") % schedule_id)
         return True
     return False

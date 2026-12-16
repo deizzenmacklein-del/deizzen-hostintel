@@ -6,6 +6,7 @@ DNS and page-reference discovery.  The result is stored as one discovery
 session so the dashboard, individual inspections and exports all read the same
 validated evidence.
 """
+from bot.ui.emoji import get as _emoji_get
 import asyncio
 import logging
 from urllib.parse import urlparse
@@ -13,7 +14,6 @@ from urllib.parse import urlparse
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
-from bot.ui.emoji import get as _emoji_get
 from bot.middleware.auth_middleware import check_user_access, rate_limit_check
 from security.auth import check_scan_access, is_admin
 from security.lockdown import is_lockdown_active
@@ -141,11 +141,11 @@ def _dashboard_menu(payload):
     ])
     rows.append([
         InlineKeyboardButton(
-            f"🟦 Working · Limited ({counts['limited']})",
+            f"{_emoji_get('ui.working_limited_6a7cd6', '🟦')} Working · Limited ({counts['limited']})",
             callback_data=f"dscan:{job_id}:cat:{discovery_view.LIMITED}:1",
         ),
         InlineKeyboardButton(
-            f"🟠 Inconclusive ({counts['inconclusive']})",
+            f"{_emoji_get('ui.inconclusive_affc30', '🟠')} Inconclusive ({counts['inconclusive']})",
             callback_data=f"dscan:{job_id}:cat:{discovery_view.INCONCLUSIVE}:1",
         ),
     ])
@@ -156,31 +156,31 @@ def _dashboard_menu(payload):
         ),
     ])
     rows.append([InlineKeyboardButton(
-        "📋 All Candidates", callback_data=f"dscan:{job_id}:list:1",
+        (_emoji_get('ui.all_candidates_0fcf1e', '📋') + " All Candidates"), callback_data=f"dscan:{job_id}:list:1",
     )])
     rows.append([InlineKeyboardButton(
-        "🧠 Network Intelligence", callback_data=f"dscan:{job_id}:intel:overview",
+        (_emoji_get('ui.network_intelligence_0e44d2', '🧠') + " Network Intelligence"), callback_data=f"dscan:{job_id}:intel:overview",
     )])
     if counts["verified"]:
         rows.append([InlineKeyboardButton(
-            f"🔎 Inspect All Verified (max {INSPECT_ALL_LIMIT})",
+            f"{_emoji_get('ui.inspect_all_verified_max_924580', '🔎')} Inspect All Verified (max {INSPECT_ALL_LIMIT})",
             callback_data=f"dscan:{job_id}:all",
         )])
     if (payload or {}).get("inspections"):
         rows.append([InlineKeyboardButton(
-            "📑 Last Inspection Report", callback_data=f"dscan:{job_id}:batch",
+            (_emoji_get('ui.last_inspection_report_313a00', '📑') + " Last Inspection Report"), callback_data=f"dscan:{job_id}:batch",
         )])
     rows.append([
-        InlineKeyboardButton("📄 Report Preview", callback_data=f"dscan:{job_id}:preview"),
-        InlineKeyboardButton("📥 PDF", callback_data=f"dscan:{job_id}:export:pdf"),
+        InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Report Preview"), callback_data=f"dscan:{job_id}:preview"),
+        InlineKeyboardButton((_emoji_get('ui.pdf_6a6c02', '📥') + " PDF"), callback_data=f"dscan:{job_id}:export:pdf"),
     ])
     rows.append([
-        InlineKeyboardButton("📝 TXT", callback_data=f"dscan:{job_id}:export:txt"),
-        InlineKeyboardButton("📊 CSV", callback_data=f"dscan:{job_id}:export:csv"),
-        InlineKeyboardButton("📗 Excel", callback_data=f"dscan:{job_id}:export:xlsx"),
+        InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data=f"dscan:{job_id}:export:txt"),
+        InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data=f"dscan:{job_id}:export:csv"),
+        InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data=f"dscan:{job_id}:export:xlsx"),
     ])
     rows.append([InlineKeyboardButton(
-        "🔄 New Discovery", callback_data="user:discovery",
+        (_emoji_get('ui.new_discovery_fd7b23', '🔄') + " New Discovery"), callback_data="user:discovery",
     )])
     rows.append(_nav_row("user:usermenu"))
     return InlineKeyboardMarkup(rows)
@@ -217,14 +217,14 @@ def _category_menu(payload, category, page=1):
         nav = []
         if page > 1:
             nav.append(InlineKeyboardButton(
-                ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data=f"dscan:{job_id}:cat:{category}:{page - 1}",
+                ("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data=f"dscan:{job_id}:cat:{category}:{page - 1}",
             ))
         nav.append(InlineKeyboardButton(
             f"{page}/{total_pages}", callback_data=f"dscan:{job_id}:cat:{category}:{page}",
         ))
         if page < total_pages:
             nav.append(InlineKeyboardButton(
-                ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data=f"dscan:{job_id}:cat:{category}:{page + 1}",
+                ("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data=f"dscan:{job_id}:cat:{category}:{page + 1}",
             ))
         buttons.append(nav)
     buttons.extend(_submenu_nav(f"dscan:{job_id}:menu"))
@@ -264,25 +264,25 @@ def _detail_menu(payload, number, category=None, page=1):
     )
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(
-            "🔍 Run Host Scan",
+            (_emoji_get('ui.run_host_scan_7853b6', '🔍') + " Run Host Scan"),
             callback_data=f"dscan:{job_id}:scan:{number}",
         )],
         [InlineKeyboardButton(
-            "📄 View Full Report",
+            (_emoji_get('reports.generate', '📄') + " View Full Report"),
             callback_data=f"dscan:{job_id}:inspectfull:{number}",
         )],
         [
             InlineKeyboardButton(
-                "📕 PDF", callback_data=f"dscan:{job_id}:inspectexport:{number}:pdf",
+                (_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data=f"dscan:{job_id}:inspectexport:{number}:pdf",
             ),
             InlineKeyboardButton(
-                "📝 TXT", callback_data=f"dscan:{job_id}:inspectexport:{number}:txt",
+                (_emoji_get('reports.txt', '📝') + " TXT"), callback_data=f"dscan:{job_id}:inspectexport:{number}:txt",
             ),
             InlineKeyboardButton(
-                "📊 CSV", callback_data=f"dscan:{job_id}:inspectexport:{number}:csv",
+                (_emoji_get('reports.csv', '📊') + " CSV"), callback_data=f"dscan:{job_id}:inspectexport:{number}:csv",
             ),
             InlineKeyboardButton(
-                "📗 Excel", callback_data=f"dscan:{job_id}:inspectexport:{number}:xlsx",
+                (_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data=f"dscan:{job_id}:inspectexport:{number}:xlsx",
             ),
         ],
         back_row(),
@@ -326,14 +326,14 @@ def _menu(job_id, rows, page=1, payload=None):
         nav = []
         if page > 1:
             nav.append(InlineKeyboardButton(
-                ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data=f"dscan:{job_id}:list:{page - 1}"
+                ("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data=f"dscan:{job_id}:list:{page - 1}"
             ))
         nav.append(InlineKeyboardButton(
             f"{page}/{total_pages}", callback_data=f"dscan:{job_id}:list:{page}"
         ))
         if page < total_pages:
             nav.append(InlineKeyboardButton(
-                ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data=f"dscan:{job_id}:list:{page + 1}"
+                ("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data=f"dscan:{job_id}:list:{page + 1}"
             ))
         buttons.append(nav)
     buttons.extend(_submenu_nav(f"dscan:{job_id}:menu"))
@@ -392,7 +392,7 @@ def _discovery_progress_text(host, job_id, percent, stage):
         design.field("Domain", host),
         design.field("Session", job_id),
         f"{design.progress_bar(percent)}  {percent}%",
-        design.note(f"🔎 Current activity: {stage}"),
+        design.note(f"{_emoji_get('ui.current_activity_64afa9', '🔎')} Current activity: {stage}"),
     ])
 
 
@@ -415,7 +415,7 @@ def discovery_cancelled_text(host, job_id):
 def discovery_cancelled_markup():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(
-            "🔄 Try Another Domain", callback_data="user:discovery",
+            (_emoji_get('ui.try_another_domain_1ac139', '🔄') + " Try Another Domain"), callback_data="user:discovery",
         )],
         _nav_row("user:usermenu"),
     ])
@@ -607,7 +607,7 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
         original = str(target or host).strip()
         await message.reply_text(
             render("\n".join([
-                design.category("🌍", "IP Address Target"), "",
+                design.category((_emoji_get('ui.glyph_earth_globe_europe_africa_757ce7', '🌍')), "IP Address Target"), "",
                 design.field("Original input", original),
                 design.field("Target", host),
                 design.note(
@@ -1053,10 +1053,10 @@ def _back_markup(job_id):
 def _batch_markup(job_id):
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("📄 PDF", callback_data=f"dscan:{job_id}:batchexport:pdf"),
-            InlineKeyboardButton("📝 TXT", callback_data=f"dscan:{job_id}:batchexport:txt"),
-            InlineKeyboardButton("📊 CSV", callback_data=f"dscan:{job_id}:batchexport:csv"),
-            InlineKeyboardButton("📗 Excel", callback_data=f"dscan:{job_id}:batchexport:xlsx"),
+            InlineKeyboardButton((_emoji_get('reports.pdf', '📄') + " PDF"), callback_data=f"dscan:{job_id}:batchexport:pdf"),
+            InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data=f"dscan:{job_id}:batchexport:txt"),
+            InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data=f"dscan:{job_id}:batchexport:csv"),
+            InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data=f"dscan:{job_id}:batchexport:xlsx"),
         ],
         *_submenu_nav(f"dscan:{job_id}:menu"),
     ])
@@ -1065,21 +1065,21 @@ def _batch_markup(job_id):
 def _intel_menu(job_id):
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("🌐 Overview", callback_data=f"dscan:{job_id}:intel:overview"),
-            InlineKeyboardButton("📡 Resources", callback_data=f"dscan:{job_id}:intel:resources"),
+            InlineKeyboardButton((_emoji_get('ui.overview_d6d6f3', '🌐') + " Overview"), callback_data=f"dscan:{job_id}:intel:overview"),
+            InlineKeyboardButton((_emoji_get('ui.resources_f111db', '📡') + " Resources"), callback_data=f"dscan:{job_id}:intel:resources"),
         ],
         [
-            InlineKeyboardButton("🔗 Relationships", callback_data=f"dscan:{job_id}:intel:relationships"),
-            InlineKeyboardButton("🛡️ Portal", callback_data=f"dscan:{job_id}:intel:portal"),
+            InlineKeyboardButton((_emoji_get('ui.relationships_5f0a32', '🔗') + " Relationships"), callback_data=f"dscan:{job_id}:intel:relationships"),
+            InlineKeyboardButton((_emoji_get('ui.portal_633a18', '🛡️') + " Portal"), callback_data=f"dscan:{job_id}:intel:portal"),
         ],
         [
-            InlineKeyboardButton("🏢 Provider", callback_data=f"dscan:{job_id}:intel:provider"),
-            InlineKeyboardButton("🧰 Engines", callback_data=f"dscan:{job_id}:intel:engines"),
+            InlineKeyboardButton((_emoji_get('ui.provider_b16e5e', '🏢') + " Provider"), callback_data=f"dscan:{job_id}:intel:provider"),
+            InlineKeyboardButton((_emoji_get('ui.engines_b270a5', '🧰') + " Engines"), callback_data=f"dscan:{job_id}:intel:engines"),
         ],
         [
-            InlineKeyboardButton("🗂️ History", callback_data=f"dscan:{job_id}:intel:history"),
+            InlineKeyboardButton((_emoji_get('ui.history_d22951', '🗂️') + " History"), callback_data=f"dscan:{job_id}:intel:history"),
         ],
-        [InlineKeyboardButton("📄 Full Report", callback_data=f"dscan:{job_id}:preview")],
+        [InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Full Report"), callback_data=f"dscan:{job_id}:preview")],
         *_submenu_nav(f"dscan:{job_id}:menu"),
     ])
 
@@ -1228,7 +1228,7 @@ async def handle_discovery_callback(q, context, tg_id, data):
                 ))
                 markup = InlineKeyboardMarkup([
                     [InlineKeyboardButton(
-                        "❌ Cancel Discovery",
+                        (_emoji_get('navigation.cancel', '❌') + " Cancel Discovery"),
                         callback_data=f"scan_cancel:{job_id}:discovery",
                     )],
                     _nav_row("user:usermenu"),
@@ -1393,16 +1393,16 @@ async def handle_discovery_callback(q, context, tg_id, data):
             markup = InlineKeyboardMarkup([
                 [
                     InlineKeyboardButton(
-                        "📄 PDF", callback_data=f"dscan:{job_id}:inspectexport:{number}:pdf",
+                        (_emoji_get('reports.pdf', '📄') + " PDF"), callback_data=f"dscan:{job_id}:inspectexport:{number}:pdf",
                     ),
                     InlineKeyboardButton(
-                        "📝 TXT", callback_data=f"dscan:{job_id}:inspectexport:{number}:txt",
+                        (_emoji_get('reports.txt', '📝') + " TXT"), callback_data=f"dscan:{job_id}:inspectexport:{number}:txt",
                     ),
                     InlineKeyboardButton(
-                        "📊 CSV", callback_data=f"dscan:{job_id}:inspectexport:{number}:csv",
+                        (_emoji_get('reports.csv', '📊') + " CSV"), callback_data=f"dscan:{job_id}:inspectexport:{number}:csv",
                     ),
                     InlineKeyboardButton(
-                        "📗 Excel", callback_data=f"dscan:{job_id}:inspectexport:{number}:xlsx",
+                        (_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data=f"dscan:{job_id}:inspectexport:{number}:xlsx",
                     ),
                 ],
                 *_submenu_nav(back, section=f"dscan:{job_id}:menu"),
@@ -1563,10 +1563,10 @@ async def handle_discovery_callback(q, context, tg_id, data):
         text = discovery_view.full_report(payload)
         markup = InlineKeyboardMarkup([
             [
-                InlineKeyboardButton("📥 PDF", callback_data=f"dscan:{job_id}:export:pdf"),
-                InlineKeyboardButton("📝 TXT", callback_data=f"dscan:{job_id}:export:txt"),
-                InlineKeyboardButton("📊 CSV", callback_data=f"dscan:{job_id}:export:csv"),
-                InlineKeyboardButton("📗 Excel", callback_data=f"dscan:{job_id}:export:xlsx"),
+                InlineKeyboardButton((_emoji_get('ui.pdf_6a6c02', '📥') + " PDF"), callback_data=f"dscan:{job_id}:export:pdf"),
+                InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data=f"dscan:{job_id}:export:txt"),
+                InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data=f"dscan:{job_id}:export:csv"),
+                InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data=f"dscan:{job_id}:export:xlsx"),
             ],
             *_submenu_nav(f"dscan:{job_id}:menu"),
         ])

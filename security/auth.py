@@ -120,6 +120,11 @@ async def check_scan_access(telegram_id):
 async def has_permission(telegram_id, perm):
     if is_primary_owner(telegram_id):
         return True
+    # A suspended, blocked, rejected or revoked account must not exercise
+    # administrator permissions, even if its old administrator row is active.
+    state = await get_user_state(telegram_id)
+    if state in DENIED_STATES:
+        return False
     a = await get_admin(telegram_id)
     if not a:
         return False
@@ -190,6 +195,12 @@ async def _expire_suspension_row(row, now=None):
         return await db.fetchone(
             "SELECT * FROM users WHERE telegram_id=?", (row.get("telegram_id"),),
         ) or row
+    # Expiry follows the same approval transition as an explicit approval:
+    # an administrator record paused by the suspension becomes active again.
+    try:
+        await restore_admin_on_approval(row.get("telegram_id"), None)
+    except Exception as exc:
+        logger.debug("suspension expiry admin restore skipped: %s", exc)
     try:
         await db.insert("account_status_history", {
             "user_telegram_id": row.get("telegram_id"),

@@ -1,4 +1,5 @@
 """Message Users dashboard: individual, selected, bulk and filtered messaging."""
+from bot.ui.emoji import get as _emoji_get
 import asyncio
 import logging
 import sqlite3
@@ -6,7 +7,6 @@ import uuid
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-from bot.ui.emoji import get as _emoji_get
 from bot.handlers.admin_messages import (
     deliver_text, delivery_history, record_delivery, search_users, update_delivery,
 )
@@ -111,7 +111,7 @@ async def dashboard(q, context, tg_id):
         design.field("Successful Telegram deliveries", delivered),
         design.field("Failed deliveries", failed),
         "",
-        design.category(emoji_get("admin.messages", "📨"), "Recent Message Activity"),
+        design.category(emoji_get("admin.messages", (_emoji_get('ui.glyph_incoming_envelope_3bebbb', '📨'))), "Recent Message Activity"),
     ]
     if not recent:
         lines.append(design.note("No messages have been sent yet."))
@@ -123,15 +123,15 @@ async def dashboard(q, context, tg_id):
         )))
     lines += ["", design.note("DELIVERED means Telegram accepted the message. It is not a read receipt.")]
     markup = feature_section_menu_messages([
-        ("%s Message One User" % emoji_get("admin.messages.one", "👤"), "admin:msg:one:1"),
-        ("%s Message Selected Users" % emoji_get("admin.messages.selected", "👥"), "admin:msg:selected"),
-        ("%s Message All Eligible Users" % emoji_get("admin.messages.all", "📢"), "admin:msg:all"),
-        ("%s Message by Account Status" % emoji_get("admin.messages.by_status", "🏷️"), "admin:msg:status"),
-        ("%s Message by User Group" % emoji_get("admin.messages.by_group", "👥"), "admin:msg:group"),
-        ("%s Broadcast Stored Report" % emoji_get("admin.messages.reports", "📄"), "admin:msg:report"),
-        ("%s Message History" % emoji_get("admin.messages.history", "📜"), "admin:msg:history"),
-        ("%s Failed Deliveries" % emoji_get("admin.messages.failed", "⚠️"), "admin:msg:history:failed"),
-        ("%s Saved Templates" % emoji_get("admin.messages.templates", "📝"), "admin:msg:templates"),
+        ("%s Message One User" % emoji_get("admin.messages.one", (_emoji_get('ui.glyph_bust_in_silhouette_ec12ea', '👤'))), "admin:msg:one:1"),
+        ("%s Message Selected Users" % emoji_get("admin.messages.selected", (_emoji_get('ui.glyph_busts_in_silhouette_b5848e', '👥'))), "admin:msg:selected"),
+        ("%s Message All Eligible Users" % emoji_get("admin.messages.all", (_emoji_get('ui.glyph_public_address_loudspeaker_154b98', '📢'))), "admin:msg:all"),
+        ("%s Message by Account Status" % emoji_get("admin.messages.by_status", (_emoji_get('ui.glyph_label_29f3d9', '🏷️'))), "admin:msg:status"),
+        ("%s Message by User Group" % emoji_get("admin.messages.by_group", (_emoji_get('ui.glyph_busts_in_silhouette_b5848e', '👥'))), "admin:msg:group"),
+        ("%s Broadcast Stored Report" % emoji_get("admin.messages.reports", (_emoji_get('ui.glyph_page_facing_up_c898d4', '📄'))), "admin:msg:report"),
+        ("%s Message History" % emoji_get("admin.messages.history", (_emoji_get('ui.glyph_scroll_ab67c3', '📜'))), "admin:msg:history"),
+        ("%s Failed Deliveries" % emoji_get("admin.messages.failed", (_emoji_get('ui.glyph_warning_sign_76e163', '⚠️'))), "admin:msg:history:failed"),
+        ("%s Saved Templates" % emoji_get("admin.messages.templates", (_emoji_get('ui.glyph_memo_edc472', '📝'))), "admin:msg:templates"),
     ])
     await _screen(q, "\n".join(lines), markup)
 
@@ -142,11 +142,11 @@ def feature_section_menu_messages(items):
     for i in range(0, len(items), 2):
         rows.append([InlineKeyboardButton(lbl, callback_data=cb) for lbl, cb in items[i:i + 2]])
     rows.append([
-        InlineKeyboardButton("%s Back" % emoji_get("navigation.back", "↩️"), callback_data="admin:menu"),
-        InlineKeyboardButton("%s Admin Panel" % emoji_get("brand.admin", "👑"), callback_data="admin:menu"),
+        InlineKeyboardButton("%s Back" % emoji_get("navigation.back", _emoji_get("navigation.back", "↩️")), callback_data="admin:menu"),
+        InlineKeyboardButton("%s Admin Panel" % emoji_get("brand.admin", (_emoji_get('ui.glyph_crown_798373', '👑'))), callback_data="admin:menu"),
     ])
     rows.append([InlineKeyboardButton(
-        "%s Back to Main Dashboard" % emoji_get("navigation.dashboard", "🏠"),
+        "%s Back to Main Dashboard" % emoji_get("navigation.dashboard", (_emoji_get('ui.glyph_house_building_9e0036', '🏠'))),
         callback_data="user:menu",
     )])
     return InlineKeyboardMarkup(rows)
@@ -189,12 +189,12 @@ async def picker(q, tg_id, page=1):
         lines.append(design.note("No registered users."))
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:msg:one:%d" % (page - 1)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:msg:one:%d" % (page - 1)))
     if page < pages:
-        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:msg:one:%d" % (page + 1)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:msg:one:%d" % (page + 1)))
     if nav:
         kb.append(nav)
-    kb.append([InlineKeyboardButton("🔍 Search Users", callback_data="admin:msg:search")])
+    kb.append([InlineKeyboardButton((_emoji_get('users.search', '🔍') + " Search Users"), callback_data="admin:msg:search")])
     await _screen(q, "\n".join(lines), msg_nav(kb))
 
 
@@ -220,7 +220,7 @@ async def selected_overview(q, tg_id):
             "" if eligible else " · EXCLUDED (ineligible status)",
         )))
         kb.append([InlineKeyboardButton(
-            "➖ Remove %s · %s" % (_user_label(row), tid),
+            (_emoji_get('ui.remove_ad4056', '➖') + " Remove %s · %s") % (_user_label(row), tid),
             callback_data="admin:msg:selrem:%s" % tid,
         )])
     eligible_ids = []
@@ -230,12 +230,12 @@ async def selected_overview(q, tg_id):
             eligible_ids.append(tid)
     if eligible_ids:
         kb.append([InlineKeyboardButton(
-            "✉️ Compose to %d selected recipients" % len(eligible_ids),
+            (_emoji_get('ui.compose_selected_recipients_3a4902', '✉️') + " Compose to %d selected recipients") % len(eligible_ids),
             callback_data="admin:msg:selsend",
         )])
     kb.append([
-        InlineKeyboardButton("➕ Add / Search Users", callback_data="admin:msg:selsearch"),
-        InlineKeyboardButton("🧹 Clear Selection", callback_data="admin:msg:selclear"),
+        InlineKeyboardButton((_emoji_get('ui.add_search_users_dd8d53', '➕') + " Add / Search Users"), callback_data="admin:msg:selsearch"),
+        InlineKeyboardButton((_emoji_get('ui.clear_selection_c32d5c', '🧹') + " Clear Selection"), callback_data="admin:msg:selclear"),
     ])
     await _screen(q, "\n".join(lines), msg_nav(kb))
 
@@ -248,7 +248,7 @@ async def select_search_prompt(q):
         design.note("Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), msg_nav([[InlineKeyboardButton(
-        ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:msg:selected",
+        ("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:msg:selected",
     )]]))
 
 
@@ -263,7 +263,7 @@ async def select_search_results(q, tg_id, query):
     kb = []
     for row in rows:
         tid = int(row["telegram_id"])
-        mark = "✅" if tid in ids else "➕"
+        mark = (_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅')) if tid in ids else (_emoji_get('ui.glyph_heavy_plus_sign_e2a5b9', '➕'))
         lines.append(design.bullet("%s %s · %s · %s" % (
             design.status_word(row.get("state"))[0], _user_label(row), tid, row.get("state"),
         )))
@@ -273,7 +273,7 @@ async def select_search_results(q, tg_id, query):
         )])
     if not rows:
         lines.append(design.note("No registered user matches that search."))
-    kb.append([InlineKeyboardButton("🟢 Done Selecting", callback_data="admin:msg:selected")])
+    kb.append([InlineKeyboardButton((_emoji_get('ui.done_selecting_e36a5e', '🟢') + " Done Selecting"), callback_data="admin:msg:selected")])
     await _screen(q, "\n".join(lines), msg_nav(kb))
 
 
@@ -299,7 +299,7 @@ async def confirmation_screen(q, tg_id, scope, ids, excluded, reasons, label):
         design.field("Intended recipient count", len(ids)),
         design.field("Excluded recipient count", excluded),
         "",
-        design.category("🚫", "Exclusion Reasons"),
+        design.category((_emoji_get('ui.glyph_no_entry_sign_1fee3b', '🚫')), "Exclusion Reasons"),
     ]
     if reasons:
         lines += [design.bullet(r) for r in reasons]
@@ -309,10 +309,10 @@ async def confirmation_screen(q, tg_id, scope, ids, excluded, reasons, label):
     kb = []
     if ids:
         kb.append([InlineKeyboardButton(
-            "✉️ Compose Message (%d recipients)" % len(ids),
+            (_emoji_get('ui.compose_message_recipients_de8050', '✉️') + " Compose Message (%d recipients)") % len(ids),
             callback_data="admin:msg:bcast:%s" % scope,
         )])
-    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:message")])
+    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:message")])
     await _screen(q, "\n".join(lines), msg_nav(kb))
 
 
@@ -343,10 +343,10 @@ async def status_menu(q, tg_id):
         )))
         if eligible and count:
             kb.append([InlineKeyboardButton(
-                "🏷️ %s (%d eligible)" % (state, count),
+                (_emoji_get('ui.eligible_8038c4', '🏷️') + " %s (%d eligible)") % (state, count),
                 callback_data="admin:msg:status:%s" % state,
             )])
-    kb.append([InlineKeyboardButton("↩️ Message Users", callback_data="admin:message")])
+    kb.append([InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Message Users'), callback_data="admin:message")])
     await _screen(q, "\n".join(lines), msg_nav(kb, "admin:message"))
 
 
@@ -438,9 +438,9 @@ async def group_screen(q, tg_id):
     ]
     kb = []
     for key, label, description in groups:
-        lines.append(design.category("👥", label))
+        lines.append(design.category((_emoji_get('ui.glyph_busts_in_silhouette_b5848e', '👥')), label))
         lines.append(design.note(description))
-        kb.append([InlineKeyboardButton("👥 " + label, callback_data="admin:msg:group:%s" % key)])
+        kb.append([InlineKeyboardButton((_emoji_get('ui.glyph_busts_in_silhouette_b5848e', '👥') + " ") + label, callback_data="admin:msg:group:%s" % key)])
     await _screen(q, "\n".join(lines), msg_nav(kb))
 
 
@@ -460,10 +460,10 @@ async def broadcast_prompt(q, context, tg_id, scope):
         context.user_data.pop("admin_broadcast_text", None)
     await _screen(q, "\n".join(lines), msg_nav([
         [
-            InlineKeyboardButton("📎 Attach Photo", callback_data="admin:msg:bcast_media:photo"),
-            InlineKeyboardButton("📎 Attach Document", callback_data="admin:msg:bcast_media:document"),
+            InlineKeyboardButton((_emoji_get('ui.attach_photo_a385a9', '📎') + " Attach Photo"), callback_data="admin:msg:bcast_media:photo"),
+            InlineKeyboardButton((_emoji_get('ui.attach_document_8064ff', '📎') + " Attach Document"), callback_data="admin:msg:bcast_media:document"),
         ],
-        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:message")],
+        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:message")],
     ]))
 
 
@@ -543,7 +543,7 @@ async def preview_broadcast(q, context, tg_id, text):
         design.field("Excluded recipients", excluded),
         design.field("Message length", len(text)),
         "",
-        design.category("👁️", "Message Preview"),
+        design.category((_emoji_get('ui.glyph_eye_19afd5', '👁️')), "Message Preview"),
         text[:1200],
         "",
         design.note("Confirm to send. Every recipient delivery result is recorded."),
@@ -551,15 +551,15 @@ async def preview_broadcast(q, context, tg_id, text):
     kb = []
     if ids:
         kb.append([InlineKeyboardButton(
-            "✅ Confirm & Send to %d Recipients" % len(ids),
+            (_emoji_get('ui.confirm_send_recipients_a17df2', '✅') + " Confirm & Send to %d Recipients") % len(ids),
             callback_data="admin:msg:bcast_send",
         )])
     kb.append([
-        InlineKeyboardButton("📎 Attach Photo", callback_data="admin:msg:bcast_media:photo"),
-        InlineKeyboardButton("📎 Attach Document", callback_data="admin:msg:bcast_media:document"),
+        InlineKeyboardButton((_emoji_get('ui.attach_photo_a385a9', '📎') + " Attach Photo"), callback_data="admin:msg:bcast_media:photo"),
+        InlineKeyboardButton((_emoji_get('ui.attach_document_8064ff', '📎') + " Attach Document"), callback_data="admin:msg:bcast_media:document"),
     ])
-    kb.append([InlineKeyboardButton("✏️ Edit Message", callback_data="admin:msg:bcast:%s" % scope)])
-    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:message")])
+    kb.append([InlineKeyboardButton((_emoji_get('ui.edit_message_f4852a', '✏️') + " Edit Message"), callback_data="admin:msg:bcast:%s" % scope)])
+    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:message")])
     await _screen(q, "\n".join(lines), msg_nav(kb))
 
 
@@ -575,7 +575,7 @@ async def preview_broadcast_media(update, context, tg_id):
     if media is None or not getattr(media, "file_id", None):
         await message.reply_text(
             render("\n".join([
-                design.category("📎", "Broadcast Attachment"), "",
+                design.category((_emoji_get('ui.glyph_paperclip_99ccc3', '📎')), "Broadcast Attachment"), "",
                 design.warning("Send a photo or document, or send /cancel."),
             ])), parse_mode="HTML",
         )
@@ -611,14 +611,14 @@ async def preview_broadcast_media(update, context, tg_id):
     kb = []
     if ids:
         kb.append([InlineKeyboardButton(
-            "✅ Confirm & Send to %d Recipients" % len(ids),
+            (_emoji_get('ui.confirm_send_recipients_a17df2', '✅') + " Confirm & Send to %d Recipients") % len(ids),
             callback_data="admin:msg:bcast_media_send",
         )])
     kb.append([
-        InlineKeyboardButton("📎 Replace Photo", callback_data="admin:msg:bcast_media:photo"),
-        InlineKeyboardButton("📎 Replace Document", callback_data="admin:msg:bcast_media:document"),
+        InlineKeyboardButton((_emoji_get('ui.replace_photo_f03920', '📎') + " Replace Photo"), callback_data="admin:msg:bcast_media:photo"),
+        InlineKeyboardButton((_emoji_get('ui.replace_document_bd6dc5', '📎') + " Replace Document"), callback_data="admin:msg:bcast_media:document"),
     ])
-    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:message")])
+    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:message")])
     await message.reply_text(
         render("\n".join(lines)), parse_mode="HTML",
         reply_markup=msg_nav(kb, "admin:message"),
@@ -637,7 +637,7 @@ async def send_broadcast_media(q, context, tg_id):
         await _screen(q, "\n".join([
             design.category(design.GLYPH["warning"], "No Attachment Prepared"), "",
             design.note("Attach a photo or document before sending."),
-        ]), msg_nav([[InlineKeyboardButton("❌ Message Users", callback_data="admin:message")]]))
+        ]), msg_nav([[InlineKeyboardButton((_emoji_get('ui.message_users_7d9edf', '❌') + " Message Users"), callback_data="admin:message")]]))
         return
     if scope == "selected":
         ids, reasons = await _selected_eligible(tg_id)
@@ -664,7 +664,7 @@ async def send_broadcast_media(q, context, tg_id):
     delivered = failed = 0
     final_caption = (
         (caption + "\n\n" if caption else "")
-        + "⚡ DEIZZEN HOSTINTEL · POWERED BY DEIZZEN 001"
+        + (_emoji_get('ui.deizzen_hostintel_powered_deizzen_001_248c01', '⚡') + " DEIZZEN HOSTINTEL · POWERED BY DEIZZEN 001")
     )[:1024]
     for recipient in ids:
         row = await record_delivery(
@@ -728,8 +728,8 @@ async def send_broadcast_media(q, context, tg_id):
         design.note("DELIVERED means Telegram accepted the message. Inspect failed deliveries in Message History."),
     ]
     await _screen(q, "\n".join(lines), msg_nav([
-        [InlineKeyboardButton("📜 Message History", callback_data="admin:msg:batches")],
-        [InlineKeyboardButton("⚠️ Failed Deliveries", callback_data="admin:msg:history:failed")],
+        [InlineKeyboardButton((_emoji_get('ui.message_history_fb62b5', '📜') + " Message History"), callback_data="admin:msg:batches")],
+        [InlineKeyboardButton((_emoji_get('status.failed', '⚠️') + " Failed Deliveries"), callback_data="admin:msg:history:failed")],
     ], "admin:message"))
 
 
@@ -743,7 +743,7 @@ async def send_broadcast(q, context, tg_id):
         await _screen(q, "\n".join([
             design.category(design.GLYPH["warning"], "No Message Composed"), "",
             design.note("Compose a message before sending."),
-        ]), msg_nav([[InlineKeyboardButton("✉️ Compose", callback_data="admin:msg:bcast:%s" % scope)]]))
+        ]), msg_nav([[InlineKeyboardButton((_emoji_get('ui.compose_a47123', '✉️') + " Compose"), callback_data="admin:msg:bcast:%s" % scope)]]))
         return
     if scope == "selected":
         ids, reasons = await _selected_eligible(tg_id)
@@ -763,8 +763,8 @@ async def send_broadcast(q, context, tg_id):
     })
     bot = getattr(context, "bot", None) if context is not None else None
     delivered = failed = 0
-    body = ("📩 Message from the DEIZZEN HOSTINTEL administrator\n\n" + text
-            + "\n\n⚡ POWERED BY DEIZZEN 001")[:4096]
+    body = ((_emoji_get('ui.message_deizzen_hostintel_administrator_n_1959c3', '📩') + " Message from the DEIZZEN HOSTINTEL administrator\n\n") + text
+            + ("\n\n" + _emoji_get('ui.powered_deizzen_001_30ab6b', '⚡') + " POWERED BY DEIZZEN 001"))[:4096]
     for recipient in ids:
         delivery_id = "MSG-" + uuid.uuid4().hex[:12]
         msg_row = {
@@ -815,8 +815,8 @@ async def send_broadcast(q, context, tg_id):
         design.note("DELIVERED means Telegram accepted the message. Inspect failed deliveries in Message History."),
     ]
     await _screen(q, "\n".join(lines), msg_nav([
-        [InlineKeyboardButton("📜 Message History", callback_data="admin:msg:batches")],
-        [InlineKeyboardButton("⚠️ Failed Deliveries", callback_data="admin:msg:history:failed")],
+        [InlineKeyboardButton((_emoji_get('ui.message_history_fb62b5', '📜') + " Message History"), callback_data="admin:msg:batches")],
+        [InlineKeyboardButton((_emoji_get('status.failed', '⚠️') + " Failed Deliveries"), callback_data="admin:msg:history:failed")],
     ], "admin:message"))
 
 
@@ -846,10 +846,10 @@ async def batches_screen(q, tg_id, page=1):
             str(row.get("message_text") or "")[:160],
         )))
         kb.append([InlineKeyboardButton(
-            "📨 %s · %s delivered" % (row.get("broadcast_id"), row.get("delivered")),
+            (_emoji_get('ui.delivered_7b4371', '📨') + " %s · %s delivered") % (row.get("broadcast_id"), row.get("delivered")),
             callback_data="admin:msg:batch:%s" % row.get("broadcast_id"),
         )])
-    kb.append([InlineKeyboardButton("📜 Individual Delivery Records", callback_data="admin:msg:history")])
+    kb.append([InlineKeyboardButton((_emoji_get('ui.individual_delivery_records_56996b', '📜') + " Individual Delivery Records"), callback_data="admin:msg:history")])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:notifications", kb) if False else msg_nav(kb))
 
 
@@ -877,7 +877,7 @@ async def batch_detail(q, tg_id, broadcast_id):
         "",
         design.field("Content", str(batch.get("message_text") or "")[:500]),
         "",
-        design.category("📨", "Recipient-Level Results"),
+        design.category((_emoji_get('ui.glyph_incoming_envelope_3bebbb', '📨')), "Recipient-Level Results"),
     ]
     kb = []
     for row in rows:
@@ -889,10 +889,10 @@ async def batch_detail(q, tg_id, broadcast_id):
         )))
         if str(row.get("status") or "").upper() == "FAILED":
             kb.append([InlineKeyboardButton(
-                "🔁 Retry %s" % row.get("delivery_id"),
+                (_emoji_get('ui.retry_0ce9f5', '🔁') + " Retry %s") % row.get("delivery_id"),
                 callback_data="admin:msg:retry:%s" % row.get("delivery_id"),
             )])
-    kb.append([InlineKeyboardButton("📜 Message History", callback_data="admin:msg:batches")])
+    kb.append([InlineKeyboardButton((_emoji_get('ui.message_history_fb62b5', '📜') + " Message History"), callback_data="admin:msg:batches")])
     await _screen(q, "\n".join(lines), msg_nav(kb, "admin:message"))
 
 
@@ -906,18 +906,18 @@ async def templates_screen(q, tg_id):
         design.note("Save reusable broadcast message content."),
         "",
     ]
-    kb = [[InlineKeyboardButton("➕ Add Template", callback_data="admin:msg:tpl:add")]]
+    kb = [[InlineKeyboardButton((_emoji_get('ui.add_template_5b43a2', '➕') + " Add Template"), callback_data="admin:msg:tpl:add")]]
     for row in rows:
         lines.append(design.bullet("%s %s · %s · %s" % (
-            "🟢" if row.get("active") else "⚪", row.get("template_id"),
+            (_emoji_get('ui.glyph_large_green_circle_5bbab2', '🟢')) if row.get("active") else (_emoji_get('ui.glyph_medium_white_circle_ab075e', '⚪')), row.get("template_id"),
             row.get("name"), "ACTIVE" if row.get("active") else "INACTIVE",
         )))
         lines.append(design.note("  subject: %s" % (row.get("subject") or "-")))
         lines.append(design.note("  " + str(row.get("body") or "")[:240]))
         kb.append([
-            InlineKeyboardButton("✉️ Use", callback_data="admin:msg:tpl:use:%s" % row.get("template_id")),
+            InlineKeyboardButton((_emoji_get('ui.use_ee322e', '✉️') + " Use"), callback_data="admin:msg:tpl:use:%s" % row.get("template_id")),
             InlineKeyboardButton(
-                "⏸️ Disable" if row.get("active") else "▶️ Enable",
+                (_emoji_get('ui.disable_491938', '⏸️') + " Disable") if row.get("active") else "▶️ Enable",
                 callback_data="admin:msg:tpl:toggle:%s" % row.get("template_id"),
             ),
         ])
@@ -933,7 +933,7 @@ async def template_add_prompt(q):
         design.note("Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), msg_nav([[InlineKeyboardButton(
-        ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:msg:templates",
+        ("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:msg:templates",
     )]]))
 
 
@@ -998,17 +998,17 @@ async def template_use(q, context, tg_id, template_id):
         design.field("Intended recipients", len(ids)),
         design.field("Excluded recipients", excluded),
         "",
-        design.category("👁️", "Message Preview"),
+        design.category((_emoji_get('ui.glyph_eye_19afd5', '👁️')), "Message Preview"),
         str(row.get("body") or "")[:1200],
     ]
     kb = []
     if ids:
         kb.append([InlineKeyboardButton(
-            "✅ Confirm & Send to %d Recipients" % len(ids),
+            (_emoji_get('ui.confirm_send_recipients_a17df2', '✅') + " Confirm & Send to %d Recipients") % len(ids),
             callback_data="admin:msg:bcast_send",
         )])
-    kb.append([InlineKeyboardButton("✏️ Edit Message", callback_data="admin:msg:bcast:all")])
-    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:msg:templates")])
+    kb.append([InlineKeyboardButton((_emoji_get('ui.edit_message_f4852a', '✏️') + " Edit Message"), callback_data="admin:msg:bcast:all")])
+    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:msg:templates")])
     await _screen(q, "\n".join(lines), msg_nav(kb, "admin:message"))
 
 
@@ -1065,7 +1065,7 @@ async def report_picker(q, tg_id, page=1):
         )])
     if not accessible:
         lines.append(design.note("No stored reports are available for broadcast."))
-    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:message")])
+    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:message")])
     await _screen(q, "\n".join(lines), msg_nav(kb))
 
 
@@ -1081,7 +1081,7 @@ async def select_broadcast_report(q, context, tg_id, report_id):
             design.admin_signature("Broadcast Stored Report")[0], design.ADMIN_RULE,
             design.display("REPORT NOT AVAILABLE"), "",
             design.warning("The selected report is missing or is not READY."),
-        ]), msg_nav([[InlineKeyboardButton("↩️ Choose Report", callback_data="admin:msg:report")]]))
+        ]), msg_nav([[InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Choose Report'), callback_data="admin:msg:report")]]))
         return
     if not await _report_accessible(tg_id, row):
         await log_audit(tg_id, "report_broadcast_denied", "report", report_id,
@@ -1090,7 +1090,7 @@ async def select_broadcast_report(q, context, tg_id, report_id):
             design.admin_signature("Broadcast Stored Report")[0], design.ADMIN_RULE,
             design.display("REPORT ACCESS DENIED"), "",
             design.warning("This report belongs to another user and cannot be broadcast."),
-        ]), msg_nav([[InlineKeyboardButton("↩️ Choose Report", callback_data="admin:msg:report")]]))
+        ]), msg_nav([[InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Choose Report'), callback_data="admin:msg:report")]]))
         return
     doc, filename, rtype = await load_report_file(row)
     if not doc:
@@ -1099,7 +1099,7 @@ async def select_broadcast_report(q, context, tg_id, report_id):
             design.display("REPORT FILE UNAVAILABLE"), "",
             design.field("Report", report_id),
             design.warning("The stored report file is missing and cannot be regenerated from its archive reference."),
-        ]), msg_nav([[InlineKeyboardButton("↩️ Choose Report", callback_data="admin:msg:report")]]))
+        ]), msg_nav([[InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Choose Report'), callback_data="admin:msg:report")]]))
         return
     ud = _report_ud(context)
     ud["admin_broadcast_report"] = {
@@ -1135,13 +1135,13 @@ async def report_scope_menu(q, context, tg_id, note=None):
     if note:
         lines.append(design.warning(note))
     kb = [
-        [InlineKeyboardButton("👤 One User", callback_data="admin:msg:report_scope:user"),
-         InlineKeyboardButton("👥 Selected Users", callback_data="admin:msg:report_scope:selected")],
-        [InlineKeyboardButton("📢 All Eligible Users", callback_data="admin:msg:report_scope:all")],
+        [InlineKeyboardButton((_emoji_get('ui.one_user_e61d5c', '👤') + " One User"), callback_data="admin:msg:report_scope:user"),
+         InlineKeyboardButton((_emoji_get('ui.selected_users_91e71d', '👥') + " Selected Users"), callback_data="admin:msg:report_scope:selected")],
+        [InlineKeyboardButton((_emoji_get('ui.all_eligible_users_e6ed25', '📢') + " All Eligible Users"), callback_data="admin:msg:report_scope:all")],
     ]
     for state in STATUS_GROUPS:
         kb.append([InlineKeyboardButton(
-            "🏷️ Status: %s" % state, callback_data="admin:msg:report_scope:status:%s" % state,
+            (_emoji_get('ui.status_312cf8', '🏷️') + " Status: %s") % state, callback_data="admin:msg:report_scope:status:%s" % state,
         )])
     for key, label in (
         ("approved_users", "Approved users"), ("administrators", "Administrators"),
@@ -1150,11 +1150,11 @@ async def report_scope_menu(q, context, tg_id, note=None):
         ("outstanding_invoices", "Users with outstanding invoices"),
     ):
         kb.append([InlineKeyboardButton(
-            "👥 Group: %s" % label, callback_data="admin:msg:report_scope:group:%s" % key,
+            (_emoji_get('ui.group_16b2a3', '👥') + " Group: %s") % label, callback_data="admin:msg:report_scope:group:%s" % key,
         )])
     kb.append([
-        InlineKeyboardButton("↩️ Change Report", callback_data="admin:msg:report"),
-        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:message"),
+        InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Change Report'), callback_data="admin:msg:report"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:message"),
     ])
     await _screen(q, "\n".join(lines), msg_nav(kb))
 
@@ -1247,7 +1247,7 @@ async def preview_broadcast_report(q, context, tg_id, scope):
             design.note("Send /cancel to stop."),
         ]
         await _screen(q, "\n".join(lines), msg_nav([[InlineKeyboardButton(
-            ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:msg:report_scope_menu",
+            ("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:msg:report_scope_menu",
         )]]))
         return
     ids, excluded, reasons, label = await _report_scope_recipients(scope, tg_id)
@@ -1257,7 +1257,7 @@ async def preview_broadcast_report(q, context, tg_id, scope):
             design.admin_signature("Report Broadcast Preview")[0], design.ADMIN_RULE,
             design.display("REPORT FILE UNAVAILABLE"), "",
             design.warning("The report file is missing and could not be regenerated."),
-        ]), msg_nav([[InlineKeyboardButton("↩️ Choose Report", callback_data="admin:msg:report")]]))
+        ]), msg_nav([[InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Choose Report'), callback_data="admin:msg:report")]]))
         return
     payload["filename"] = filename or payload.get("filename")
     payload["report_type"] = rtype or payload.get("report_type")
@@ -1283,12 +1283,12 @@ async def preview_broadcast_report(q, context, tg_id, scope):
     kb = []
     if ids:
         kb.append([InlineKeyboardButton(
-            "✅ Confirm & Send Report to %d Recipients" % len(ids),
+            (_emoji_get('ui.confirm_send_report_recipients_e8341e', '✅') + " Confirm & Send Report to %d Recipients") % len(ids),
             callback_data="admin:msg:report_send",
         )])
     kb.append([
-        InlineKeyboardButton("↩️ Change Scope", callback_data="admin:msg:report_scope_menu"),
-        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:message"),
+        InlineKeyboardButton((_emoji_get("navigation.back", "↩️") + ' Change Scope'), callback_data="admin:msg:report_scope_menu"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:message"),
     ])
     await _screen(q, "\n".join(lines), msg_nav(kb))
 
@@ -1305,7 +1305,7 @@ async def send_broadcast_report(q, context, tg_id):
             design.category(design.GLYPH["warning"], "No Report Prepared"),
             "",
             design.note("Select a stored report and preview it before sending. A repeated confirmation does not send twice."),
-        ]), msg_nav([[InlineKeyboardButton("📄 Choose Report", callback_data="admin:msg:report")]]))
+        ]), msg_nav([[InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Choose Report"), callback_data="admin:msg:report")]]))
         return
     key = payload["idempotency_key"]
     lock = _report_locks.setdefault((tg_id, key), asyncio.Lock())
@@ -1315,7 +1315,7 @@ async def send_broadcast_report(q, context, tg_id):
             await _screen(q, "\n".join([
                 design.category(design.GLYPH["done"], "Report Broadcast Already Processed"), "",
                 design.note("This confirmation was already processed. No duplicate was sent."),
-            ]), msg_nav([[InlineKeyboardButton("📜 Message History", callback_data="admin:msg:batches")]]))
+            ]), msg_nav([[InlineKeyboardButton((_emoji_get('ui.message_history_fb62b5', '📜') + " Message History"), callback_data="admin:msg:batches")]]))
             return
         scope = ud.get("admin_broadcast_scope") or "all"
         label = ud.get("admin_broadcast_scope_label") or scope
@@ -1332,14 +1332,14 @@ async def send_broadcast_report(q, context, tg_id):
             await _screen(q, "\n".join([
                 design.category(design.GLYPH["denied"], "Report Not Available"), "",
                 design.warning("The selected report is no longer available. Nothing was sent."),
-            ]), msg_nav([[InlineKeyboardButton("📄 Choose Report", callback_data="admin:msg:report")]]))
+            ]), msg_nav([[InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Choose Report"), callback_data="admin:msg:report")]]))
             return
         doc, filename, rtype = await load_report_file(row)
         if not doc:
             await _screen(q, "\n".join([
                 design.category(design.GLYPH["warning"], "Report File Unavailable"), "",
                 design.warning("The report file is missing and could not be regenerated. Nothing was sent."),
-            ]), msg_nav([[InlineKeyboardButton("📄 Choose Report", callback_data="admin:msg:report")]]))
+            ]), msg_nav([[InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Choose Report"), callback_data="admin:msg:report")]]))
             return
         ids, excluded, reasons, label = await _report_scope_recipients(scope, tg_id)
         broadcast_id = new_id("BC")
@@ -1366,12 +1366,12 @@ async def send_broadcast_report(q, context, tg_id):
                 design.category(design.GLYPH["done"], "Report Broadcast Already Processed"), "",
                 design.field("Broadcast reference", (existing or {}).get("broadcast_id") or "-"),
                 design.note("This confirmation was already processed. No duplicate was sent."),
-            ]), msg_nav([[InlineKeyboardButton("📜 Message History", callback_data="admin:msg:batches")]]))
+            ]), msg_nav([[InlineKeyboardButton((_emoji_get('ui.message_history_fb62b5', '📜') + " Message History"), callback_data="admin:msg:batches")]]))
             return
         bot = getattr(context, "bot", None) if context is not None else None
         delivered = failed = 0
         final_caption = (
-            caption + "\n\n⚡ DEIZZEN HOSTINTEL · POWERED BY DEIZZEN 001"
+            caption + ("\n\n" + _emoji_get('ui.deizzen_hostintel_powered_deizzen_001_248c01', '⚡') + " DEIZZEN HOSTINTEL · POWERED BY DEIZZEN 001")
         )[:1024]
         for recipient in ids:
             delivery = await record_delivery(
@@ -1432,8 +1432,8 @@ async def send_broadcast_report(q, context, tg_id):
         design.note("DELIVERED means Telegram accepted the report file. Inspect failed deliveries in Message History."),
     ]
     await _screen(q, "\n".join(lines), msg_nav([
-        [InlineKeyboardButton("📨 Broadcast Detail", callback_data="admin:msg:batch:%s" % broadcast_id)],
-        [InlineKeyboardButton("⚠️ Failed Deliveries", callback_data="admin:msg:history:failed")],
+        [InlineKeyboardButton((_emoji_get('ui.broadcast_detail_622719', '📨') + " Broadcast Detail"), callback_data="admin:msg:batch:%s" % broadcast_id)],
+        [InlineKeyboardButton((_emoji_get('status.failed', '⚠️') + " Failed Deliveries"), callback_data="admin:msg:history:failed")],
     ], "admin:message"))
 
 
@@ -1445,7 +1445,7 @@ async def handle_text(update, context, text):
     tg_id = update.effective_user.id
     if not await _permitted(tg_id):
         data.pop("admin_msg_mode", None)
-        await update.message.reply_text("⛔ Message permission required.")
+        await update.message.reply_text((_emoji_get('security.denied', '⛔') + " Message permission required."))
         return True
     data.pop("admin_msg_mode", None)
     q = type("MsgTextQuery", (), {
@@ -1463,16 +1463,16 @@ async def handle_text(update, context, text):
         try:
             tid = await save_template(tg_id, text.strip())
         except ValueError as e:
-            await update.message.reply_text("⚠️ " + str(e))
+            await update.message.reply_text((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️') + " ") + str(e))
             await template_add_prompt(q)
             return True
-        await update.message.reply_text("✅ Template saved: %s" % tid)
+        await update.message.reply_text((_emoji_get('ui.template_saved_b2dc0f', '✅') + " Template saved: %s") % tid)
         await templates_screen(q, tg_id)
         return True
     if mode == "report_user":
         raw = text.strip()
         if not raw.lstrip("-").isdigit():
-            await update.message.reply_text("⚠️ Send a numeric Telegram ID.")
+            await update.message.reply_text((_emoji_get('ui.send_numeric_telegram_id_a6d83d', '⚠️') + " Send a numeric Telegram ID."))
             data["admin_msg_mode"] = "report_user"
             return True
         await preview_broadcast_report(q, context, tg_id, "user:%s" % raw)

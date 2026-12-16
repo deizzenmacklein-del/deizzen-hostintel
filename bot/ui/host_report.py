@@ -15,6 +15,7 @@ Rows use a tiny grammar consumed by :func:`render_section` and
 """
 from __future__ import annotations
 
+from bot.ui.emoji import get as _emoji_get
 import ipaddress
 import ssl
 from datetime import datetime, timezone
@@ -1862,7 +1863,7 @@ def discovery_overview_text(scan):
     if addresses:
         rows.append(("field", f"{G['ip']} IP address", ", ".join(addresses)))
     if present(scan.get("reverse_dns")):
-        rows.append(("field", "🔄 Reverse DNS", scan.get("reverse_dns")))
+        rows.append(("field", (_emoji_get('ui.reverse_dns_e5fe6d', '🔄') + " Reverse DNS"), scan.get("reverse_dns")))
     if present(_format_hosting(ipi)):
         rows.append(("field", f"{G['provider']} Provider", _format_hosting(ipi)))
     if present(_format_country(ipi.get("country"))):

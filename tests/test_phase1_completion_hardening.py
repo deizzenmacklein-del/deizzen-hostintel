@@ -581,12 +581,17 @@ async def test_stored_report_broadcast_scopes_results_duplicate_and_retry():
         (batch2["broadcast_id"],),
     )
     assert failed["status"] == "FAILED" and failed["report_id"] == rid
+    # A failed retry must not increase the batch failed count a second time.
+    still_bad = await admin_messages.retry_delivery(_Bot(fail_recipients={8302}), failed["delivery_id"])
+    assert still_bad["ok"] is False
+    batch2a = await db.fetchone("SELECT * FROM admin_message_batches WHERE broadcast_id=?", (batch2["broadcast_id"],))
+    assert int(batch2a["delivered"]) == 1 and int(batch2a["failed"]) == 1
     retry_bot = _Bot()
     retried = await admin_messages.retry_delivery(retry_bot, failed["delivery_id"])
     assert retried["ok"] is True
     assert len(retry_bot.documents) == 1
     updated = await db.fetchone("SELECT * FROM admin_messages WHERE delivery_id=?", (failed["delivery_id"],))
-    assert updated["status"] == "DELIVERED" and int(updated["attempts"]) == 2
+    assert updated["status"] == "DELIVERED" and int(updated["attempts"]) == 3
     batch2b = await db.fetchone("SELECT * FROM admin_message_batches WHERE broadcast_id=?", (batch2["broadcast_id"],))
     assert int(batch2b["delivered"]) == 2 and int(batch2b["failed"]) == 0
 
@@ -986,6 +991,80 @@ async def test_emoji_registry_controls_screens_and_duplicate_help_text():
     await emoji.set_mapping("scanner.host", active=False, admin_id=1001)
     labels = [b.text for row in user_main_menu().inline_keyboard for b in row]
     assert any(label.startswith("🌐 Host Scanner") for label in labels)
+    # A missing mapping returns its safe fallback and never raises.
+    assert emoji.get("missing.key.for.test", "📌") == "📌"
+    await emoji.restore_defaults(1001)
+
+
+@pytest.mark.asyncio
+async def test_secondary_navigation_module_buttons_messages_duplicate_and_history():
+    from bot.ui import emoji
+    from bot.handlers import source_registry, users_access, start, emoji_ops
+    from bot.keyboards.user_kb import user_main_menu
+    await emoji.ensure_defaults()
+    db = await get_db()
+
+    # Secondary pagination and module-specific search buttons follow mappings.
+    await emoji.set_mapping("navigation.next", emoji_value="🚀", admin_id=1001)
+    await emoji.set_mapping("navigation.back", emoji_value="🧭", admin_id=1001)
+    await emoji.set_mapping("sources.search", emoji_value="🔔", admin_id=1001)
+    await emoji.set_mapping("users.search", emoji_value="🧪", admin_id=1001)
+    await emoji.set_mapping("ui.deizzen_system_online_1ff06a", emoji_value="📡", admin_id=1001)
+    for i in range(1, 11):
+        await db.insert("registry_entries", {
+            "registry_number": 9000 + i, "host": "host%d.example" % i,
+            "first_discovered": now_iso(), "verification_status": "VERIFIED",
+            "source_ref": "SRC-%06d" % (9000 + i), "target_type": "DOMAIN",
+        })
+    q_src = _Query(uid=1001)
+    await source_registry.show_view(q_src, 1001, "all", 1)
+    source_labels = _all_button_labels(q_src)
+    assert any(label.startswith("🚀 Next") for label in source_labels)
+    assert any(label.startswith("🔔 Search") for label in source_labels)
+    assert any(label.startswith("🧭 Back") for label in source_labels)
+
+    await _approved(8701, "list_user")
+    q_users = _Query(uid=1001)
+    await users_access.show_user_list(q_users, 1001, "APPROVED", 1)
+    assert any(label.startswith("🧪 Search") for label in _all_button_labels(q_users))
+
+    # Message labels use registry mappings too.
+    class _SimpleUser:
+        first_name = "Deizzen"
+        full_name = "Deizzen"
+    welcome = await start.welcome_text(_SimpleUser())
+    assert "📡 DEIZZEN SYSTEM ONLINE" in welcome
+
+    # Duplicate keys are still rejected and do not overwrite the existing row.
+    before = await db.fetchone("SELECT emoji FROM emoji_mappings WHERE mapping_key='scanner.host'")
+    upd = _TextUpdate("scanner.host | Scanner Tools | Host Scanner | 🚀 | duplicate", 1001)
+    ctx = _Context()
+    ctx.user_data["admin_emoji_mode"] = "add"
+    await emoji_ops.handle_text(upd, ctx, upd.message.text)
+    reply = " ".join(str(r[0] if isinstance(r, tuple) else r) for r in upd.message.replies).lower()
+    assert "already exists" in reply
+    after = await db.fetchone("SELECT emoji FROM emoji_mappings WHERE mapping_key='scanner.host'")
+    assert before["emoji"] == after["emoji"]
+
+    # Invalid stored values fall back safely and do not crash menus.
+    await db.update("emoji_mappings", {"emoji": "not-an-emoji"}, "mapping_key='scanner.host'")
+    await emoji.load_cache()
+    labels = [b.text for row in user_main_menu().inline_keyboard for b in row]
+    assert any(label.startswith("🌐 Host Scanner") for label in labels)
+
+    # Editing a mapping records history, and defaults seeding preserves it.
+    await emoji.restore_defaults(1001)
+    await emoji.set_mapping("scanner.host", emoji_value="🚀", admin_id=1001)
+    history_before = int((await db.fetchone(
+        "SELECT COUNT(*) c FROM emoji_history WHERE mapping_key='scanner.host'"
+    ))["c"]) if await db.fetchone("SELECT name FROM sqlite_master WHERE type='table' AND name='emoji_history'") else 0
+    await emoji.ensure_defaults()
+    assert emoji.get("scanner.host") == "🚀"
+    if history_before:
+        history_after = int((await db.fetchone(
+            "SELECT COUNT(*) c FROM emoji_history WHERE mapping_key='scanner.host'"
+        ))["c"])
+        assert history_after >= history_before
     await emoji.restore_defaults(1001)
 
 
@@ -1144,3 +1223,46 @@ async def test_scheduler_registers_scheduled_reports_loop_and_runs_due(monkeypat
     assert "scheduled_reports_loop" in names
     await sched.stop()
     assert sched.running is False
+
+
+@pytest.mark.asyncio
+async def test_suspended_admin_permissions_and_schedule_write_guards():
+    from security.auth import (
+        PERM_REPORTS, create_user, has_permission, set_user_state,
+    )
+    from bot.handlers import reporting_ops
+    db = await get_db()
+    await create_user(8801, username="rep_admin", display_name="Rep Admin")
+    await set_user_state(8801, "APPROVED", actor_id=1001, reason="test")
+    await db.insert("administrators", {
+        "telegram_id": 8801, "is_primary_owner": 0, "is_backup_owner": 0,
+        "role": "delegated", "permissions": PERM_REPORTS, "active": 1,
+        "appointed_by": 1001, "appointed_at": now_iso(),
+    })
+    assert await has_permission(8801, PERM_REPORTS) is True
+    sid = await reporting_ops.save_schedule(
+        8801, "Allowed | HOST_SCAN | all | 8201 | DAILY | txt | UTC | 09:00 | overview | compact",
+    )
+    # A suspended administrator cannot keep using stale administrator rights.
+    await set_user_state(8801, "SUSPENDED", actor_id=1001, reason="review",
+                         suspended_until=(datetime.now(timezone.utc) + timedelta(days=1)).isoformat())
+    assert await has_permission(8801, PERM_REPORTS) is False
+    with pytest.raises(PermissionError):
+        await reporting_ops.save_schedule(
+            8801, "Denied | HOST_SCAN | all | 8201 | DAILY | txt | UTC | 09:00 | overview | compact",
+        )
+    with pytest.raises(PermissionError):
+        await reporting_ops.edit_schedule(
+            8801, sid, "Changed | HOST_SCAN | all | 8201 | DAILY | txt | UTC | 09:00 | overview | compact",
+        )
+    row = await db.fetchone("SELECT name FROM scheduled_reports WHERE schedule_id=?", (sid,))
+    assert row["name"] == "Allowed"
+    assert int((await db.fetchone("SELECT COUNT(*) c FROM scheduled_reports"))["c"]) == 1
+    # Expired suspension restores the permission check through the normal state.
+    await db.update("users", {"suspended_until": (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()},
+                    "telegram_id=?", (8801,))
+    assert await has_permission(8801, PERM_REPORTS) is True
+    # Blocked and rejected accounts with an old administrator row stay denied.
+    for state in ("BLOCKED", "REJECTED"):
+        await db.update("users", {"state": state}, "telegram_id=?", (8801,))
+        assert await has_permission(8801, PERM_REPORTS) is False

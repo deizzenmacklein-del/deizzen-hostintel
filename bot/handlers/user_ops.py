@@ -1,4 +1,5 @@
 """Fetch and compare commands."""
+from bot.ui.emoji import get as _emoji_get
 import logging
 from bot.middleware.auth_middleware import check_user_access
 from bot.ui import design
@@ -39,7 +40,7 @@ async def fetch_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     from security.ssrf import pinned_fetch
     await update.message.reply_text(
         render("\n".join([
-            design.category("🔗", "Fetch Running"), "",
+            design.category((_emoji_get('ui.glyph_link_symbol_02dcd8', '🔗')), "Fetch Running"), "",
             design.field("URL", url),
             design.note("SSRF protections are active."),
         ])),
@@ -54,7 +55,7 @@ async def fetch_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         extracted = extract_urls(text_content, base_url=str(r.url))
         lines = design.signature("Fetch Report", meta=f"URL {url}")
         lines.append("")
-        lines.append(design.category("📡", "Response Intelligence"))
+        lines.append(design.category((_emoji_get('ui.glyph_satellite_antenna_dd0270', '📡')), "Response Intelligence"))
         lines.append(design.field("Final URL", r.url))
         lines.append(design.field("HTTP status", r.status_code))
         lines.append(design.field("Content type", r.headers.get("content-type")))
@@ -63,11 +64,11 @@ async def fetch_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         for c in chain[1:]:
             lines.append(design.bullet(c))
         lines.append("")
-        lines.append(design.category("🌐", "Extracted Hostnames"))
+        lines.append(design.category((_emoji_get('ui.glyph_globe_with_meridians_c21061', '🌐')), "Extracted Hostnames"))
         for h in extracted.get("unique_hosts", [])[:40]:
             lines.append(design.bullet(h))
         lines.append("")
-        lines.append(design.category("📜", "Coverage"))
+        lines.append(design.category((_emoji_get('ui.glyph_scroll_ab67c3', '📜')), "Coverage"))
         lines.append(design.field("HTTPS URLs", len(extracted.get("absolute_https", []))))
         lines.append(design.field("HTTP URLs", len(extracted.get("absolute_http", []))))
         lines.extend(design.footer())

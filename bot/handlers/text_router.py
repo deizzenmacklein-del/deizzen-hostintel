@@ -1,4 +1,5 @@
 """Plain-text router: text typed after choosing a scan mode becomes a scan target."""
+from bot.ui.emoji import get as _emoji_get
 import logging
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -56,7 +57,7 @@ async def text_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # ordinary text cannot silently start a different workflow.
         context.user_data.pop("image_mode", None)
         lines = [
-            design.category("🖼️", "Image Scanner"), "",
+            design.category((_emoji_get('ui.glyph_frame_with_picture_91a642', '🖼️')), "Image Scanner"), "",
             design.note("Send a screenshot as a photo or image document."),
             design.note("Use Image Scanner → Upload Image to open the prompt again."),
         ]
@@ -76,7 +77,7 @@ async def text_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         lines = [
             design.category(design.GLYPH["scan"], "Host Scanner"), "",
             design.note("Open Host Scanner and choose a scan mode first."),
-            design.note("🔎 Then send a domain, hostname, URL or IP address."),
+            design.note((_emoji_get('ui.then_send_domain_hostname_url_e04c22', '🔎') + " Then send a domain, hostname, URL or IP address.")),
             design.field("Example", "example.com"),
         ]
         await update.message.reply_text(

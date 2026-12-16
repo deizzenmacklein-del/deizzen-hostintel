@@ -1,10 +1,10 @@
 """Telegram screens and file intake for the universal import system."""
+from bot.ui.emoji import get as _emoji_get
 import logging
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
-from bot.ui.emoji import get as _emoji_get
 from bot import importing
 from bot.ui import design
 from bot.ui.formatting import render
@@ -31,15 +31,15 @@ def _import_nav(parent="import:menu"):
 def import_menu_kb():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(
-            "🖥️ Import Hosts for Host Scanner",
+            (_emoji_get('ui.import_hosts_host_scanner_0d78fd', '🖥️') + " Import Hosts for Host Scanner"),
             callback_data="import:module:hosts",
         )],
         [InlineKeyboardButton(
-            "🔎 Import Domains for Subdomain Discovery",
+            (_emoji_get('ui.import_domains_subdomain_discovery_4612da', '🔎') + " Import Domains for Subdomain Discovery"),
             callback_data="import:module:discovery",
         )],
         [InlineKeyboardButton(
-            "🗂️ Import History", callback_data="import:history:1",
+            (_emoji_get('ui.import_history_ce6ca5', '🗂️') + " Import History"), callback_data="import:history:1",
         )],
         nav_row("user:usermenu", include_back=True),
     ])
@@ -54,7 +54,7 @@ def import_module_kb(module_key):
 
 def import_menu_text():
     rows = [
-        design.category("📥", "Import"), "",
+        design.category((_emoji_get('ui.glyph_inbox_tray_c7c7f3', '📥')), "Import"), "",
         design.note("Import a file or a pasted list. Values are validated before they are stored."),
         design.note("A repeated file is not stored twice for the same account."),
     ]
@@ -64,7 +64,7 @@ def import_menu_text():
 def import_prompt_text(module_key):
     info = importing.module_definition(module_key) or {}
     return "\n".join([
-        design.category("📥", "Import · " + str(info.get("title") or "Data")), "",
+        design.category((_emoji_get('ui.glyph_inbox_tray_c7c7f3', '📥')), "Import · " + str(info.get("title") or "Data")), "",
         design.field("Module", info.get("title") or "-"),
         design.field("Description", info.get("description") or "-"),
         design.field("Accepted", info.get("accept") or "-"),
@@ -79,7 +79,7 @@ def import_result_text(record):
     items = record.get("items") or []
     title = "Import Complete" if not record.get("reused") else "Import Already Recorded"
     lines = [
-        design.category("✅", title), "",
+        design.category((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅')), title), "",
         design.field("Import reference", record.get("import_id")),
         design.field("Module", record.get("module")),
         design.field("Source", record.get("filename") or record.get("source_format")),
@@ -95,13 +95,13 @@ def import_result_text(record):
     accepted = [item for item in items if item.get("validation_status") == "VALID"]
     rejected = [item for item in items if item.get("validation_status") == "REJECTED"]
     if accepted:
-        lines += ["", design.category("✅", "Accepted Values")]
+        lines += ["", design.category((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅')), "Accepted Values")]
         for item in accepted[:10]:
             lines.append(design.bullet(item.get("normalized_value") or item.get("raw_value")))
         if len(accepted) > 10:
             lines.append(design.note("Showing 10 of %d accepted values." % len(accepted)))
     if rejected:
-        lines += ["", design.category("⚠️", "Rejected Values")]
+        lines += ["", design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "Rejected Values")]
         for item in rejected[:10]:
             lines.append(design.bullet("%s — %s" % (
                 item.get("raw_value") or "-", item.get("validation_message") or "invalid",
@@ -118,16 +118,16 @@ def import_result_kb(record):
         module = importing.key_for_module(record.get("module"))
         if module == "hosts":
             rows.append([InlineKeyboardButton(
-                "🚀 Scan Imported Hosts",
+                (_emoji_get('ui.scan_imported_hosts_a2f3de', '🚀') + " Scan Imported Hosts"),
                 callback_data="import:scan:%s" % import_id,
             )])
         elif module == "discovery":
             rows.append([InlineKeyboardButton(
-                "🔎 Discover Imported Domains",
+                (_emoji_get('ui.discover_imported_domains_7b9583', '🔎') + " Discover Imported Domains"),
                 callback_data="import:discover:%s" % import_id,
             )])
     rows.append([InlineKeyboardButton(
-        "📋 View Imported Items",
+        (_emoji_get('ui.view_imported_items_368812', '📋') + " View Imported Items"),
         callback_data="import:view:%s:1" % import_id,
     )])
     rows.extend(nav_rows(
@@ -146,7 +146,7 @@ def import_items_text(record, page=1, per_page=10):
         page = 1
     shown = items[(page - 1) * per_page:page * per_page]
     lines = [
-        design.category("📋", "Imported Items"), "",
+        design.category((_emoji_get('ui.glyph_clipboard_acb0f4', '📋')), "Imported Items"), "",
         design.field("Import reference", record.get("import_id")),
         design.field("Module", record.get("module")),
         design.field("Page", "%d/%d" % (page, pages)),
@@ -154,8 +154,8 @@ def import_items_text(record, page=1, per_page=10):
     ]
     for item in shown:
         glyph = {
-            "VALID": "✅", "REJECTED": "❌", "DUPLICATE": "🟡",
-        }.get(item.get("validation_status"), "⚪")
+            "VALID": (_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅')), "REJECTED": (_emoji_get('ui.glyph_cross_mark_dc95ab', '❌')), "DUPLICATE": (_emoji_get('ui.glyph_large_yellow_circle_59425b', '🟡')),
+        }.get(item.get("validation_status"), (_emoji_get('ui.glyph_medium_white_circle_ab075e', '⚪')))
         lines.append(design.bullet("%s %s. %s" % (
             glyph, item.get("item_number"),
             item.get("normalized_value") or item.get("raw_value") or "-",
@@ -167,7 +167,7 @@ def import_items_text(record, page=1, per_page=10):
 
 def import_history_text(rows, page, pages, total):
     lines = [
-        design.category("🗂️", "Import History"), "",
+        design.category((_emoji_get('ui.glyph_card_index_dividers_e82c39', '🗂️')), "Import History"), "",
         design.field("Imports", "%d · page %d/%d" % (total, page, pages)),
         "",
     ]
@@ -175,7 +175,7 @@ def import_history_text(rows, page, pages, total):
         lines.append(design.note("No imports yet."))
     for row in rows:
         lines.append(design.bullet(
-            "📥 %s · %s · %s" % (
+            (_emoji_get('ui.label_80d9ed', '📥') + " %s · %s · %s") % (
                 row.get("import_id"), row.get("module"), row.get("status"),
             )
         ))
@@ -202,17 +202,17 @@ async def show_import_history(q, tg_id, page=1):
     markup_rows = []
     for row in rows[:6]:
         markup_rows.append([InlineKeyboardButton(
-            "📋 %s · %s" % (row.get("import_id"), row.get("module")),
+            (_emoji_get('ui.label_aa7dbe', '📋') + " %s · %s") % (row.get("import_id"), row.get("module")),
             callback_data="import:view:%s:1" % row.get("import_id"),
         )])
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(
-            ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="import:history:%d" % (page - 1),
+            ("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="import:history:%d" % (page - 1),
         ))
     if page < pages:
         nav.append(InlineKeyboardButton(
-            ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="import:history:%d" % (page + 1),
+            ("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="import:history:%d" % (page + 1),
         ))
     if nav:
         markup_rows.append(nav)
@@ -321,11 +321,11 @@ async def handle_import_callback(q, context, tg_id, data):
             nav = []
             if page > 1:
                 nav.append(InlineKeyboardButton(
-                    ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="import:view:%s:%d" % (import_id, page - 1),
+                    ("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="import:view:%s:%d" % (import_id, page - 1),
                 ))
             if page < pages:
                 nav.append(InlineKeyboardButton(
-                    ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="import:view:%s:%d" % (import_id, page + 1),
+                    ("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="import:view:%s:%d" % (import_id, page + 1),
                 ))
             rows.append(nav)
         rows.extend(nav_rows(
@@ -389,7 +389,7 @@ async def handle_import_callback(q, context, tg_id, data):
 
 def import_preview_text(preview):
     lines = [
-        design.category("📥", "Import Preview"), "",
+        design.category((_emoji_get('ui.glyph_inbox_tray_c7c7f3', '📥')), "Import Preview"), "",
         design.field("Import type", preview.get("module") or "-"),
         design.field("Source", preview.get("filename") or "pasted text"),
         design.field("Total submitted", preview.get("total_rows", 0)),
@@ -410,14 +410,14 @@ def import_preview_text(preview):
     duplicates = [i for i in items if i.get("validation_status") == "DUPLICATE"]
     accepted = [i for i in items if i.get("validation_status") == "VALID"]
     if accepted:
-        lines.append(design.category("✅", "Accepted Sample"))
+        lines.append(design.category((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅')), "Accepted Sample"))
         for item in accepted[:8]:
             lines.append(design.bullet(item.get("normalized_value") or item.get("raw_value")))
         if len(accepted) > 8:
             lines.append(design.note("Showing 8 of %d accepted values." % len(accepted)))
         lines.append("")
     if rejected:
-        lines.append(design.category("❌", "Rejected Values"))
+        lines.append(design.category((_emoji_get('ui.glyph_cross_mark_dc95ab', '❌')), "Rejected Values"))
         for item in rejected[:8]:
             lines.append(design.bullet("%s — %s" % (
                 item.get("raw_value") or "-",
@@ -427,7 +427,7 @@ def import_preview_text(preview):
             lines.append(design.note("Showing 8 of %d rejected values." % len(rejected)))
         lines.append("")
     if duplicates:
-        lines.append(design.category("🟡", "Duplicate Values"))
+        lines.append(design.category((_emoji_get('ui.glyph_large_yellow_circle_59425b', '🟡')), "Duplicate Values"))
         for item in duplicates[:8]:
             lines.append(design.bullet(item.get("normalized_value") or item.get("raw_value")))
         lines.append("")
@@ -446,11 +446,11 @@ async def _finish_import(update, context, tg_id, module_key, filename, raw):
             }
         markup = InlineKeyboardMarkup([
             [InlineKeyboardButton(
-                "✅ Confirm Import (%d total · %d accepted)" % (
+                (_emoji_get('ui.confirm_import_total_accepted_a1d69d', '✅') + " Confirm Import (%d total · %d accepted)") % (
                     preview.get("total_rows", 0), preview.get("accepted_rows", 0),
                 ), callback_data="import:confirm",
             )],
-            [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="import:menu")],
+            [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="import:menu")],
             nav_row("import:menu", include_back=True),
         ])
         await update.effective_message.reply_text(
@@ -492,12 +492,12 @@ async def import_message_handler(update: Update, context: ContextTypes.DEFAULT_T
     allowed, reason = await check_scan_access(tg_id)
     if not allowed:
         await message.reply_text(
-            "⛔ Access not allowed: %s" % reason, reply_markup=import_menu_kb(),
+            (_emoji_get('ui.access_not_allowed_81a42b', '⛔') + " Access not allowed: %s") % reason, reply_markup=import_menu_kb(),
         )
         return
     if int(getattr(document, "file_size", 0) or 0) > importing.MAX_FILE_BYTES:
         await message.reply_text(
-            "⚠️ The file is too large. Maximum is %d KB." % (importing.MAX_FILE_BYTES // 1024),
+            (_emoji_get('ui.file_too_large_maximum_kb_78754c', '⚠️') + " The file is too large. Maximum is %d KB.") % (importing.MAX_FILE_BYTES // 1024),
             reply_markup=import_menu_kb(),
         )
         return
@@ -507,7 +507,7 @@ async def import_message_handler(update: Update, context: ContextTypes.DEFAULT_T
     except Exception as e:
         logger.error("import download failed: %s", e)
         await message.reply_text(
-            "⚠️ The file could not be downloaded from Telegram. Try again.",
+            (_emoji_get('ui.file_could_not_downloaded_telegram_009bb1', '⚠️') + " The file could not be downloaded from Telegram. Try again."),
             reply_markup=import_menu_kb(),
         )
         return
@@ -528,7 +528,7 @@ async def import_text_handler(update, context, text):
     allowed, reason = await check_scan_access(tg_id)
     if not allowed:
         await update.effective_message.reply_text(
-            "⛔ Access not allowed: %s" % reason, reply_markup=import_menu_kb(),
+            (_emoji_get('ui.access_not_allowed_81a42b', '⛔') + " Access not allowed: %s") % reason, reply_markup=import_menu_kb(),
         )
         return True
     await _finish_import(
@@ -544,7 +544,7 @@ async def import_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     allowed, reason = await check_scan_access(tg_id)
     if not allowed:
         await update.effective_message.reply_text(
-            "⛔ Access not allowed: %s" % reason, reply_markup=import_menu_kb(),
+            (_emoji_get('ui.access_not_allowed_81a42b', '⛔') + " Access not allowed: %s") % reason, reply_markup=import_menu_kb(),
         )
         return
     await update.effective_message.reply_text(

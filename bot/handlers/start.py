@@ -1,4 +1,5 @@
 """Start command, welcome message and dashboard entry."""
+from bot.ui.emoji import get as _emoji_get
 import logging
 import time
 from datetime import datetime, timezone
@@ -34,18 +35,18 @@ async def system_online_line():
     """Online line shown only when the application is actually ready."""
     try:
         if await is_lockdown_active():
-            return "🔴 EMERGENCY LOCKDOWN"
+            return (_emoji_get('ui.emergency_lockdown_55dbc7', '🔴') + " EMERGENCY LOCKDOWN")
     except Exception as e:
         logger.error("status check failed: %s", e)
-        return "⚪ STATUS UNKNOWN"
+        return (_emoji_get('ui.status_unknown_03691c', '⚪') + " STATUS UNKNOWN")
     try:
         from database.db import get_db
         db = await get_db()
         await db.fetchone("SELECT 1")
     except Exception as e:
         logger.error("readiness check failed: %s", e)
-        return "⚪ STATUS UNKNOWN"
-    return "🟢 DEIZZEN SYSTEM ONLINE"
+        return (_emoji_get('ui.status_unknown_03691c', '⚪') + " STATUS UNKNOWN")
+    return (_emoji_get('ui.deizzen_system_online_1ff06a', '🟢') + " DEIZZEN SYSTEM ONLINE")
 
 
 def _greeting_for_now():
@@ -56,10 +57,10 @@ def _greeting_for_now():
         tz = timezone.utc
     hour = datetime.now(tz).hour
     if hour < 12:
-        return "☀️ Good morning"
+        return (_emoji_get('ui.good_morning_f6d1cf', '☀️') + " Good morning")
     if hour < 17:
-        return "🌤️ Good afternoon"
-    return "🌙 Good evening"
+        return (_emoji_get('ui.good_afternoon_281cb7', '🌤️') + " Good afternoon")
+    return (_emoji_get('ui.good_evening_1dfd2c', '🌙') + " Good evening")
 
 
 async def welcome_text(user):
@@ -74,17 +75,17 @@ async def welcome_text(user):
     lines.append("")
     lines.append(f"{greeting}, {name}!")
     lines.append("")
-    lines.append("⚡ Welcome to DEIZZEN HOSTINTEL.")
+    lines.append((_emoji_get('ui.welcome_deizzen_hostintel_23b1cb', '⚡') + " Welcome to DEIZZEN HOSTINTEL."))
     lines.append("")
-    lines.append("🌐 Your host intelligence assistant is ready.")
+    lines.append((_emoji_get('ui.your_host_intelligence_assistant_ready_15a6c9', '🌐') + " Your host intelligence assistant is ready."))
     lines.append("")
     lines.append("I can investigate hosts, domains and network infrastructure.")
     lines.append("")
-    lines.append("🔎 Host and domain scanning")
-    lines.append("🌐 DNS and network intelligence")
-    lines.append("🛡️ Web security and TLS inspection")
-    lines.append("⚙️ Technology and hosting detection")
-    lines.append("📄 Detailed intelligence reports")
+    lines.append((_emoji_get('ui.host_domain_scanning_3f71fd', '🔎') + " Host and domain scanning"))
+    lines.append((_emoji_get('ui.dns_network_intelligence_d4a817', '🌐') + " DNS and network intelligence"))
+    lines.append((_emoji_get('ui.web_security_tls_inspection_a82989', '🛡️') + " Web security and TLS inspection"))
+    lines.append((_emoji_get('ui.technology_hosting_detection_13218b', '⚙️') + " Technology and hosting detection"))
+    lines.append((_emoji_get('reports.generate', '📄') + " Detailed intelligence reports"))
     lines.append("")
     lines.append(design.OWNER_LINE)
     lines.append(design.DEV_LINE)
@@ -165,7 +166,7 @@ def _identity_lines(identity, stats):
             lines.append(design.field("Account state", identity.get("state")))
     if stats:
         lines.append(design.field(
-            "Activity", "🖥️ %d scans · 🔎 %d discoveries · 🖼️ %d image scans · 📄 %d reports" % (
+            "Activity", (_emoji_get('ui.scans_discoveries_image_scans_reports_798367', '🖥️') + " %d scans · " + _emoji_get('ui.discoveries_image_scans_reports_f4afc2', '🔎') + " %d discoveries · " + _emoji_get('ui.image_scans_reports_81e982', '🖼️') + " %d image scans · " + _emoji_get('reports.generate', '📄') + " %d reports") % (
                 stats.get("host_scans", 0), stats.get("discoveries", 0),
                 stats.get("image_scans", 0), stats.get("reports", 0),
             ),
@@ -177,22 +178,22 @@ def panel_text(admin, admin_username=None, contact_link=None,
                user_identity=None, stats=None):
     if admin:
         lines = [
-            "👑 ADMIN PANEL · DEIZZEN HOSTINTEL\n👑 ADMIN CONTROL CENTER",
+            (_emoji_get('brand.admin', '👑') + " ADMIN PANEL · DEIZZEN HOSTINTEL\n" + _emoji_get('ui.admin_control_center_4164e4', '👑') + " ADMIN CONTROL CENTER"),
             design.RULE,
             design.OWNER_LINE,
             design.DEV_LINE,
             design.SIGNATURE,
-            "🔐 Administrator access only.",
-            "📋 All administrative actions are recorded.",
+            (_emoji_get('ui.administrator_access_only_84def4', '🔐') + " Administrator access only."),
+            (_emoji_get('ui.all_administrative_actions_recorded_f2d035', '📋') + " All administrative actions are recorded."),
             "",
-            "👤 Admin: " + _admin_username_display(admin_username),
+            (_emoji_get('ui.admin_d07b0b', '👤') + " Admin: ") + _admin_username_display(admin_username),
         ]
         lines.extend(_identity_lines(user_identity, stats))
         if contact_link:
-            lines.append("📩 Contact → " + contact_link)
+            lines.append((_emoji_get('ui.contact_ec54aa', '📩') + " Contact → ") + contact_link)
         return render("\n".join(lines))
     lines = [
-        "👤 USER PANEL · DEIZZEN HOSTINTEL · USER ACCESS",
+        (_emoji_get('ui.user_panel_deizzen_hostintel_user_781ab7', '👤') + " USER PANEL · DEIZZEN HOSTINTEL · USER ACCESS"),
         design.RULE,
         design.OWNER_LINE,
         design.DEV_LINE,
@@ -205,9 +206,9 @@ def panel_text(admin, admin_username=None, contact_link=None,
     if user_identity or stats:
         lines.append("")
     if contact_link:
-        lines.append("📩 Contact Admin → " + contact_link)
+        lines.append((_emoji_get('ui.contact_admin_a6aaf2', '📩') + " Contact Admin → ") + contact_link)
     else:
-        lines.append(design.note("📝 Use Send Request to reach the administrator."))
+        lines.append(design.note((_emoji_get('ui.use_send_request_reach_administrator_6795a8', '📝') + " Use Send Request to reach the administrator.")))
     lines.extend(design.footer())
     return render("\n".join(lines))
 
@@ -263,18 +264,18 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         status_line = await system_online_line()
         await update.message.reply_text(
             f"{status_line}\n\n"
-            "💙 Your access request has been received!\n\n"
-            "Our administrator will review your request shortly.\n\n"
-            "⏳ Thank you for your patience. You'll be notified when access is approved.\n\n"
-            "Your registration has been submitted and is pending approval.\n"
-            f"Contact: {Config.CONTACT_USERNAME}"
+            + (_emoji_get('ui.your_access_request_has_been_73d4f2', '💙') + " Your access request has been received!\n\n")
+            + "Our administrator will review your request shortly.\n\n"
+            + (_emoji_get('ui.thank_you_your_patience_you_2a7e15', '⏳') + " Thank you for your patience. You'll be notified when access is approved.\n\n")
+            + "Your registration has been submitted and is pending approval.\n"
+            + f"Contact: {Config.CONTACT_USERNAME}"
         )
         await log_audit(tg_id, "registration_submitted", "user", tg_id)
         return
     if state in ("REJECTED", "SUSPENDED", "BLOCKED", "REVOKED"):
         await update.message.reply_text(
-            "🚫 Your access has been restricted.\n"
-            f"📩 Contact: {Config.CONTACT_USERNAME}"
+            (_emoji_get('ui.your_access_has_been_restricted_ddf2d0', '🚫') + " Your access has been restricted.\n")
+            + f"{_emoji_get('ui.contact_8bff57', '📩')} Contact: {Config.CONTACT_USERNAME}"
         )
         return
 
@@ -316,11 +317,11 @@ async def notify_admins_new_registration(context, tg_id, username, full_name):
                 aid,
                 "NEW_REGISTRATION",
                 {"text": (
-                    "📝 New registration request\n"
-                    f"🆔 Telegram ID: {tg_id}\n"
-                    f"👤 Username: @{username}\n"
-                    f"🏷️ Name: {full_name}\n"
-                    "✅ Use the admin panel to approve or reject."
+                    (_emoji_get('ui.new_registration_request_n_7d3008', '📝') + " New registration request\n")
+                    + f"{_emoji_get('ui.telegram_id_8d2c6e', '🆔')} Telegram ID: {tg_id}\n"
+                    + f"{_emoji_get('ui.username_6aab34', '👤')} Username: @{username}\n"
+                    + f"{_emoji_get('ui.name_b36a79', '🏷️')} Name: {full_name}\n"
+                    + (_emoji_get('status.approved', '✅') + " Use the admin panel to approve or reject.")
                 ), "target": str(aid)},
                 notification_id=f"registration:{aid}:PENDING",
             )

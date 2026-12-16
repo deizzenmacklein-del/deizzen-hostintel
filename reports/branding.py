@@ -4,8 +4,16 @@ One module owns the brand, signature and contact values.  PDF, TXT and CSV
 writers call these helpers so the same identity appears in every document.
 """
 
+from bot.ui import emoji as _registry
+
 BRAND = "DEIZZEN HOSTINTEL"
 POWERED_BY = "⚡ POWERED BY DEIZZEN 001"
+
+
+def _powered_by():
+    return _registry.get("brand.signature", "⚡") + " POWERED BY DEIZZEN 001"
+
+
 PREPARED_BY = "DEIZZEN"
 CONTACT_PHONE = "011 448 9522"
 TELEGRAM_USERNAME = "@deizzen"
@@ -42,7 +50,7 @@ def branding_rows(owner=None, report_type=None, generated_at=None):
     """Two-column rows used by CSV and structured documents."""
     rows = [
         ("Brand", BRAND),
-        ("Powered by", POWERED_BY),
+        ("Powered by", _powered_by()),
         ("Prepared by", PREPARED_BY),
         ("Contact phone", CONTACT_PHONE),
         ("Telegram", TELEGRAM_USERNAME),
@@ -61,16 +69,16 @@ def branding_rows(owner=None, report_type=None, generated_at=None):
 
 def branding_lines(owner=None, report_type=None, generated_at=None):
     """Emoji-labelled information block for text documents."""
-    lines = ["", "📄 DOCUMENT INFORMATION"]
+    lines = ["", _registry.get("documents.information", "📄") + " DOCUMENT INFORMATION"]
     for key, value in branding_rows(owner, report_type, generated_at):
-        lines.append("🏷️ %s: %s" % (key, value))
-    lines.append(POWERED_BY)
+        lines.append(_registry.get("documents.field", "🏷️") + " %s: %s" % (key, value))
+    lines.append(_powered_by())
     return lines
 
 
 def append_branding(text, owner=None, report_type=None, generated_at=None):
     """Append the full branding block once, preserving the report content."""
     body = str(text or "").rstrip()
-    if "📄 DOCUMENT INFORMATION" in body and "Prepared by: DEIZZEN" in body:
+    if "DOCUMENT INFORMATION" in body and "Prepared by: DEIZZEN" in body:
         return body
     return "\n".join([body, *branding_lines(owner, report_type, generated_at)])

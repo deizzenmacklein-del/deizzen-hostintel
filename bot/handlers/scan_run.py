@@ -1,4 +1,5 @@
 """Running a host scan."""
+from bot.ui.emoji import get as _emoji_get
 import logging
 import time
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -137,7 +138,7 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
             design.category(design.GLYPH["scan"], "Host Scanner"), "",
             design.field("Target", target),
             f"{design.progress_bar(state['percent'])}  {state['percent']}%",
-            design.note(f"🔎 Current activity: {state['stage']}"),
+            design.note(f"{_emoji_get('ui.current_activity_64afa9', '🔎')} Current activity: {state['stage']}"),
         ])
 
     async def report(percent, stage):

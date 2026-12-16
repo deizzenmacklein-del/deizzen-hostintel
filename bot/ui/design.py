@@ -20,10 +20,23 @@ Display headings use mathematical bold sans capitals.  They are used only for
 titles and category labels, never for hostnames, IPs, URLs or other values.
 """
 
-BRAND = "⚡ DEIZZEN HOSTINTEL"
-SIGNATURE = "⚡ POWERED BY DEIZZEN 001"
-OWNER_LINE = "👑 Project Owner: Deizzen"
-DEV_LINE = "🛠️ Developed by: Team Deizzen"
+def _brand_value(name):
+    from bot.ui import emoji as registry
+    if name == "BRAND":
+        return registry.get("brand.primary", "⚡") + " DEIZZEN HOSTINTEL"
+    if name == "SIGNATURE":
+        return registry.get("brand.signature", "⚡") + " POWERED BY DEIZZEN 001"
+    if name == "OWNER_LINE":
+        return registry.get("brand.owner", "👑") + " Project Owner: Deizzen"
+    if name == "DEV_LINE":
+        return registry.get("brand.developer", "🛠️") + " Developed by: Team Deizzen"
+    raise AttributeError(name)
+
+
+def __getattr__(name):
+    if name in ("BRAND", "SIGNATURE", "OWNER_LINE", "DEV_LINE"):
+        return _brand_value(name)
+    raise AttributeError(name)
 RULE = "━━━━━━━━━━━━━━━━━━━━"
 ADMIN_RULE = "▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬"
 NOTE_PREFIX = "·· "
@@ -186,7 +199,7 @@ def is_display(text):
 
 def signature(title=None, meta=None):
     """Level 1 signature heading for an intelligence report."""
-    lines = [BRAND, RULE]
+    lines = [_brand_value("BRAND"), RULE]
     if title:
         lines.append(display(str(title).upper()))
     if meta:
@@ -196,8 +209,9 @@ def signature(title=None, meta=None):
 
 def admin_signature(title):
     """Level 1 heading for an administrative message."""
+    from bot.ui import emoji as registry
     return [
-        "👑 DEIZZEN HOSTINTEL · ADMIN CONTROL CENTER",
+        registry.get("brand.admin", "👑") + " DEIZZEN HOSTINTEL · ADMIN CONTROL CENTER",
         ADMIN_RULE,
         display(str(title).upper()),
     ]
@@ -282,7 +296,7 @@ def divider():
 
 
 def footer():
-    return ["", RULE, SIGNATURE]
+    return ["", RULE, _brand_value("SIGNATURE")]
 
 
 def evidence(level, text):
@@ -344,4 +358,4 @@ def page_marker(index, total):
 
 
 def brand_line():
-    return SIGNATURE
+    return _brand_value("SIGNATURE")

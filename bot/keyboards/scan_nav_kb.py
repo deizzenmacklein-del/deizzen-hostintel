@@ -1,4 +1,5 @@
 """Keyboards for interactive scan result navigation."""
+from bot.ui.emoji import get as _emoji_get
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot.keyboards.user_kb import back_row, handoff_report_kb, nav_row
@@ -6,10 +7,10 @@ from bot.keyboards.user_kb import back_row, handoff_report_kb, nav_row
 
 def _file_rows(job_id):
     return [
-        InlineKeyboardButton("📕 PDF", callback_data=f"export:{job_id}:pdf"),
-        InlineKeyboardButton("📝 TXT", callback_data=f"export:{job_id}:txt"),
-        InlineKeyboardButton("📊 CSV", callback_data=f"export:{job_id}:csv"),
-        InlineKeyboardButton("📗 Excel", callback_data=f"export:{job_id}:xlsx"),
+        InlineKeyboardButton((_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data=f"export:{job_id}:pdf"),
+        InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data=f"export:{job_id}:txt"),
+        InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data=f"export:{job_id}:csv"),
+        InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data=f"export:{job_id}:xlsx"),
     ]
 
 
@@ -20,12 +21,12 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None
     # Subdomain Discovery actions; host/DNS/IP/server submenus stay hidden.
     if kind == "HOST_SCAN" and dead and not discovery:
         return InlineKeyboardMarkup([
-            [InlineKeyboardButton("📄 Full Report", callback_data=f"scanview:{job_id}:full")],
+            [InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Full Report"), callback_data=f"scanview:{job_id}:full")],
             _file_rows(job_id),
-            [InlineKeyboardButton("🔎 Subdomain Discovery", callback_data="user:discovery")],
-            [InlineKeyboardButton("👥 Full User Menu", callback_data="user:usermenu")],
+            [InlineKeyboardButton((_emoji_get('ui.subdomain_discovery_d83260', '🔎') + " Subdomain Discovery"), callback_data="user:discovery")],
+            [InlineKeyboardButton((_emoji_get('ui.full_user_menu_b57459', '👥') + " Full User Menu"), callback_data="user:usermenu")],
             back_row(),
-            [InlineKeyboardButton("🏠 Back to Main Dashboard", callback_data="user:menu")],
+            [InlineKeyboardButton((_emoji_get('navigation.dashboard', '🏠') + " Back to Main Dashboard"), callback_data="user:menu")],
         ])
     # A Discovery handoff is a separate workflow.  Its report offers the six
     # agreed actions only; the normal Host Scanner section menu stays out.
@@ -37,24 +38,24 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None
     if kind == "PORT_SCAN":
         rows = [
             [
-                InlineKeyboardButton("🚪 Ports & Services", callback_data=f"scanview:{job_id}:ports"),
-                InlineKeyboardButton("📊 Complete Report", callback_data=f"scanview:{job_id}:full"),
+                InlineKeyboardButton((_emoji_get('ui.ports_services_b3a6f9', '🚪') + " Ports & Services"), callback_data=f"scanview:{job_id}:ports"),
+                InlineKeyboardButton((_emoji_get('ui.complete_report_edd057', '📊') + " Complete Report"), callback_data=f"scanview:{job_id}:full"),
             ],
-            [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
+            [InlineKeyboardButton((_emoji_get('ui.view_full_report_c9ebc9', '📜') + " View Full Report"), callback_data=f"scanview:{job_id}:full")],
             _file_rows(job_id),
             back_row(),
             nav_row("user:host_scanner"),
         ]
         if cancellable:
-            rows.append([InlineKeyboardButton("❌ Cancel Scan", callback_data=f"scan_cancel:{job_id}:port")])
+            rows.append([InlineKeyboardButton((_emoji_get('navigation.cancel', '❌') + " Cancel Scan"), callback_data=f"scan_cancel:{job_id}:port")])
         return InlineKeyboardMarkup(rows)
     if kind == "SNI_SCAN":
         rows = [
             [
-                InlineKeyboardButton("🔐 Certificate", callback_data=f"scanview:{job_id}:tls"),
-                InlineKeyboardButton("📊 Complete Report", callback_data=f"scanview:{job_id}:full"),
+                InlineKeyboardButton((_emoji_get('ui.certificate_d58169', '🔐') + " Certificate"), callback_data=f"scanview:{job_id}:tls"),
+                InlineKeyboardButton((_emoji_get('ui.complete_report_edd057', '📊') + " Complete Report"), callback_data=f"scanview:{job_id}:full"),
             ],
-            [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
+            [InlineKeyboardButton((_emoji_get('ui.view_full_report_c9ebc9', '📜') + " View Full Report"), callback_data=f"scanview:{job_id}:full")],
             _file_rows(job_id),
             back_row(),
             nav_row("user:usermenu"),
@@ -63,10 +64,10 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None
     if kind == "WS_TEST":
         rows = [
             [
-                InlineKeyboardButton("🌐 Upgrade & TLS", callback_data=f"scanview:{job_id}:http"),
-                InlineKeyboardButton("📊 Complete Report", callback_data=f"scanview:{job_id}:full"),
+                InlineKeyboardButton((_emoji_get('ui.upgrade_tls_04668c', '🌐') + " Upgrade & TLS"), callback_data=f"scanview:{job_id}:http"),
+                InlineKeyboardButton((_emoji_get('ui.complete_report_edd057', '📊') + " Complete Report"), callback_data=f"scanview:{job_id}:full"),
             ],
-            [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
+            [InlineKeyboardButton((_emoji_get('ui.view_full_report_c9ebc9', '📜') + " View Full Report"), callback_data=f"scanview:{job_id}:full")],
             _file_rows(job_id),
             back_row(),
             nav_row("user:usermenu"),
@@ -74,43 +75,43 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None
         return InlineKeyboardMarkup(rows)
     rows = [
         [
-            InlineKeyboardButton("🧭 DNS & Domain", callback_data=f"scanview:{job_id}:dns"),
-            InlineKeyboardButton("🌍 IP & Network", callback_data=f"scanview:{job_id}:ip"),
+            InlineKeyboardButton((_emoji_get('ui.dns_domain_84055d', '🧭') + " DNS & Domain"), callback_data=f"scanview:{job_id}:dns"),
+            InlineKeyboardButton((_emoji_get('ui.ip_network_e97bd2', '🌍') + " IP & Network"), callback_data=f"scanview:{job_id}:ip"),
         ],
         [
-            InlineKeyboardButton("🖥️ Server & Tech", callback_data=f"scanview:{job_id}:tech"),
-            InlineKeyboardButton("🌐 HTTP/HTTPS", callback_data=f"scanview:{job_id}:http"),
+            InlineKeyboardButton((_emoji_get('ui.server_tech_3c4d85', '🖥️') + " Server & Tech"), callback_data=f"scanview:{job_id}:tech"),
+            InlineKeyboardButton((_emoji_get('ui.http_https_4f588b', '🌐') + " HTTP/HTTPS"), callback_data=f"scanview:{job_id}:http"),
         ],
         [
-            InlineKeyboardButton("🔐 TLS & Certificate", callback_data=f"scanview:{job_id}:tls"),
-            InlineKeyboardButton("🛡️ DNSSEC", callback_data=f"scanview:{job_id}:dnssec"),
+            InlineKeyboardButton((_emoji_get('ui.tls_certificate_75c1e0', '🔐') + " TLS & Certificate"), callback_data=f"scanview:{job_id}:tls"),
+            InlineKeyboardButton((_emoji_get('ui.dnssec_c7b526', '🛡️') + " DNSSEC"), callback_data=f"scanview:{job_id}:dnssec"),
         ],
         [
-            InlineKeyboardButton("🛡️ Security", callback_data=f"scanview:{job_id}:security"),
-            InlineKeyboardButton("🚪 Ports & Services", callback_data=f"scanview:{job_id}:ports"),
+            InlineKeyboardButton((_emoji_get('ui.security_f45eb3', '🛡️') + " Security"), callback_data=f"scanview:{job_id}:security"),
+            InlineKeyboardButton((_emoji_get('ui.ports_services_b3a6f9', '🚪') + " Ports & Services"), callback_data=f"scanview:{job_id}:ports"),
         ],
         [
-            InlineKeyboardButton("☁️ CDN & Hosting", callback_data=f"scanview:{job_id}:cdn"),
-            InlineKeyboardButton("⚡ Performance", callback_data=f"scanview:{job_id}:perf"),
+            InlineKeyboardButton((_emoji_get('ui.cdn_hosting_3a0b84', '☁️') + " CDN & Hosting"), callback_data=f"scanview:{job_id}:cdn"),
+            InlineKeyboardButton((_emoji_get('ui.performance_41fc78', '⚡') + " Performance"), callback_data=f"scanview:{job_id}:perf"),
         ],
         [
-            InlineKeyboardButton("🔍 Subdomains", callback_data=f"scanview:{job_id}:related"),
-            InlineKeyboardButton("🔗 Redirects", callback_data=f"scanview:{job_id}:redirect"),
+            InlineKeyboardButton((_emoji_get('ui.subdomains_cf87f0', '🔍') + " Subdomains"), callback_data=f"scanview:{job_id}:related"),
+            InlineKeyboardButton((_emoji_get('ui.redirects_c5857c', '🔗') + " Redirects"), callback_data=f"scanview:{job_id}:redirect"),
         ],
     ]
     if provider:
         rows.append([InlineKeyboardButton(
-            "🏢 Hotspot Provider", callback_data=f"scanview:{job_id}:hotspot",
+            (_emoji_get('ui.hotspot_provider_1b027c', '🏢') + " Hotspot Provider"), callback_data=f"scanview:{job_id}:hotspot",
         )])
     rows.extend([
-        [InlineKeyboardButton("🔄 Rescan", callback_data=f"scanview:{job_id}:rescan")],
-        [InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")],
+        [InlineKeyboardButton((_emoji_get('ui.rescan_f606d8', '🔄') + " Rescan"), callback_data=f"scanview:{job_id}:rescan")],
+        [InlineKeyboardButton((_emoji_get('ui.view_full_report_c9ebc9', '📜') + " View Full Report"), callback_data=f"scanview:{job_id}:full")],
         _file_rows(job_id),
         back_row(),
         nav_row("user:host_scanner"),
     ])
     if cancellable:
-        rows.append([InlineKeyboardButton("❌ Cancel Scan", callback_data=f"scan_cancel:{job_id}:host")])
+        rows.append([InlineKeyboardButton((_emoji_get('navigation.cancel', '❌') + " Cancel Scan"), callback_data=f"scan_cancel:{job_id}:host")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -124,13 +125,13 @@ def section_nav(job_id, section, page=1, total=1, discovery=None):
     nav = []
     if total and total > 1:
         if page > 1:
-            nav.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"scanview:{job_id}:{section}:{page-1}"))
+            nav.append(InlineKeyboardButton((_emoji_get('navigation.previous', '⬅️') + " Prev"), callback_data=f"scanview:{job_id}:{section}:{page-1}"))
         nav.append(InlineKeyboardButton(f"{page}/{total}", callback_data=f"scanview:{job_id}:{section}:{page}"))
         if page < total:
-            nav.append(InlineKeyboardButton("➡️ Next", callback_data=f"scanview:{job_id}:{section}:{page+1}"))
+            nav.append(InlineKeyboardButton((_emoji_get('navigation.next', '➡️') + " Next"), callback_data=f"scanview:{job_id}:{section}:{page+1}"))
     if nav:
         rows.append(nav)
-    rows.append([InlineKeyboardButton("📜 View Full Report", callback_data=f"scanview:{job_id}:full")])
+    rows.append([InlineKeyboardButton((_emoji_get('ui.view_full_report_c9ebc9', '📜') + " View Full Report"), callback_data=f"scanview:{job_id}:full")])
     rows.extend(back_row() for _ in (0,))
     rows.append(nav_row(f"scanview:{job_id}:menu"))
     return InlineKeyboardMarkup(rows)

@@ -154,6 +154,12 @@ async def load_template_config(template_id="default"):
             logger.warning("Invalid report template config ignored: %s", exc)
     if config.get("layout") not in ("compact", "detailed"):
         config["layout"] = "detailed"
+    if config.get("footer") == DEFAULT_TEMPLATE_CONFIG["footer"]:
+        try:
+            from bot.ui import emoji as registry
+            config["footer"] = registry.get("brand.signature", "⚡") + " POWERED BY DEIZZEN 001"
+        except Exception:
+            pass
     if not isinstance(config.get("sections"), list):
         config["sections"] = list(DEFAULT_TEMPLATE_CONFIG["sections"])
     return config

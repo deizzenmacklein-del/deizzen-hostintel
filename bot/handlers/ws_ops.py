@@ -1,4 +1,5 @@
 """WebSocket test command."""
+from bot.ui.emoji import get as _emoji_get
 import logging
 from telegram import Update
 from telegram.ext import ContextTypes
@@ -51,14 +52,14 @@ async def ws_run(update: Update, context: ContextTypes.DEFAULT_TYPE, endpoint):
     endpoint = str(endpoint or "").strip()
     if not endpoint or "://" not in endpoint:
         await update.effective_message.reply_text(
-            "⚠️ Send a WebSocket endpoint starting with ws:// or wss://.",
+            (_emoji_get('ui.send_websocket_endpoint_starting_ws_ccff75', '⚠️') + " Send a WebSocket endpoint starting with ws:// or wss://."),
             reply_markup=back_to_user_menu(),
         )
         return
     scheme = endpoint.split("://", 1)[0].lower()
     if scheme not in ("ws", "wss"):
         await update.effective_message.reply_text(
-            "⚠️ Endpoint must start with ws:// or wss://.",
+            (_emoji_get('ui.endpoint_must_start_ws_wss_faf4ae', '⚠️') + " Endpoint must start with ws:// or wss://."),
             reply_markup=back_to_user_menu(),
         )
         return
@@ -70,7 +71,7 @@ async def ws_run(update: Update, context: ContextTypes.DEFAULT_TYPE, endpoint):
         "target": endpoint, "status": "RUNNING", "mode": "auto", "created_at": now_iso(), "started_at": now_iso(),
     })
     running = [
-        design.category("🌐", "WebSocket Test Running"), "",
+        design.category((_emoji_get('ui.glyph_globe_with_meridians_c21061', '🌐')), "WebSocket Test Running"), "",
         design.field("Endpoint", endpoint),
         design.field("Scan ID", job_id),
     ]

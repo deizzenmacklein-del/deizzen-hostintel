@@ -5,6 +5,7 @@ a worker thread and turned into validated targets.  The selected targets then
 start the existing Host Scanner or Subdomain Discovery workflows; the Image
 Scanner never contains a second scanner implementation.
 """
+from bot.ui.emoji import get as _emoji_get
 import asyncio
 import logging
 
@@ -13,7 +14,6 @@ from PIL import Image
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
-from bot.ui.emoji import get as _emoji_get
 from bot.middleware.auth_middleware import rate_limit_check
 from bot.handlers.scan_ref import new_scan_ref
 from database.db import get_db, now_iso
@@ -128,7 +128,7 @@ async def image_message_handler(update: Update, context: ContextTypes.DEFAULT_TY
         if document is not None:
             await message.reply_text(
                 render("\n".join([
-                    design.category("🖼️", "Unsupported File"), "",
+                    design.category((_emoji_get('ui.glyph_frame_with_picture_91a642', '🖼️')), "Unsupported File"), "",
                     design.warning("Send a PNG, JPEG, WEBP, BMP, GIF or TIFF image."),
                 ])),
                 parse_mode="HTML",
@@ -528,7 +528,7 @@ async def _batch_progress(message, scan, index, total, target):
     try:
         await message.edit_text(
             render("\n".join([
-                design.category("🖼️", "Image Scan · Investigation"), "",
+                design.category((_emoji_get('ui.glyph_frame_with_picture_91a642', '🖼️')), "Image Scan · Investigation"), "",
                 design.field("Scan reference", scan.get("image_scan_id")),
                 design.field("Progress", "%d of %d" % (index, total)),
                 design.field("Current target", target),
@@ -542,8 +542,8 @@ async def _batch_progress(message, scan, index, total, target):
 
 
 def _batch_summary(scan, lines, status=None):
-    emoji = {"COMPLETED": "✅", "PARTIAL": "🟡", "FAILED": "❌", "CANCELLED": "🛑"}.get(
-        str(status or "").upper(), "🖼️",
+    emoji = {"COMPLETED": (_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅')), "PARTIAL": (_emoji_get('ui.glyph_large_yellow_circle_59425b', '🟡')), "FAILED": (_emoji_get('ui.glyph_cross_mark_dc95ab', '❌')), "CANCELLED": (_emoji_get('ui.glyph_octagonal_sign_dfcd6a', '🛑'))}.get(
+        str(status or "").upper(), (_emoji_get('ui.glyph_frame_with_picture_91a642', '🖼️')),
     )
     body = [
         design.category(emoji, "Image Investigation Completed"), "",
@@ -553,7 +553,7 @@ def _batch_summary(scan, lines, status=None):
     ]
     links = (scan.get("links") or [])[-10:]
     if links:
-        body += ["", design.category("🔗", "Investigation References")]
+        body += ["", design.category((_emoji_get('ui.glyph_link_symbol_02dcd8', '🔗')), "Investigation References")]
         for link in links:
             body.append(design.bullet(
                 "%s · %s · %s · %s" % (
@@ -577,7 +577,7 @@ def _batch_kb(scan_id, label=None, remaining=0, remaining_callback=None):
             callback_data="%s:%s" % (remaining_callback, scan_id),
         )])
     rows.append([InlineKeyboardButton(
-        "📊 Scan Results", callback_data="image:results:%s" % scan_id,
+        (_emoji_get('ui.scan_results_4b0589', '📊') + " Scan Results"), callback_data="image:results:%s" % scan_id,
     )])
     rows.extend(nav_rows(
         "image:open:%s" % scan_id, BACK_SUBMENU, include_back=True,
@@ -590,13 +590,13 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
     """Run the existing Host Scanner for selected targets, one at a time."""
     if str(scan.get("status") or "").upper() in ("RUNNING", "PROCESSING"):
         await _screen(q, "\n".join([
-            design.category("🖥️", "Image · Host Scanner"), "",
+            design.category((_emoji_get('ui.glyph_desktop_computer_716bbe', '🖥️')), "Image · Host Scanner"), "",
             design.field("Scan reference", scan.get("image_scan_id")),
             design.warning("An investigation is already running for this image scan."),
             design.note("Cancel it first, or wait for it to finish."),
         ]), markup=InlineKeyboardMarkup([[
             InlineKeyboardButton(
-                "❌ Cancel Image Scan", callback_data="image:cancel:%s" % scan.get("image_scan_id"),
+                (_emoji_get('navigation.cancel', '❌') + " Cancel Image Scan"), callback_data="image:cancel:%s" % scan.get("image_scan_id"),
             ),
         ], _nav("image:open:%s" % scan.get("image_scan_id"), label=("%s Back to Submenu" % _emoji_get("navigation.back_submenu", "↩️")))]))
         return
@@ -604,7 +604,7 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
     targets = requested[:BATCH_HOST_LIMIT]
     if not targets:
         await _screen(q, "\n".join([
-            design.category("🖥️", "Image · Host Scanner"), "",
+            design.category((_emoji_get('ui.glyph_desktop_computer_716bbe', '🖥️')), "Image · Host Scanner"), "",
             design.warning("Select at least one extracted target first."),
         ]), markup=image_targets_kb(scan, 1))
         return
@@ -616,7 +616,7 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
     )
     batch_message = await q.message.reply_text(
         render("\n".join([
-            design.category("🖥️", "Image · Host Scanner"), "",
+            design.category((_emoji_get('ui.glyph_desktop_computer_716bbe', '🖥️')), "Image · Host Scanner"), "",
             design.field("Image scan", scan_id),
             design.field("Selected", len(requested)),
             design.field("This batch", len(targets)),
@@ -710,7 +710,7 @@ async def _discover_roots(q, context, tg_id, scan, roots):
             design.note("Cancel it first, or wait for it to finish."),
         ]), markup=InlineKeyboardMarkup([[
             InlineKeyboardButton(
-                "❌ Cancel Image Scan", callback_data="image:cancel:%s" % scan.get("image_scan_id"),
+                (_emoji_get('navigation.cancel', '❌') + " Cancel Image Scan"), callback_data="image:cancel:%s" % scan.get("image_scan_id"),
             ),
         ], _nav("image:open:%s" % scan.get("image_scan_id"), label=("%s Back to Submenu" % _emoji_get("navigation.back_submenu", "↩️")))]))
         return
@@ -855,7 +855,7 @@ async def _automatic_run(update, context, tg_id, progress, scan):
     try:
         batch_message = await progress.reply_text(
             render("\n".join([
-                design.category("⚡", "Image Scanner · Automatic Investigation"), "",
+                design.category((_emoji_get('ui.glyph_high_voltage_sign_e840bd', '⚡')), "Image Scanner · Automatic Investigation"), "",
                 design.field("Scan reference", scan_id),
                 design.field("Host targets", len(batch_targets)),
                 design.field("Root domains", len(batch_roots)),
@@ -968,7 +968,7 @@ async def _automatic_run(update, context, tg_id, progress, scan):
             render(_batch_summary(scan, lines, final_status)), parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton(
-                    "📊 Scan Results", callback_data="image:results:%s" % scan_id,
+                    (_emoji_get('ui.scan_results_4b0589', '📊') + " Scan Results"), callback_data="image:results:%s" % scan_id,
                 )],
                 _nav("image:open:%s" % scan_id),
             ]),
@@ -1057,7 +1057,7 @@ async def handle_image_callback(q, context, tg_id, data):
         scan = scan or await store.latest_scan(tg_id)
         if not scan:
             await _screen(q, "\n".join([
-                design.category("🖼️", "Image Scanner"), "",
+                design.category((_emoji_get('ui.glyph_frame_with_picture_91a642', '🖼️')), "Image Scanner"), "",
                 design.note("No image scan results are stored yet."),
                 design.note("Send a screenshot to start one."),
             ]), markup=image_menu_kb())

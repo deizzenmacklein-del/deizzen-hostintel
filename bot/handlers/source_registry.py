@@ -4,12 +4,12 @@ Central registry of domains, hostnames/URLs, IPv4/IPv6 addresses, subdomains,
 imported and discovered sources.  Uses the existing registry_entries table and
 keeps every historical row.
 """
+from bot.ui.emoji import get as _emoji_get
 import json
 import logging
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-from bot.ui.emoji import get as _emoji_get
 from bot.keyboards.admin_kb import (
     feature_section_menu, submenu_kb, back_to_admin_menu,
 )
@@ -72,10 +72,6 @@ async def ensure_source_fields():
         if data:
             await db.update("registry_entries", data, "registry_number=?",
                             (row["registry_number"],))
-
-
-def _check_permission_allowed(tg_id):
-    return has_permission(tg_id, PERM_SOURCE_MGMT)
 
 
 async def _all_rows():
@@ -148,20 +144,20 @@ async def dashboard(q, tg_id):
         design.note("One central registry. Scan, import and discovery keep their references."),
     ]
     items = [
-        ("%s All Sources" % emoji_get("sources.all", "🗄️"), "admin:src:view:all:1"),
-        ("%s Domains" % emoji_get("sources.domains", "🌐"), "admin:src:view:domains:1"),
-        ("%s Hostnames & URLs" % emoji_get("sources.hosts", "🔗"), "admin:src:view:hosts:1"),
-        ("%s Subdomains" % emoji_get("sources.subdomains", "🔎"), "admin:src:view:subdomains:1"),
+        ("%s All Sources" % emoji_get("sources.all", (_emoji_get('ui.glyph_file_cabinet_a0d1e7', '🗄️'))), "admin:src:view:all:1"),
+        ("%s Domains" % emoji_get("sources.domains", (_emoji_get('ui.glyph_globe_with_meridians_c21061', '🌐'))), "admin:src:view:domains:1"),
+        ("%s Hostnames & URLs" % emoji_get("sources.hosts", (_emoji_get('ui.glyph_link_symbol_02dcd8', '🔗'))), "admin:src:view:hosts:1"),
+        ("%s Subdomains" % emoji_get("sources.subdomains", (_emoji_get('ui.glyph_right_pointing_magnifying_glass_032312', '🔎'))), "admin:src:view:subdomains:1"),
         ("%s IPv4 Addresses" % emoji_get("sources.ipv4", "4️⃣"), "admin:src:view:ipv4:1"),
         ("%s IPv6 Addresses" % emoji_get("sources.ipv6", "6️⃣"), "admin:src:view:ipv6:1"),
-        ("%s Imported Sources" % emoji_get("sources.imported", "📥"), "admin:src:view:imported:1"),
-        ("%s Discovered Sources" % emoji_get("sources.discovered", "🛰️"), "admin:src:view:discovered:1"),
-        ("%s Verified Sources" % emoji_get("sources.verified", "✅"), "admin:src:view:verified:1"),
-        ("%s Unverified Sources" % emoji_get("sources.unverified", "⚪"), "admin:src:view:unverified:1"),
-        ("%s Rejected Sources" % emoji_get("sources.rejected", "❌"), "admin:src:view:rejected:1"),
-        ("%s Duplicate Records" % emoji_get("sources.duplicates", "🧩"), "admin:src:view:duplicates:1"),
-        ("%s Search Sources" % emoji_get("sources.search", "🔍"), "admin:src:search"),
-        ("%s Refresh" % emoji_get("sources.refresh", "↻"), "admin:src:home"),
+        ("%s Imported Sources" % emoji_get("sources.imported", (_emoji_get('ui.glyph_inbox_tray_c7c7f3', '📥'))), "admin:src:view:imported:1"),
+        ("%s Discovered Sources" % emoji_get("sources.discovered", (_emoji_get('ui.glyph_satellite_5fbd2b', '🛰️'))), "admin:src:view:discovered:1"),
+        ("%s Verified Sources" % emoji_get("sources.verified", (_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅'))), "admin:src:view:verified:1"),
+        ("%s Unverified Sources" % emoji_get("sources.unverified", (_emoji_get('ui.glyph_medium_white_circle_ab075e', '⚪'))), "admin:src:view:unverified:1"),
+        ("%s Rejected Sources" % emoji_get("sources.rejected", (_emoji_get('ui.glyph_cross_mark_dc95ab', '❌'))), "admin:src:view:rejected:1"),
+        ("%s Duplicate Records" % emoji_get("sources.duplicates", (_emoji_get('ui.glyph_jigsaw_puzzle_piece_0aa4d6', '🧩'))), "admin:src:view:duplicates:1"),
+        ("%s Search Sources" % emoji_get("sources.search", (_emoji_get('ui.glyph_left_pointing_magnifying_glass_4019c4', '🔍'))), "admin:src:search"),
+        ("%s Refresh" % emoji_get("sources.refresh", _emoji_get("navigation.refresh_small", "↻")), "admin:src:home"),
     ]
     await _screen(q, "\n".join(lines), feature_section_menu("sources", items))
 
@@ -263,24 +259,24 @@ async def show_view(q, tg_id, view="all", page=1, context=None, query=None,
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(
-            ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:src:view:%s:%d" % (view, page - 1),
+            ("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:src:view:%s:%d" % (view, page - 1),
         ))
     if page < pages:
         nav.append(InlineKeyboardButton(
-            ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:src:view:%s:%d" % (view, page + 1),
+            ("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:src:view:%s:%d" % (view, page + 1),
         ))
     if nav:
         kb.append(nav)
     # Sorting controls.
     kb.append([
-        InlineKeyboardButton("🆕 Newest", callback_data="admin:src:sort:%s:newest" % view),
-        InlineKeyboardButton("🕰️ Oldest", callback_data="admin:src:sort:%s:oldest" % view),
-        InlineKeyboardButton("🔤 Name", callback_data="admin:src:sort:%s:name" % view),
+        InlineKeyboardButton((_emoji_get('ui.newest_37cf7e', '🆕') + " Newest"), callback_data="admin:src:sort:%s:newest" % view),
+        InlineKeyboardButton((_emoji_get('ui.oldest_462592', '🕰️') + " Oldest"), callback_data="admin:src:sort:%s:oldest" % view),
+        InlineKeyboardButton((_emoji_get('ui.name_da1257', '🔤') + " Name"), callback_data="admin:src:sort:%s:name" % view),
     ])
     kb.append([
-        InlineKeyboardButton("🔍 Search", callback_data="admin:src:search"),
-        InlineKeyboardButton("↻ Refresh", callback_data="admin:src:view:%s:%d" % (view, page)),
-        InlineKeyboardButton("🗄️ Registry", callback_data="admin:src:home"),
+        InlineKeyboardButton((_emoji_get('sources.search', '🔍') + " Search"), callback_data="admin:src:search"),
+        InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data="admin:src:view:%s:%d" % (view, page)),
+        InlineKeyboardButton((_emoji_get('ui.registry_27dae2', '🗄️') + " Registry"), callback_data="admin:src:home"),
     ])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:sources", kb))
 
@@ -444,7 +440,7 @@ async def show_detail(q, tg_id, number):
         design.field("Created", str(row.get("first_discovered") or "-")[:19]),
         design.field("Last verified", str(row.get("last_verified") or "-")[:19]),
         "",
-        design.category("🌐", "Network and HTTP"),
+        design.category((_emoji_get('ui.glyph_globe_with_meridians_c21061', '🌐')), "Network and HTTP"),
         design.field("Resolved IP", row.get("resolved_ip") or "UNKNOWN"),
         design.field("HTTP status", row.get("http_status") or "UNKNOWN"),
         design.field("Server technology", row.get("server_tech") or "UNKNOWN"),
@@ -452,7 +448,7 @@ async def show_detail(q, tg_id, number):
         design.field("Discovery source", row.get("discovery_source") or "-"),
         design.field("Working subdomains", row.get("working_subdomains") or "-"),
         "",
-        design.category("🗂️", "Verification History"),
+        design.category((_emoji_get('ui.glyph_card_index_dividers_e82c39', '🗂️')), "Verification History"),
     ]
     if history:
         for item in history[:15]:
@@ -463,7 +459,7 @@ async def show_detail(q, tg_id, number):
             )))
     else:
         lines.append(design.note("No verification history recorded."))
-    lines += ["", design.category("🔍", "Related Scans")]
+    lines += ["", design.category((_emoji_get('ui.glyph_left_pointing_magnifying_glass_4019c4', '🔍')), "Related Scans")]
     if scans:
         for scan in scans:
             lines.append(design.bullet("%s · %s · %s · %s" % (
@@ -472,7 +468,7 @@ async def show_detail(q, tg_id, number):
             )))
     else:
         lines.append(design.note("No related scans found."))
-    lines += ["", design.category("🛰️", "Discovery and Import History")]
+    lines += ["", design.category((_emoji_get('ui.glyph_satellite_5fbd2b', '🛰️')), "Discovery and Import History")]
     if discovered:
         for item in discovered:
             lines.append(design.bullet("Discovery %s · IP %s · HTTP %s · %s" % (
@@ -487,7 +483,7 @@ async def show_detail(q, tg_id, number):
             )))
     if not discovered and not imports:
         lines.append(design.note("No discovery or import history found."))
-    lines += ["", design.category("🔒", "TLS Findings (Stored Historical Evidence)")]
+    lines += ["", design.category((_emoji_get('ui.glyph_lock_9a5903', '🔒')), "TLS Findings (Stored Historical Evidence)")]
     if tls_lines:
         lines += tls_lines
         lines.append(design.note(
@@ -495,7 +491,7 @@ async def show_detail(q, tg_id, number):
         ))
     else:
         lines.append(design.note("No stored TLS findings were found for related scans."))
-    lines += ["", design.category("🧬", "Associated Subdomains")]
+    lines += ["", design.category((_emoji_get('ui.glyph_dna_double_helix_e9ba6d', '🧬')), "Associated Subdomains")]
     if sub_rows:
         for sub in sub_rows:
             lines.append(design.bullet("%s · %s · %s" % (
@@ -504,7 +500,7 @@ async def show_detail(q, tg_id, number):
             )))
     else:
         lines.append(design.note("No associated subdomain records found."))
-    lines += ["", design.category("📄", "Related Reports")]
+    lines += ["", design.category((_emoji_get('ui.glyph_page_facing_up_c898d4', '📄')), "Related Reports")]
     if reports:
         for rep in reports:
             lines.append(design.bullet("%s · %s · %s · %s · %s" % (
@@ -515,12 +511,12 @@ async def show_detail(q, tg_id, number):
     else:
         lines.append(design.note("No related reports found."))
     kb = [[
-        InlineKeyboardButton("🔍 Search", callback_data="admin:src:search"),
-        InlineKeyboardButton("↻ Re-verify", callback_data="admin:src:verify:%s" % number),
+        InlineKeyboardButton((_emoji_get('sources.search', '🔍') + " Search"), callback_data="admin:src:search"),
+        InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Re-verify'), callback_data="admin:src:verify:%s" % number),
     ]]
     if tg_id and await has_permission(tg_id, PERM_SOURCE_MGMT):
         kb.append([InlineKeyboardButton(
-            "🧩 Find Duplicates", callback_data="admin:src:duplicates:%s" % number,
+            (_emoji_get('ui.find_duplicates_519df8', '🧩') + " Find Duplicates"), callback_data="admin:src:duplicates:%s" % number,
         )])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:sources", kb))
 
@@ -534,7 +530,7 @@ async def search_prompt(q):
         design.note("Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:sources", [[
-        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:src:home"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:src:home"),
     ]]))
 
 
@@ -556,7 +552,7 @@ async def show_duplicates(q, tg_id, focus_number=None):
     for key, rows in sorted(groups.items()):
         if focus_number is not None and not any(int(r["registry_number"]) == int(focus_number) for r in rows):
             continue
-        lines.append(design.category("🧩", key))
+        lines.append(design.category((_emoji_get('ui.glyph_jigsaw_puzzle_piece_0aa4d6', '🧩')), key))
         for row in rows:
             lines.append(design.bullet("#%s · %s · type %s · origin %s" % (
                 row["registry_number"], row["host"], row.get("target_type"),
@@ -567,16 +563,16 @@ async def show_duplicates(q, tg_id, focus_number=None):
             refs = "|".join(str(r["registry_number"]) for r in rows)
             kb.append([
                 InlineKeyboardButton(
-                    "🔗 Merge #%s into #%s" % (dup_row["registry_number"], primary["registry_number"]),
+                    (_emoji_get('ui.merge_into_9fcac2', '🔗') + " Merge #%s into #%s") % (dup_row["registry_number"], primary["registry_number"]),
                     callback_data="admin:src:merge:%s:%s" % (primary["registry_number"], dup_row["registry_number"]),
                 ),
                 InlineKeyboardButton(
-                    "✅ Dismiss",
+                    (_emoji_get('ui.dismiss_3e58ba', '✅') + " Dismiss"),
                     callback_data="admin:src:dismiss:%s" % key[:40],
                 ),
             ])
         kb.append([InlineKeyboardButton(
-            "👁️ Compare #%s" % primary["registry_number"],
+            (_emoji_get('ui.compare_46eb83', '👁️') + " Compare #%s") % primary["registry_number"],
             callback_data="admin:src:detail:%s" % primary["registry_number"],
         )])
     if not groups:
@@ -642,7 +638,7 @@ async def merge_duplicate(q, tg_id, primary_number, duplicate_number):
         design.field("Merged source", "SRC-%06d" % int(duplicate_number)),
         design.note("Both records and their historical scan references are preserved."),
     ]), InlineKeyboardMarkup([
-        [InlineKeyboardButton("🧩 Duplicates", callback_data="admin:src:view:duplicates:1")],
+        [InlineKeyboardButton((_emoji_get('ui.duplicates_26c683', '🧩') + " Duplicates"), callback_data="admin:src:view:duplicates:1")],
         *[list(r) for r in feature_section_menu("sources", []).inline_keyboard],
     ]))
 
@@ -663,7 +659,7 @@ async def dismiss_duplicate(q, tg_id, pair_key):
         design.field("Pair", pair_key),
         design.note("Both source records stay unchanged."),
     ]), InlineKeyboardMarkup([
-        [InlineKeyboardButton("🧩 Duplicate Records", callback_data="admin:src:view:duplicates:1")],
+        [InlineKeyboardButton((_emoji_get('ui.duplicate_records_b5bb49', '🧩') + " Duplicate Records"), callback_data="admin:src:view:duplicates:1")],
         *[list(r) for r in back_to_admin_menu().inline_keyboard],
     ]))
 

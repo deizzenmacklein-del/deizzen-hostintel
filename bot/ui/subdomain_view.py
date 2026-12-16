@@ -3,20 +3,21 @@
 The section shows only names that were actually checked, each with its status,
 so a candidate is never read as a confirmed host.
 """
+from bot.ui.emoji import get as _emoji_get
 from bot.ui import design
 
 HOST_GLYPHS = (
-    ("www.", "🌍"),
-    ("login.", "🔐"),
-    ("captive.", "🔐"),
-    ("admin.", "🔐"),
-    ("portal.", "🔐"),
-    ("proxy.", "🏢"),
-    ("backup.", "🏢"),
-    ("origin.", "🏢"),
+    ("www.", (_emoji_get('ui.glyph_earth_globe_europe_africa_757ce7', '🌍'))),
+    ("login.", (_emoji_get('ui.glyph_closed_lock_with_key_0e524b', '🔐'))),
+    ("captive.", (_emoji_get('ui.glyph_closed_lock_with_key_0e524b', '🔐'))),
+    ("admin.", (_emoji_get('ui.glyph_closed_lock_with_key_0e524b', '🔐'))),
+    ("portal.", (_emoji_get('ui.glyph_closed_lock_with_key_0e524b', '🔐'))),
+    ("proxy.", (_emoji_get('ui.glyph_office_building_28effe', '🏢'))),
+    ("backup.", (_emoji_get('ui.glyph_office_building_28effe', '🏢'))),
+    ("origin.", (_emoji_get('ui.glyph_office_building_28effe', '🏢'))),
 )
 
-DEFAULT_HOST_GLYPH = "🖥️"
+DEFAULT_HOST_GLYPH = (_emoji_get('ui.glyph_desktop_computer_716bbe', '🖥️'))
 
 STATUS_GLYPHS = {
     "LIVE": design.GLYPH["verified"],
@@ -111,13 +112,13 @@ def subdomain_section(result, limit=6, title="Subdomain Discovery", live_only=Fa
 
 
 ISP_LEDGER_ALERT = (
-    "⚠️ ADDITIONAL HOST FINDING",
+    (_emoji_get('ui.additional_host_finding_e491eb', '⚠️') + " ADDITIONAL HOST FINDING"),
     "",
     "An additional related service was identified during your scan.",
     "",
     "A successful HTTP response was detected.",
     "",
-    design.note("🔎 Recommendation: Further investigation is recommended."),
+    design.note((_emoji_get('ui.recommendation_further_investigation_recommended_efb275', '🔎') + " Recommendation: Further investigation is recommended.")),
 )
 
 

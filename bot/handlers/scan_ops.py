@@ -1,4 +1,5 @@
 """SNI analysis command."""
+from bot.ui.emoji import get as _emoji_get
 import logging
 from telegram import Update
 from telegram.ext import ContextTypes
@@ -56,7 +57,7 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "target": target, "status": "RUNNING", "mode": "auto", "created_at": now_iso(), "started_at": now_iso(),
     })
     running = [
-        design.category("🛰️", "SNI Analysis Running"), "",
+        design.category((_emoji_get('ui.glyph_satellite_5fbd2b', '🛰️')), "SNI Analysis Running"), "",
         design.field("Hostname", hostname),
         design.field("Destination IP", dest_ip or "resolved automatically"),
         design.field("Scan ID", job_id),

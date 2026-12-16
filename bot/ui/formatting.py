@@ -143,7 +143,13 @@ def render_line(line):
         body = _evidence_tags(esc(body))
         return f"  • {body}"
 
-    if stripped.startswith("⚠️") or stripped.startswith("⛔") or stripped.startswith("🛑"):
+    from bot.ui import emoji as registry
+    marks = (
+        registry.get("messages.warning", "⚠️"),
+        registry.get("security.denied", "⛔"),
+        registry.get("ui.glyph_octagonal_sign_ba30bc", "🛑"),
+    )
+    if any(mark and stripped.startswith(mark) for mark in marks):
         return f"<b>{_evidence_tags(esc(stripped))}</b>"
 
     if _is_heading(stripped):

@@ -1,4 +1,5 @@
 """Notifications Centre command, category pages and individual views."""
+from bot.ui.emoji import get as _emoji_get
 import logging
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -11,7 +12,6 @@ from bot.ui.notifications_view import centre_lines, category_lines, category_but
 from bot.ui.replies import denied
 from notifications import centre
 
-from bot.ui.emoji import get as _emoji_get
 logger = logging.getLogger(__name__)
 
 PER_PAGE = 8
@@ -59,7 +59,7 @@ async def _detail_text(tg_id, row):
         design.field("Read state", "READ" if row.get("read_at") else "UNREAD"),
         design.field("Related reference", row.get("ref_id") or "-"),
         "",
-        design.category("📄", "Message"),
+        design.category((_emoji_get('ui.glyph_page_facing_up_c898d4', '📄')), "Message"),
         str(row.get("detail") or subject_or_empty(row)),
     ]
     return "\n".join(lines)
@@ -73,20 +73,20 @@ async def _detail_markup(row):
     rows = []
     callback = _ref_callback(row)
     if callback:
-        rows.append([InlineKeyboardButton("🔗 Open Related Record", callback_data=callback)])
+        rows.append([InlineKeyboardButton((_emoji_get('ui.open_related_record_5d9a29', '🔗') + " Open Related Record"), callback_data=callback)])
     if not row.get("read_at"):
         rows.append([InlineKeyboardButton(
-            "✅ Mark as Read", callback_data="notif:read:%s" % row.get("id"),
+            (_emoji_get('ui.mark_as_read_241687', '✅') + " Mark as Read"), callback_data="notif:read:%s" % row.get("id"),
         )])
     category = row.get("category")
     if category in centre.CATEGORIES:
         rows.append([InlineKeyboardButton(
-            "↩️ Back to %s" % centre.category_title(category),
+            (_emoji_get("navigation.back", "↩️") + ' Back to %s') % centre.category_title(category),
             callback_data="notif:%s" % category,
         )])
     rows.append([
-        InlineKeyboardButton("🔔 Notifications", callback_data="notif:MENU"),
-        InlineKeyboardButton(("%s Main Dashboard" % _emoji_get("navigation.dashboard", "🏠")), callback_data="user:menu"),
+        InlineKeyboardButton((_emoji_get('notifications.center', '🔔') + " Notifications"), callback_data="notif:MENU"),
+        InlineKeyboardButton(("%s Main Dashboard" % _emoji_get("navigation.dashboard", '🏠')), callback_data="user:menu"),
     ])
     return InlineKeyboardMarkup(rows)
 
@@ -106,7 +106,7 @@ async def _list_text_and_kb(tg_id, category, page=1, unread_only=False):
     counts = await centre.unread_counts(tg_id)
     title = centre.category_title(category) if category else "All Notifications"
     lines = [
-        design.category(centre.category_glyph(category) if category else "🔔", title), "",
+        design.category(centre.category_glyph(category) if category else (_emoji_get('ui.glyph_bell_6093f9', '🔔')), title), "",
         design.field("Records", "%d · page %d/%d" % (total, page, pages)),
         design.field("Filter", "UNREAD ONLY" if unread_only else "ALL"),
         "",
@@ -132,20 +132,20 @@ async def _list_text_and_kb(tg_id, category, page=1, unread_only=False):
     prefix = "notif:p:%s" % (category or "ALL")
     flag = "1" if unread_only else "0"
     if page > 1:
-        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="%s:%d:%s" % (prefix, page - 1, flag)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="%s:%d:%s" % (prefix, page - 1, flag)))
     if page < pages:
-        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="%s:%d:%s" % (prefix, page + 1, flag)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="%s:%d:%s" % (prefix, page + 1, flag)))
     if nav:
         kb.append(nav)
     kb.append([
         InlineKeyboardButton(
-            "✅ Show All" if unread_only else "🔎 Filter Unread",
+            (_emoji_get('ui.show_all_e1b889', '✅') + " Show All") if unread_only else (_emoji_get('ui.filter_unread_795c88', '🔎') + " Filter Unread"),
             callback_data="%s:1:%s" % (prefix, "0" if unread_only else "1"),
         ),
-        InlineKeyboardButton("✅ Mark All as Read", callback_data="notif:readall"),
+        InlineKeyboardButton((_emoji_get('ui.mark_all_as_read_8de79e', '✅') + " Mark All as Read"), callback_data="notif:readall"),
     ])
     if category:
-        kb.append([InlineKeyboardButton("🔔 Notifications Centre", callback_data="notif:MENU")])
+        kb.append([InlineKeyboardButton((_emoji_get('notifications.center', '🔔') + " Notifications Centre"), callback_data="notif:MENU")])
     else:
         rows_btn = []
         for cat in centre.CATEGORY_ORDER:
@@ -157,9 +157,9 @@ async def _list_text_and_kb(tg_id, category, page=1, unread_only=False):
             kb.append(rows_btn[i:i + 2])
     kb.append([
         InlineKeyboardButton(("%s Back" % _emoji_get("navigation.back", "↩️")), callback_data="nav:back"),
-        InlineKeyboardButton("👤 Back to Section", callback_data="user:usermenu"),
+        InlineKeyboardButton((_emoji_get('ui.back_section_77b9f6', '👤') + " Back to Section"), callback_data="user:usermenu"),
     ])
-    kb.append([InlineKeyboardButton(("%s Back to Main Dashboard" % _emoji_get("navigation.dashboard", "🏠")), callback_data="user:menu")])
+    kb.append([InlineKeyboardButton(("%s Back to Main Dashboard" % _emoji_get("navigation.dashboard", '🏠')), callback_data="user:menu")])
     return "\n".join(lines), InlineKeyboardMarkup(kb)
 
 
@@ -173,8 +173,8 @@ async def notifications_command(update: Update, context: ContextTypes.DEFAULT_TY
     counts = await centre.unread_counts(tg_id)
     text = render("\n".join(centre_lines(counts)))
     markup = InlineKeyboardMarkup(
-        [[InlineKeyboardButton("📋 View All Notifications", callback_data="notif:ALL")],
-         [InlineKeyboardButton("✅ Mark All as Read", callback_data="notif:readall")],
+        [[InlineKeyboardButton((_emoji_get('ui.view_all_notifications_a0d990', '📋') + " View All Notifications"), callback_data="notif:ALL")],
+         [InlineKeyboardButton((_emoji_get('ui.mark_all_as_read_8de79e', '✅') + " Mark All as Read"), callback_data="notif:readall")],
          *list(category_buttons(with_nav=True).inline_keyboard)]
     )
     await update.message.reply_text(text, parse_mode="HTML", reply_markup=markup)
@@ -200,8 +200,8 @@ async def notifications_callback(update: Update, context: ContextTypes.DEFAULT_T
     if head == "MENU":
         counts = await centre.unread_counts(tg_id)
         markup = InlineKeyboardMarkup([
-            [InlineKeyboardButton("📋 View All Notifications", callback_data="notif:ALL")],
-            [InlineKeyboardButton("✅ Mark All as Read", callback_data="notif:readall")],
+            [InlineKeyboardButton((_emoji_get('ui.view_all_notifications_a0d990', '📋') + " View All Notifications"), callback_data="notif:ALL")],
+            [InlineKeyboardButton((_emoji_get('ui.mark_all_as_read_8de79e', '✅') + " Mark All as Read"), callback_data="notif:readall")],
             *list(category_buttons(with_nav=True).inline_keyboard),
         ])
         await _show(context.bot, q.message.chat_id, render("\n".join(centre_lines(counts))), markup, edit)
@@ -216,8 +216,8 @@ async def notifications_callback(update: Update, context: ContextTypes.DEFAULT_T
         await centre.mark_read(tg_id)
         counts = await centre.unread_counts(tg_id)
         markup = InlineKeyboardMarkup([
-            [InlineKeyboardButton("📋 View All Notifications", callback_data="notif:ALL")],
-            [InlineKeyboardButton("✅ Mark All as Read", callback_data="notif:readall")],
+            [InlineKeyboardButton((_emoji_get('ui.view_all_notifications_a0d990', '📋') + " View All Notifications"), callback_data="notif:ALL")],
+            [InlineKeyboardButton((_emoji_get('ui.mark_all_as_read_8de79e', '✅') + " Mark All as Read"), callback_data="notif:readall")],
             *list(category_buttons(with_nav=True).inline_keyboard),
         ])
         await _show(context.bot, q.message.chat_id, render("\n".join(centre_lines(counts))), markup, edit)
@@ -236,7 +236,7 @@ async def notifications_callback(update: Update, context: ContextTypes.DEFAULT_T
                 design.category(design.GLYPH["denied"], "Notification Not Available"), "",
                 design.warning("That notification does not belong to this account."),
             ])), InlineKeyboardMarkup([[
-                InlineKeyboardButton("🔔 Notifications", callback_data="notif:MENU"),
+                InlineKeyboardButton((_emoji_get('notifications.center', '🔔') + " Notifications"), callback_data="notif:MENU"),
             ]]), edit)
             return
         if head == "read" or not row.get("read_at"):

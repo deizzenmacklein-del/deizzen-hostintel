@@ -4,10 +4,10 @@ Administrators select a registered user, then send text, a document or one of
 that user's generated reports with an explanatory message.  Every delivery is
 recorded with the real administrator, recipient and Telegram result.
 """
+from bot.ui.emoji import get as _emoji_get
 import logging
 import uuid
 
-from bot.ui.emoji import get as _emoji_get
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
     CallbackQueryHandler,
@@ -157,9 +157,9 @@ async def deliver_text(bot, admin_id, recipient_id, text):
     row = await record_delivery(admin_id, recipient_id, message_text=body)
     delivery_id = row["delivery_id"]
     sent = (
-        "📩 Message from the DEIZZEN HOSTINTEL administrator\n\n"
+        (_emoji_get('ui.message_deizzen_hostintel_administrator_n_1959c3', '📩') + " Message from the DEIZZEN HOSTINTEL administrator\n\n")
         + body
-        + "\n\n⚡ POWERED BY DEIZZEN 001"
+        + ("\n\n" + _emoji_get('ui.powered_deizzen_001_30ab6b', '⚡') + " POWERED BY DEIZZEN 001")
     )
     try:
         message = await bot.send_message(chat_id=recipient_id, text=sent[:4096])
@@ -190,7 +190,7 @@ async def deliver_document(bot, admin_id, recipient_id, document,
     delivery_id = row["delivery_id"]
     final_caption = (
         (caption + "\n\n" if caption else "")
-        + "⚡ DEIZZEN HOSTINTEL · POWERED BY DEIZZEN 001"
+        + (_emoji_get('ui.deizzen_hostintel_powered_deizzen_001_248c01', '⚡') + " DEIZZEN HOSTINTEL · POWERED BY DEIZZEN 001")
     )[:1024]
     try:
         if is_photo:
@@ -257,7 +257,7 @@ async def deliver_report(bot, admin_id, recipient_id, reference, caption=""):
     delivery_id = row["delivery_id"]
     final_caption = (
         (caption + "\n\n" if caption else "")
-        + "📄 DEIZZEN HOSTINTEL report · ⚡ POWERED BY DEIZZEN 001"
+        + (_emoji_get('reports.generate', '📄') + " DEIZZEN HOSTINTEL report · " + _emoji_get('ui.powered_deizzen_001_30ab6b', '⚡') + " POWERED BY DEIZZEN 001")
     )[:1024]
     try:
         message = await bot.send_document(
@@ -324,7 +324,7 @@ async def show_admin_message_home(q, tg_id, page=1):
     for row in users:
         glyph, _word = design.status_word(row.get("state"))
         buttons.append([InlineKeyboardButton(
-            "✉️ %s · %s · %s" % (
+            (_emoji_get('ui.label_e095ad', '✉️') + " %s · %s · %s") % (
                 _user_label(row), row.get("telegram_id"), row.get("state"),
             ),
             callback_data="admin:msg:user:%s" % row.get("telegram_id"),
@@ -332,16 +332,16 @@ async def show_admin_message_home(q, tg_id, page=1):
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(
-            ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:message:page:%d" % (page - 1),
+            ("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:message:page:%d" % (page - 1),
         ))
     if page < pages:
         nav.append(InlineKeyboardButton(
-            ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:message:page:%d" % (page + 1),
+            ("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:message:page:%d" % (page + 1),
         ))
     if nav:
         buttons.append(nav)
     if deliveries:
-        lines += ["", design.category("📨", "Recent Deliveries")]
+        lines += ["", design.category((_emoji_get('ui.glyph_incoming_envelope_3bebbb', '📨')), "Recent Deliveries")]
         for row in deliveries:
             glyph, _ = design.status_word(row.get("status"))
             lines.append(design.bullet("%s %s → %s%s · %s" % (
@@ -350,8 +350,8 @@ async def show_admin_message_home(q, tg_id, page=1):
                 str(row.get("created_at") or "")[:16],
             )))
     buttons.append([
-        InlineKeyboardButton("🔍 Search Users", callback_data="admin:msg:search"),
-        InlineKeyboardButton("📜 Delivery History", callback_data="admin:msg:history"),
+        InlineKeyboardButton((_emoji_get('users.search', '🔍') + " Search Users"), callback_data="admin:msg:search"),
+        InlineKeyboardButton((_emoji_get('ui.delivery_history_e5e572', '📜') + " Delivery History"), callback_data="admin:msg:history"),
     ])
     buttons.extend(back_to_admin_menu().inline_keyboard)
     await replace_screen(
@@ -388,13 +388,13 @@ async def show_admin_user_message_menu(q, tg_id, target_id):
     ]
     markup = InlineKeyboardMarkup([
         [InlineKeyboardButton(
-            "✉️ Send Message", callback_data="admin:msg:compose:%s" % target_id,
+            (_emoji_get('ui.send_message_08a184', '✉️') + " Send Message"), callback_data="admin:msg:compose:%s" % target_id,
         )],
         [InlineKeyboardButton(
-            "📎 Send Document", callback_data="admin:msg:document:%s" % target_id,
+            (_emoji_get('ui.send_document_059dc8', '📎') + " Send Document"), callback_data="admin:msg:document:%s" % target_id,
         )],
         [InlineKeyboardButton(
-            "📄 Send Report", callback_data="admin:msg:reports:%s" % target_id,
+            (_emoji_get('reports.generate', '📄') + " Send Report"), callback_data="admin:msg:reports:%s" % target_id,
         )],
         *nav_rows(
             "admin:message", BACK_SUBMENU, include_back=True,
@@ -431,19 +431,19 @@ async def show_admin_user_reports(q, tg_id, target_id):
     ]
     buttons = []
     for row in scan_rows:
-        lines.append(design.bullet("📄 %s · %s · %s" % (
+        lines.append(design.bullet((_emoji_get('ui.label_18a2c7', '📄') + " %s · %s · %s") % (
             row.get("job_id"), row.get("scan_type"), row.get("target"),
         )))
         buttons.append([InlineKeyboardButton(
-            "📄 %s · %s" % (row.get("job_id"), str(row.get("target"))[:24]),
+            (_emoji_get('ui.label_4d775e', '📄') + " %s · %s") % (row.get("job_id"), str(row.get("target"))[:24]),
             callback_data="admin:msg:sendreport:%s:%s" % (target_id, row.get("job_id")),
         )])
     for row in image_rows:
-        lines.append(design.bullet("🖼️ %s · %s · %s" % (
+        lines.append(design.bullet((_emoji_get('ui.label_ae69e8', '🖼️') + " %s · %s · %s") % (
             row.get("image_scan_id"), row.get("filename"), row.get("status"),
         )))
         buttons.append([InlineKeyboardButton(
-            "🖼️ %s · %s" % (row.get("image_scan_id"), str(row.get("filename"))[:20]),
+            (_emoji_get('ui.label_aa21b5', '🖼️') + " %s · %s") % (row.get("image_scan_id"), str(row.get("filename"))[:20]),
             callback_data="admin:msg:sendreport:%s:%s" % (target_id, row.get("image_scan_id")),
         )])
     if not scan_rows and not image_rows:
@@ -480,7 +480,7 @@ async def show_admin_search_prompt(q):
     await replace_screen(
         q, render("\n".join(lines)),
         markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:msg:cancel")],
+            [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:msg:cancel")],
             *nav_rows(
                 "admin:message", BACK_SUBMENU, include_back=True,
                 dashboard="admin:menu", section_callback="admin:menu",
@@ -508,7 +508,7 @@ async def show_admin_search_results(q, query):
             glyph, _user_label(row), row.get("telegram_id"), row.get("state"),
         )))
         buttons.append([InlineKeyboardButton(
-            "✉️ %s · %s · %s" % (
+            (_emoji_get('ui.label_e095ad', '✉️') + " %s · %s · %s") % (
                 _user_label(row), row.get("telegram_id"), row.get("state"),
             ),
             callback_data="admin:msg:user:%s" % row.get("telegram_id"),
@@ -516,8 +516,8 @@ async def show_admin_search_results(q, query):
     if not rows:
         lines.append(design.note("No registered user matches that search."))
     buttons.append([
-        InlineKeyboardButton("🔍 Search Again", callback_data="admin:msg:search"),
-        InlineKeyboardButton("✉️ All Users", callback_data="admin:message"),
+        InlineKeyboardButton((_emoji_get('users.search', '🔍') + " Search Again"), callback_data="admin:msg:search"),
+        InlineKeyboardButton((_emoji_get('ui.all_users_55ebf4', '✉️') + " All Users"), callback_data="admin:message"),
     ])
     buttons.extend(back_to_admin_menu().inline_keyboard)
     await replace_screen(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(buttons))
@@ -559,7 +559,7 @@ async def show_admin_delivery_history(q, page=1, status=None):
             lines.append(design.note("  error: " + str(row.get("error"))[:160]))
         if str(row.get("status") or "").upper() == "FAILED":
             buttons.append([InlineKeyboardButton(
-                "🔁 Retry %s" % row.get("delivery_id"),
+                (_emoji_get('ui.retry_0ce9f5', '🔁') + " Retry %s") % row.get("delivery_id"),
                 callback_data="admin:msg:retry:%s" % row.get("delivery_id"),
             )])
     if not rows:
@@ -567,17 +567,17 @@ async def show_admin_delivery_history(q, page=1, status=None):
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(
-            ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:msg:history:page:%d" % (page - 1),
+            ("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:msg:history:page:%d" % (page - 1),
         ))
     if page < pages:
         nav.append(InlineKeyboardButton(
-            ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:msg:history:page:%d" % (page + 1),
+            ("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:msg:history:page:%d" % (page + 1),
         ))
     if nav:
         buttons.append(nav)
     buttons.append([
-        InlineKeyboardButton("📜 All Deliveries", callback_data="admin:msg:history"),
-        InlineKeyboardButton("⚠️ Failed Only", callback_data="admin:msg:history:failed"),
+        InlineKeyboardButton((_emoji_get('ui.all_deliveries_1daa97', '📜') + " All Deliveries"), callback_data="admin:msg:history"),
+        InlineKeyboardButton((_emoji_get('status.failed', '⚠️') + " Failed Only"), callback_data="admin:msg:history:failed"),
     ])
     buttons.extend(back_to_admin_menu().inline_keyboard)
     await replace_screen(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(buttons))
@@ -615,7 +615,7 @@ async def retry_delivery(bot, delivery_id):
                 raise ValueError("The stored report is not available for this user.")
             final_caption = (
                 (caption + "\n\n" if caption else "")
-                + "📄 DEIZZEN HOSTINTEL report · ⚡ POWERED BY DEIZZEN 001"
+                + (_emoji_get('reports.generate', '📄') + " DEIZZEN HOSTINTEL report · " + _emoji_get('ui.powered_deizzen_001_30ab6b', '⚡') + " POWERED BY DEIZZEN 001")
             )[:1024]
             message = await bot.send_document(
                 chat_id=recipient_id, document=doc, filename=filename,
@@ -630,7 +630,7 @@ async def retry_delivery(bot, delivery_id):
                 )
             final_caption = (
                 (caption + "\n\n" if caption else "")
-                + "⚡ DEIZZEN HOSTINTEL · POWERED BY DEIZZEN 001"
+                + (_emoji_get('ui.deizzen_hostintel_powered_deizzen_001_248c01', '⚡') + " DEIZZEN HOSTINTEL · POWERED BY DEIZZEN 001")
             )[:1024]
             if dtype == "PHOTO":
                 message = await bot.send_photo(
@@ -646,8 +646,8 @@ async def retry_delivery(bot, delivery_id):
             if not caption:
                 raise ValueError("There is no message content to retry.")
             sent = (
-                "📩 Message from the DEIZZEN HOSTINTEL administrator\n\n"
-                + caption + "\n\n⚡ POWERED BY DEIZZEN 001"
+                (_emoji_get('ui.message_deizzen_hostintel_administrator_n_1959c3', '📩') + " Message from the DEIZZEN HOSTINTEL administrator\n\n")
+                + caption + ("\n\n" + _emoji_get('ui.powered_deizzen_001_30ab6b', '⚡') + " POWERED BY DEIZZEN 001")
             )
             message = await bot.send_message(chat_id=recipient_id, text=sent[:4096])
             subject, detail = "Message from the administrator", caption[:240]
@@ -677,15 +677,18 @@ async def _adjust_batch_counts(broadcast_id, success):
     )
     if not batch:
         return
-    # A retried row moves out of the FAILED count when Telegram accepts it.
-    delivered = int(batch.get("delivered") or 0) + (1 if success else 0)
-    failed = int(batch.get("failed") or 0) + (-1 if success else 1)
+    # A retried row was already counted as failed when it first failed.  Only
+    # acceptance moves it from FAILED to DELIVERED; a failed retry keeps counts.
+    if not success:
+        return
+    delivered = int(batch.get("delivered") or 0) + 1
+    failed = max(0, int(batch.get("failed") or 0) - 1)
     await db.update("admin_message_batches", {
-        "delivered": delivered, "failed": max(0, failed),
+        "delivered": delivered, "failed": failed,
     }, "broadcast_id=?", (broadcast_id,))
 
 
-def _target_prompt_markup(target_id, label=("%s Cancel" % _emoji_get("navigation.cancel", "❌"))):
+def _target_prompt_markup(target_id, label=("%s Cancel" % _emoji_get("navigation.cancel", '❌'))):
     return InlineKeyboardMarkup([[
         InlineKeyboardButton(label, callback_data="admin:msg:cancel"),
     ]])
@@ -755,7 +758,7 @@ async def _entry(update, context):
         context.user_data.pop(REF_KEY, None)
         await q.message.reply_text(
             render("\n".join([
-                design.category("✉️", "Send Message"), "",
+                design.category((_emoji_get('ui.glyph_envelope_3b6719', '✉️')), "Send Message"), "",
                 design.field("Recipient", label),
                 design.note("Send the custom message as your next message."),
                 design.note("Send /cancel to stop."),
@@ -766,7 +769,7 @@ async def _entry(update, context):
         context.user_data.pop(REF_KEY, None)
         await q.message.reply_text(
             render("\n".join([
-                design.category("📎", "Send Document"), "",
+                design.category((_emoji_get('ui.glyph_paperclip_99ccc3', '📎')), "Send Document"), "",
                 design.field("Recipient", label),
                 design.note("Send the document or photo now. Its caption is the explanatory message."),
                 design.note("Send /cancel to stop."),
@@ -778,7 +781,7 @@ async def _entry(update, context):
         context.user_data[REF_KEY] = reference
         await q.message.reply_text(
             render("\n".join([
-                design.category("📄", "Send Report"), "",
+                design.category((_emoji_get('ui.glyph_page_facing_up_c898d4', '📄')), "Send Report"), "",
                 design.field("Recipient", label),
                 design.field("Report", reference),
                 design.note("Send an explanatory message now, or send /skip to deliver without one."),
@@ -795,7 +798,7 @@ async def _receive_text(update, context):
         kind = context.user_data.get("admin_broadcast_media")
         await update.message.reply_text(
             render("\n".join([
-                design.category("📎", "Broadcast Attachment"), "",
+                design.category((_emoji_get('ui.glyph_paperclip_99ccc3', '📎')), "Broadcast Attachment"), "",
                 design.warning("Send a %s now, or send /cancel." % kind),
             ])), parse_mode="HTML",
         )
@@ -839,7 +842,7 @@ async def _receive_document(update, context):
     else:
         await message.reply_text(
             render("\n".join([
-                design.category("📎", "Send Document"), "",
+                design.category((_emoji_get('ui.glyph_paperclip_99ccc3', '📎')), "Send Document"), "",
                 design.warning("Send a document or photo, or send /cancel."),
             ])), parse_mode="HTML",
             reply_markup=_target_prompt_markup(target_id),
@@ -884,7 +887,7 @@ async def _send_delivery_feedback(update, target_id, result, label):
     message = update.effective_message
     if result.get("ok"):
         lines = [
-            design.category("✅", "%s Delivered" % label), "",
+            design.category((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅')), "%s Delivered" % label), "",
             design.field("Recipient", "Telegram ID %s" % target_id),
             design.field("Delivery reference", result.get("delivery_id")),
         ]
@@ -895,7 +898,7 @@ async def _send_delivery_feedback(update, target_id, result, label):
         lines += ["", design.note("Telegram accepted the delivery.")]
     else:
         lines = [
-            design.category("❌", "%s Not Delivered" % label), "",
+            design.category((_emoji_get('ui.glyph_cross_mark_dc95ab', '❌')), "%s Not Delivered" % label), "",
             design.field("Recipient", "Telegram ID %s" % target_id),
             design.field("Delivery reference", result.get("delivery_id")),
             design.warning(str(result.get("error") or "Telegram rejected the delivery.")[:300]),
@@ -968,20 +971,20 @@ async def _entry_broadcast_media(update, context):
         data["admin_broadcast_media"] = kind
         await q.message.reply_text(
             render("\n".join([
-                design.category("📎", "Broadcast Attachment"), "",
+                design.category((_emoji_get('ui.glyph_paperclip_99ccc3', '📎')), "Broadcast Attachment"), "",
                 design.field("Target", data.get("admin_broadcast_scope")),
                 design.note("Send the %s now. Its caption becomes the message text." % kind),
                 design.note("The attachment is previewed before it is sent."),
                 design.note("Send /cancel to stop."),
             ])), parse_mode="HTML",
             reply_markup=_Markup([[InlineKeyboardButton(
-                ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:msg:cancel",
+                ("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:msg:cancel",
             )]]),
         )
         return WAIT_DOCUMENT
     await q.message.reply_text(
         render("\n".join([
-            design.category("📎", "Broadcast Attachment"), "",
+            design.category((_emoji_get('ui.glyph_paperclip_99ccc3', '📎')), "Broadcast Attachment"), "",
             design.note("Choose a recipient scope and compose a broadcast first."),
         ])), parse_mode="HTML", reply_markup=back_to_admin_menu(),
     )

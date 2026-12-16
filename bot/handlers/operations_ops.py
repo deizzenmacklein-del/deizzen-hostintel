@@ -1,10 +1,10 @@
 """Admin Features 01 (System Overview) and 04 (Scan & Operations)."""
+from bot.ui.emoji import get as _emoji_get
 import json
 import logging
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-from bot.ui.emoji import get as _emoji_get
 from bot.app_info import (
     database_info, git_info, runtime_info, service_health, system_metrics,
 )
@@ -82,7 +82,7 @@ async def overview_dashboard(q, tg_id):
     lines = [
         design.admin_signature("System Overview")[0], design.ADMIN_RULE,
         design.display("SYSTEM OVERVIEW"), "",
-        design.category("🖥️", "Infrastructure Overview"),
+        design.category((_emoji_get('ui.glyph_desktop_computer_716bbe', '🖥️')), "Infrastructure Overview"),
         design.field("Application", rt["app_name"]),
         design.field("Version", rt["version"]),
         design.field("Hostname", rt["hostname"]),
@@ -97,7 +97,7 @@ async def overview_dashboard(q, tg_id):
         design.field("Storage status", "AVAILABLE" if metrics["disk_total"] else "UNAVAILABLE"),
         design.field("Process status", "RUNNING (PID %s)" % rt["pid"]),
         "",
-        design.category("📈", "Resource Utilization"),
+        design.category((_emoji_get('ui.glyph_chart_with_upwards_trend_c69df3', '📈')), "Resource Utilization"),
     ]
     cpu = metrics["cpu_percent"]
     lines.append(design.field("CPU usage", "%s%% %s" % (
@@ -126,7 +126,7 @@ async def overview_dashboard(q, tg_id):
         )))
     else:
         lines.append(design.field("Network traffic", "UNAVAILABLE"))
-    lines += ["", design.category("🩺", "Service Health")]
+    lines += ["", design.category((_emoji_get('ui.glyph_stethoscope_a63e12', '🩺')), "Service Health")]
     for item in await service_health():
         glyph, _ = design.status_word(item["status"])
         lines.append(design.bullet("%s %s: %s%s" % (
@@ -138,11 +138,11 @@ async def overview_dashboard(q, tg_id):
                 str(item["last_failure"])[:19], str(item.get("last_failure_message") or "")[:100],
             )))
     markup = feature_section_menu("overview", [
-        ("🧩 System Alerts", "admin:ov:alerts"),
-        ("📜 Recent System Events", "admin:ov:events"),
-        ("📊 System Activity Summary", "admin:ov:activity"),
-        ("🩺 Service Health", "admin:ov:health"),
-        ("↻ Refresh", "admin:sec:overview"),
+        ((_emoji_get('ui.system_alerts_508b1b', '🧩') + " System Alerts"), "admin:ov:alerts"),
+        ((_emoji_get('ui.recent_system_events_444959', '📜') + " Recent System Events"), "admin:ov:events"),
+        ((_emoji_get('ui.system_activity_summary_45639c', '📊') + " System Activity Summary"), "admin:ov:activity"),
+        ((_emoji_get('ui.service_health_84abe9', '🩺') + " Service Health"), "admin:ov:health"),
+        ((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), "admin:sec:overview"),
     ])
     await _screen(q, "\n".join(lines), markup)
 
@@ -180,8 +180,8 @@ async def overview_events(q):
             row.get("action"), row.get("target_id") or "",
         )))
     await _screen(q, "\n".join(lines), feature_section_menu("overview", [
-        ("🧩 System Alerts", "admin:ov:alerts"),
-        ("↻ Refresh", "admin:ov:events"),
+        ((_emoji_get('ui.system_alerts_508b1b', '🧩') + " System Alerts"), "admin:ov:alerts"),
+        ((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), "admin:ov:events"),
     ]))
 
 
@@ -211,7 +211,7 @@ async def overview_alerts(q):
     any_alert = False
     for key in ("CRITICAL", "WARNING", "INFO", "UNRESOLVED", "RESOLVED"):
         lines.append(design.category(
-            "🔴" if key in ("CRITICAL", "UNRESOLVED") else "🟡" if key == "WARNING" else "✅" if key == "RESOLVED" else "ℹ️",
+            (_emoji_get('ui.glyph_large_red_circle_78d34f', '🔴')) if key in ("CRITICAL", "UNRESOLVED") else (_emoji_get('ui.glyph_large_yellow_circle_59425b', '🟡')) if key == "WARNING" else (_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅')) if key == "RESOLVED" else "ℹ️",
             "%s (%d)" % (key.title(), len(groups[key])),
         ))
         if not groups[key]:
@@ -230,7 +230,7 @@ async def overview_alerts(q):
         open_alerts = [a for a in alerts if not a.get("resolved_at")]
         if open_alerts and await has_permission(q.from_user.id, PERM_SCAN_MGMT):
             rows.append([InlineKeyboardButton(
-                "✅ Resolve All Open Alerts", callback_data="admin:ov:alerts:resolve",
+                (_emoji_get('ui.resolve_all_open_alerts_65caa8', '✅') + " Resolve All Open Alerts"), callback_data="admin:ov:alerts:resolve",
             )])
     await _screen(q, "\n".join(lines), feature_section_menu("overview", rows))
 
@@ -267,8 +267,8 @@ async def overview_activity(q):
         design.field("Administrative actions", await _one(db, "SELECT COUNT(*) c FROM audit_logs")),
     ]
     await _screen(q, "\n".join(lines), feature_section_menu("overview", [
-        ("↻ Refresh", "admin:ov:activity"),
-        ("📜 System Events", "admin:ov:events"),
+        ((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), "admin:ov:activity"),
+        ((_emoji_get('ui.system_events_e56ac1', '📜') + " System Events"), "admin:ov:events"),
     ]))
 
 
@@ -289,8 +289,8 @@ async def overview_health(q):
                 str(item["last_failure"])[:19], item.get("last_failure_message"),
             )))
     await _screen(q, "\n".join(lines), feature_section_menu("overview", [
-        ("↻ Refresh", "admin:ov:health"),
-        ("📊 System Overview", "admin:sec:overview"),
+        ((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), "admin:ov:health"),
+        ((_emoji_get('ui.system_overview_44e45a', '📊') + " System Overview"), "admin:sec:overview"),
     ]))
 
 
@@ -336,15 +336,15 @@ async def scans_dashboard(q, tg_id):
         design.note("Scan ID is the user-facing reference. Progress is shown by stage and elapsed time."),
     ]
     markup = feature_section_menu("scans", [
-        ("📋 All Scans", "admin:ops:list:all:1"),
-        ("🔄 Running Scans", "admin:ops:list:running:1"),
-        ("🕒 Queued Scans", "admin:ops:list:queued:1"),
-        ("✅ Completed Scans", "admin:ops:list:completed:1"),
-        ("⚠️ Failed Scans", "admin:ops:list:failed:1"),
-        ("⛔ Cancelled Scans", "admin:ops:list:cancelled:1"),
-        ("📦 Bulk Operations", "admin:ops:bulk"),
-        ("👷 Worker Management", "admin:ops:workers"),
-        ("🛠️ Operation Failures", "admin:ops:failures"),
+        ((_emoji_get('ui.all_scans_1e5a31', '📋') + " All Scans"), "admin:ops:list:all:1"),
+        ((_emoji_get('status.running', '🔄') + " Running Scans"), "admin:ops:list:running:1"),
+        ((_emoji_get('status.queued', '🕒') + " Queued Scans"), "admin:ops:list:queued:1"),
+        ((_emoji_get('status.completed', '✅') + " Completed Scans"), "admin:ops:list:completed:1"),
+        ((_emoji_get('status.failed', '⚠️') + " Failed Scans"), "admin:ops:list:failed:1"),
+        ((_emoji_get('status.cancelled', '⛔') + " Cancelled Scans"), "admin:ops:list:cancelled:1"),
+        ((_emoji_get('ui.bulk_operations_39aa59', '📦') + " Bulk Operations"), "admin:ops:bulk"),
+        ((_emoji_get('ui.worker_management_95769c', '👷') + " Worker Management"), "admin:ops:workers"),
+        ((_emoji_get('ui.operation_failures_caf787', '🛠️') + " Operation Failures"), "admin:ops:failures"),
     ])
     await _screen(q, "\n".join(lines), markup)
 
@@ -401,12 +401,12 @@ async def show_scan_list(q, tg_id, view="all", page=1):
         lines.append(design.note("No scans match this view."))
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:ops:list:%s:%d" % (view, page - 1)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:ops:list:%s:%d" % (view, page - 1)))
     if page < pages:
-        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:ops:list:%s:%d" % (view, page + 1)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:ops:list:%s:%d" % (view, page + 1)))
     if nav:
         kb.append(nav)
-    kb.append([InlineKeyboardButton("↻ Refresh", callback_data="admin:ops:list:%s:%d" % (view, page))])
+    kb.append([InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data="admin:ops:list:%s:%d" % (view, page))])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:scans", kb))
 
 
@@ -461,22 +461,22 @@ async def show_scan_detail(q, tg_id, job_id):
     kb = []
     if str(row.get("status") or "").upper() in ("RUNNING", "STARTED"):
         kb.append([InlineKeyboardButton(
-            "⛔ Cancel Scan", callback_data="admin:ops:cancel:%s" % row.get("job_id"),
+            (_emoji_get('navigation.cancel', '⛔') + " Cancel Scan"), callback_data="admin:ops:cancel:%s" % row.get("job_id"),
         )])
     if str(row.get("status") or "").upper() in ("FAILED", "ERROR", "INTERRUPTED"):
         kb.append([InlineKeyboardButton(
-            "🔁 Retry Scan", callback_data="admin:ops:retry:%s" % row.get("job_id"),
+            (_emoji_get('ui.retry_scan_a68b96', '🔁') + " Retry Scan"), callback_data="admin:ops:retry:%s" % row.get("job_id"),
         )])
     if str(row.get("status") or "").upper() in ("COMPLETED", "SUCCESS", "PARTIAL"):
         kb.append([
-            InlineKeyboardButton("📕 PDF", callback_data="export:%s:pdf" % row.get("job_id")),
-            InlineKeyboardButton("📝 TXT", callback_data="export:%s:txt" % row.get("job_id")),
-            InlineKeyboardButton("📊 CSV", callback_data="export:%s:csv" % row.get("job_id")),
-            InlineKeyboardButton("📗 Excel", callback_data="export:%s:xlsx" % row.get("job_id")),
+            InlineKeyboardButton((_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data="export:%s:pdf" % row.get("job_id")),
+            InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data="export:%s:txt" % row.get("job_id")),
+            InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data="export:%s:csv" % row.get("job_id")),
+            InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data="export:%s:xlsx" % row.get("job_id")),
         ])
     kb.append([
-        InlineKeyboardButton(("%s Refresh" % _emoji_get("navigation.refresh", "🔄")), callback_data="admin:ops:detail:%s" % row.get("job_id")),
-        InlineKeyboardButton("📋 Scan List", callback_data="admin:ops:list:all:1"),
+        InlineKeyboardButton(("%s Refresh" % _emoji_get("navigation.refresh", '🔄')), callback_data="admin:ops:detail:%s" % row.get("job_id")),
+        InlineKeyboardButton((_emoji_get('ui.scan_list_cc4fd3', '📋') + " Scan List"), callback_data="admin:ops:list:all:1"),
     ])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:scans", kb))
 
@@ -531,7 +531,7 @@ async def retry_scan_admin(q, tg_id, job_id):
             design.field("Original scan", job_id),
             design.warning(error or "The retry could not be queued."),
         ]), submenu_kb("admin:sec:scans", [
-            [InlineKeyboardButton("🖥️ View Scan", callback_data="admin:ops:detail:%s" % job_id)],
+            [InlineKeyboardButton((_emoji_get('ui.view_scan_f08d3a', '🖥️') + " View Scan"), callback_data="admin:ops:detail:%s" % job_id)],
         ]))
         return
     new_id = queued["job_id"]
@@ -550,8 +550,8 @@ async def retry_scan_admin(q, tg_id, job_id):
     if not queued.get("existing"):
         lines += [design.note("The worker consumes this retry. The original scan history is preserved.")]
     await _screen(q, "\n".join(lines), InlineKeyboardMarkup([
-        [InlineKeyboardButton("🖥️ View Queued Scan", callback_data="admin:ops:detail:%s" % new_id)],
-        [InlineKeyboardButton("📋 Scan List", callback_data="admin:ops:list:all:1")],
+        [InlineKeyboardButton((_emoji_get('ui.view_queued_scan_6c36ec', '🖥️') + " View Queued Scan"), callback_data="admin:ops:detail:%s" % new_id)],
+        [InlineKeyboardButton((_emoji_get('ui.scan_list_cc4fd3', '📋') + " Scan List"), callback_data="admin:ops:list:all:1")],
         *[list(r) for r in feature_section_menu("scans", []).inline_keyboard],
     ]))
 
@@ -574,7 +574,7 @@ async def show_bulk_operations(q, tg_id):
             )
         ))
         kb.append([InlineKeyboardButton(
-            "📦 %s · %s" % (row.get("bulk_id"), row.get("status")),
+            (_emoji_get('ui.label_7651d7', '📦') + " %s · %s") % (row.get("bulk_id"), row.get("status")),
             callback_data="admin:ops:bulk:%s" % row.get("bulk_id"),
         )])
     if not rows:
@@ -618,10 +618,10 @@ async def show_bulk_detail(q, tg_id, bulk_id):
     for item in items:
         if item.get("scan_id"):
             kb.append([InlineKeyboardButton(
-                "🖥️ %s · %s" % (item.get("scan_id"), str(item.get("target"))[:24]),
+                (_emoji_get('ui.label_260375', '🖥️') + " %s · %s") % (item.get("scan_id"), str(item.get("target"))[:24]),
                 callback_data="admin:ops:detail:%s" % item.get("scan_id"),
             )])
-    kb.append([InlineKeyboardButton("📦 All Bulk Operations", callback_data="admin:ops:bulk")])
+    kb.append([InlineKeyboardButton((_emoji_get('ui.all_bulk_operations_acc8eb', '📦') + " All Bulk Operations"), callback_data="admin:ops:bulk")])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:scans", kb))
 
 
@@ -644,8 +644,8 @@ async def show_workers(q, tg_id):
         if row.get("current_task"):
             lines.append(design.note("  current task: " + str(row.get("current_task"))))
     await _screen(q, "\n".join(lines), feature_section_menu("scans", [
-        ("🛠️ Operation Failures", "admin:ops:failures"),
-        ("↻ Refresh", "admin:ops:workers"),
+        ((_emoji_get('ui.operation_failures_caf787', '🛠️') + " Operation Failures"), "admin:ops:failures"),
+        ((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), "admin:ops:workers"),
     ]))
 
 
@@ -666,6 +666,6 @@ async def show_failures(q, tg_id):
         if row.get("diagnostic"):
             lines.append(design.note("  diagnostic: " + str(row.get("diagnostic"))[:200]))
     await _screen(q, "\n".join(lines), feature_section_menu("scans", [
-        ("📋 All Scans", "admin:ops:list:all:1"),
-        ("↻ Refresh", "admin:ops:failures"),
+        ((_emoji_get('ui.all_scans_1e5a31', '📋') + " All Scans"), "admin:ops:list:all:1"),
+        ((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), "admin:ops:failures"),
     ]))

@@ -12,6 +12,7 @@ inconclusive, never evidence that a name does not exist.
 """
 from __future__ import annotations
 
+from bot.ui.emoji import get as _emoji_get
 import re
 
 from bot.ui import design
@@ -27,11 +28,11 @@ REJECTED = "rejected"
 INCONCLUSIVE = "inconclusive"
 
 CATEGORY_TITLES = {
-    VERIFIED: ("⭐", "Verified Subdomains"),
-    PRIORITY: ("🔥", "Qualified Priority"),
-    LIMITED: ("🟦", "Working — Limited Evidence"),
-    REJECTED: ("❌", "Rejected / Not Working"),
-    INCONCLUSIVE: ("🟠", "Inconclusive"),
+    VERIFIED: ((_emoji_get('ui.glyph_white_medium_star_eaff63', '⭐')), "Verified Subdomains"),
+    PRIORITY: ((_emoji_get('ui.glyph_fire_d8f26c', '🔥')), "Qualified Priority"),
+    LIMITED: ((_emoji_get('ui.glyph_large_blue_square_0da72e', '🟦')), "Working — Limited Evidence"),
+    REJECTED: ((_emoji_get('ui.glyph_cross_mark_dc95ab', '❌')), "Rejected / Not Working"),
+    INCONCLUSIVE: ((_emoji_get('ui.glyph_large_orange_circle_0cb1b6', '🟠')), "Inconclusive"),
 }
 
 CATEGORY_FALLBACK = {
@@ -228,11 +229,11 @@ def candidate_category(candidate):
 
 def category_mark(candidate):
     return {
-        VERIFIED: "⭐",
-        PRIORITY: "🔥",
-        LIMITED: "🟦",
+        VERIFIED: (_emoji_get('ui.glyph_white_medium_star_eaff63', '⭐')),
+        PRIORITY: (_emoji_get('ui.glyph_fire_d8f26c', '🔥')),
+        LIMITED: (_emoji_get('ui.glyph_large_blue_square_0da72e', '🟦')),
         REJECTED: G["failed"],
-        INCONCLUSIVE: "🟠",
+        INCONCLUSIVE: (_emoji_get('ui.glyph_large_orange_circle_0cb1b6', '🟠')),
     }.get(candidate_category(candidate), G["inconclusive"])
 
 
@@ -391,15 +392,15 @@ def dashboard(payload):
         _payload(payload).get("status") == "CANCELLED" or result.get("cancelled")
     )
     counts = _counts(payload)
-    lines.append(design.category("📊", "Discovery Dashboard"))
+    lines.append(design.category((_emoji_get('ui.glyph_bar_chart_f63294', '📊')), "Discovery Dashboard"))
     lines.append(design.field(f"{G['host']} Root domain", domain))
     if job_id:
         lines.append(design.field(f"{G['reference']} Discovery reference", job_id))
     lines.append(design.field("Candidates", counts["candidates"]))
-    lines.append(design.field("⭐ Verified working", counts["verified"]))
-    lines.append(design.field("🔥 Qualified priority", counts["priority"]))
-    lines.append(design.field("🟦 Working — limited evidence", counts["limited"]))
-    lines.append(design.field("🟠 Inconclusive", counts["inconclusive"]))
+    lines.append(design.field((_emoji_get('ui.verified_working_584c8a', '⭐') + " Verified working"), counts["verified"]))
+    lines.append(design.field((_emoji_get('ui.qualified_priority_1c7541', '🔥') + " Qualified priority"), counts["priority"]))
+    lines.append(design.field((_emoji_get('ui.working_limited_evidence_49426d', '🟦') + " Working — limited evidence"), counts["limited"]))
+    lines.append(design.field((_emoji_get('ui.inconclusive_d762da', '🟠') + " Inconclusive"), counts["inconclusive"]))
     lines.append(design.field(f"{G['failed']} Rejected / not working", counts["rejected"]))
     lines.append(design.field(f"{G['candidates']} Priority checks run", counts["priority_checks"]))
     lines.append(design.field(f"{G['warning']} Rejected records", counts["rejected_records"]))
@@ -592,7 +593,7 @@ def candidate_detail(payload, number):
         design.category(G["domain"], "Subdomain Result"),
         design.note(f"TARGET {item.get('host')}"),
         "",
-        design.category("🌐", "Host"),
+        design.category((_emoji_get('ui.glyph_globe_with_meridians_c21061', '🌐')), "Host"),
         design.field("Hostname", item.get("host")),
         design.field(f"{G['location']} Host type", host_type(item, payload)),
         design.field("Status", f"{category_mark(item)} {category_name(item)}"),
@@ -609,12 +610,12 @@ def candidate_detail(payload, number):
             ),
         ),
         "",
-        design.category("🌍", "Network"),
+        design.category((_emoji_get('ui.glyph_earth_globe_europe_africa_757ce7', '🌍')), "Network"),
     ]
     addresses = item.get("addresses") or []
     lines.append(design.field("IP", ", ".join(str(value) for value in addresses) or "No record"))
     if item.get("ptr"):
-        lines.append(design.field("🔄 Reverse DNS", item.get("ptr")))
+        lines.append(design.field((_emoji_get('ui.reverse_dns_e5fe6d', '🔄') + " Reverse DNS"), item.get("ptr")))
     if item.get("provider"):
         lines.append(design.field(f"{G['provider']} Provider", item.get("provider")))
     if item.get("asn"):
@@ -631,7 +632,7 @@ def candidate_detail(payload, number):
     if item.get("error"):
         lines.append(design.field("Resolver result", safe_text(item.get("error")).upper()))
     lines.append("")
-    lines.append(design.category("🌐", "HTTP / HTTPS"))
+    lines.append(design.category((_emoji_get('ui.glyph_globe_with_meridians_c21061', '🌐')), "HTTP / HTTPS"))
     if attempts:
         for attempt in attempts:
             scheme = str(attempt.get("scheme") or "http").upper()
@@ -890,7 +891,7 @@ def network_intelligence_text(payload, section="overview"):
     lines = [
         design.BRAND,
         design.RULE,
-        design.category("🧠", "Network Intelligence"),
+        design.category((_emoji_get('ui.glyph_brain_b06719', '🧠')), "Network Intelligence"),
         design.note(f"TARGET {domain}" + (f" · SESSION {payload.get('job_id')}" if payload.get("job_id") else "")),
         "",
     ]
@@ -1189,22 +1190,22 @@ def full_report(payload):
         "",
     ]
     counts = _counts(payload)
-    lines.append(design.category("🌐", "1. Domain Summary"))
+    lines.append(design.category((_emoji_get('ui.glyph_globe_with_meridians_c21061', '🌐')), "1. Domain Summary"))
     if payload.get("status") == "CANCELLED" or result.get("cancelled"):
         lines.append(design.field(f"{G['cancel']} Discovery state", "CANCELLED · partial evidence"))
     lines.append(design.field("Target", domain))
     lines.append(design.field("Registrable domain", result.get("registrable_domain")))
     lines.append(design.field("Observed at", result.get("observed_at")))
     lines.append(design.field("Candidates", counts["candidates"]))
-    lines.append(design.field("⭐ Verified working", counts["verified"]))
-    lines.append(design.field("🔥 Qualified priority", counts["priority"]))
-    lines.append(design.field("🟦 Working — limited evidence", counts["limited"]))
-    lines.append(design.field("🟠 Inconclusive", counts["inconclusive"]))
-    lines.append(design.field("❌ Rejected / not working", counts["rejected"]))
+    lines.append(design.field((_emoji_get('ui.verified_working_584c8a', '⭐') + " Verified working"), counts["verified"]))
+    lines.append(design.field((_emoji_get('ui.qualified_priority_1c7541', '🔥') + " Qualified priority"), counts["priority"]))
+    lines.append(design.field((_emoji_get('ui.working_limited_evidence_49426d', '🟦') + " Working — limited evidence"), counts["limited"]))
+    lines.append(design.field((_emoji_get('ui.inconclusive_d762da', '🟠') + " Inconclusive"), counts["inconclusive"]))
+    lines.append(design.field((_emoji_get('ui.rejected_not_working_10d260', '❌') + " Rejected / not working"), counts["rejected"]))
     lines.append(design.field("Rejected records", counts["rejected_records"]))
     lines.append("")
 
-    lines.append(design.category("🎯", "2. Source Coverage"))
+    lines.append(design.category((_emoji_get('ui.glyph_direct_hit_ee3533', '🎯')), "2. Source Coverage"))
     for name, count in (result.get("sources") or {}).items():
         lines.append(design.field(name.title(), count))
     lines.append(design.note(
@@ -1212,7 +1213,7 @@ def full_report(payload):
     ))
     lines.append("")
 
-    lines.append(design.category("🎯", "3. Required Priority Checks"))
+    lines.append(design.category((_emoji_get('ui.glyph_direct_hit_ee3533', '🎯')), "3. Required Priority Checks"))
     for item in priority_candidates(payload):
         lines.append(design.bullet(
             f"{category_mark(item)} {item.get('host')} — {candidate_label(item)}"
@@ -1414,7 +1415,7 @@ def full_report(payload):
 
     handoffs = payload.get("handoffs") or []
     if handoffs:
-        lines.append(design.category("🔬", f"{next_section}. Host Scanner Handoffs"))
+        lines.append(design.category((_emoji_get('ui.glyph_microscope_a4b7cd', '🔬')), f"{next_section}. Host Scanner Handoffs"))
         for item in handoffs:
             lines.append(design.bullet(
                 f"{item.get('host')} — host scan {item.get('job_id')} "
@@ -1429,7 +1430,7 @@ def full_report(payload):
 
     special = result.get("special_candidates") or []
     if special:
-        lines.append(design.category("⚠️", f"{next_section}. Investigation Evidence"))
+        lines.append(design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), f"{next_section}. Investigation Evidence"))
         for item in special:
             lines.append(design.bullet(
                 f"{item.get('host')} — {item.get('source') or 'discovery source'}"
@@ -1462,7 +1463,7 @@ def inspection_report(payload, batch, scans):
         f"{G['discovery']} SUBDOMAIN INSPECTION REPORT",
         design.note(f"TARGET {result.get('domain') or payload.get('domain') or '-'}"),
         "",
-        design.category("📊", "Batch Summary"),
+        design.category((_emoji_get('ui.glyph_bar_chart_f63294', '📊')), "Batch Summary"),
         design.field("Discovery session", payload.get("job_id")),
         design.field("Eligible verified hosts", batch.get("eligible")),
         design.field("Batch limit", batch.get("limit") or 20),

@@ -4,9 +4,9 @@ The button opens one short conversation.  The text the user types is sent to
 the administrator exactly as written, together with the sender's Telegram ID
 and username.  The user is told the truth about what happened.
 """
+from bot.ui.emoji import get as _emoji_get
 import logging
 
-from bot.ui.emoji import get as _emoji_get
 from telegram import Update
 from telegram.ext import (
     CallbackQueryHandler,
@@ -168,7 +168,7 @@ async def request_history(request_id):
 async def show_my_requests(q, tg_id, page=1):
     rows, page, pages, total = await list_user_requests(tg_id, page)
     lines = [
-        design.category("📝", "My Requests"), "",
+        design.category((_emoji_get('ui.glyph_memo_edc472', '📝')), "My Requests"), "",
         design.field("Requests", "%d · page %d/%d" % (total, page, pages)),
         design.note("Only your own requests are shown."),
         "",
@@ -190,12 +190,12 @@ async def show_my_requests(q, tg_id, page=1):
         lines.append(design.note("You have not submitted any requests yet."))
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="request:mine:%d" % (page - 1)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="request:mine:%d" % (page - 1)))
     if page < pages:
-        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="request:mine:%d" % (page + 1)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="request:mine:%d" % (page + 1)))
     if nav:
         kb.append(nav)
-    kb.append([InlineKeyboardButton("📝 Send Request", callback_data="request:send")])
+    kb.append([InlineKeyboardButton((_emoji_get('ui.send_request_bf1708', '📝') + " Send Request"), callback_data="request:send")])
     from bot.handlers.callbacks import replace_screen
     await replace_screen(
         q, render("\n".join(lines)),
@@ -217,7 +217,7 @@ async def show_request_detail(q, tg_id, request_id):
         return
     history = await request_history(request_id)
     lines = [
-        design.category("📝", "Request Detail"), "",
+        design.category((_emoji_get('ui.glyph_memo_edc472', '📝')), "Request Detail"), "",
         design.field("Request ID", row.get("request_id")),
         design.field("Category", row.get("category")),
         design.field("Subject", row.get("subject")),
@@ -227,20 +227,20 @@ async def show_request_detail(q, tg_id, request_id):
         design.field("Assigned administrator", row.get("assigned_to") or "-"),
         design.field("Resolution date", str(row.get("resolved_at") or "-")[:19]),
         "",
-        design.category("📄", "Description"),
+        design.category((_emoji_get('ui.glyph_page_facing_up_c898d4', '📄')), "Description"),
         str(row.get("description") or ""),
     ]
     if row.get("response"):
-        lines += ["", design.category("💬", "Administrator Response"), str(row.get("response"))]
+        lines += ["", design.category((_emoji_get('ui.glyph_speech_balloon_eabdd4', '💬')), "Administrator Response"), str(row.get("response"))]
     if history:
-        lines += ["", design.category("🕒", "History")]
+        lines += ["", design.category((_emoji_get('ui.glyph_clock_face_three_oclock_8d8757', '🕒')), "History")]
         for item in history:
             lines.append(design.bullet("%s · %s · %s" % (
                 str(item.get("created_at") or "")[:19], item.get("action"),
                 item.get("detail") or "",
             )))
     await replace_screen(q, render("\n".join(lines)), markup=InlineKeyboardMarkup([
-        [InlineKeyboardButton("⬅️ My Requests", callback_data="request:mine:1")],
+        [InlineKeyboardButton((_emoji_get('ui.my_requests_da972b', '⬅️') + " My Requests"), callback_data="request:mine:1")],
         *list(back_to_user_menu().inline_keyboard),
     ]))
 
@@ -308,7 +308,7 @@ async def start_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
     lines = [
-        design.category("📝", "Send a Request"),
+        design.category((_emoji_get('ui.glyph_memo_edc472', '📝')), "Send a Request"),
         "",
         design.field("Categories", ", ".join(REQUEST_CATEGORIES)),
         design.note("Type your category and message, for example:"),
@@ -321,7 +321,7 @@ async def start_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await q.message.reply_text(
         render("\n".join(lines)), parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("📝 My Requests", callback_data="request:mine:1")],
+            [InlineKeyboardButton((_emoji_get('ui.my_requests_baa40e', '📝') + " My Requests"), callback_data="request:mine:1")],
             *list(back_to_user_menu().inline_keyboard),
         ]),
     )
@@ -332,7 +332,7 @@ async def receive_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     text = (update.message.text or "").strip()[:MAX_REQUEST]
     if not text:
-        await update.message.reply_text("📝 Please type your request as one message.")
+        await update.message.reply_text((_emoji_get('ui.please_type_your_request_as_1bae7c', '📝') + " Please type your request as one message."))
         return ASKING
     category = "GENERAL"
     subject = text[:80]
@@ -355,12 +355,12 @@ async def receive_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if contact["telegram_id"]:
         reply_to = ("@" + contact["username"]) if contact["username"] else f"ID {contact['telegram_id']}"
         body = (
-            "📝 New user request\n"
-            + (f"🗂️ Request ID: {request_id}\n" if request_id else "")
-            + f"📂 Category: {category}\n"
-            f"🆔 Telegram ID: {user.id}\n"
-            f"👤 Username: @{user.username or '-'}\n"
-            f"📩 Reply to: {reply_to}\n\n"
+            (_emoji_get('ui.new_user_request_n_1c9825', '📝') + " New user request\n")
+            + (f"{_emoji_get('ui.request_id_c57e00', '🗂️')} Request ID: {request_id}\n" if request_id else "")
+            + f"{_emoji_get('ui.category_5c2d76', '📂')} Category: {category}\n"
+            f"{_emoji_get('ui.telegram_id_8d2c6e', '🆔')} Telegram ID: {user.id}\n"
+            f"{_emoji_get('ui.username_6aab34', '👤')} Username: @{user.username or '-'}\n"
+            f"{_emoji_get('ui.reply_23899f', '📩')} Reply to: {reply_to}\n\n"
             f"{description}"
         )
         try:
@@ -369,7 +369,7 @@ async def receive_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as e:
             logger.error("request delivery failed: %s", e)
     if sent:
-        title, mark, note = "Request Sent", "✅", "The administrator has your message."
+        title, mark, note = "Request Sent", (_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅')), "The administrator has your message."
         if request_id:
             try:
                 await _add_history(request_id, "sent_to_admin", user.id, "Delivered to administrator.")
@@ -380,7 +380,7 @@ async def receive_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             logger.error("request notification failed")
     else:
-        title, mark, note = "Request Not Sent", "⚠️", "The message did not reach the administrator. Try again later."
+        title, mark, note = "Request Not Sent", (_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "The message did not reach the administrator. Try again later."
         if request_id:
             try:
                 await _add_history(request_id, "delivery_failed", user.id, "Administrator delivery failed.")
@@ -402,7 +402,7 @@ async def receive_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cancel_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "🛑 Request cancelled. Nothing was sent.", reply_markup=back_to_user_menu(),
+        (_emoji_get('ui.request_cancelled_nothing_was_sent_c046e5', '🛑') + " Request cancelled. Nothing was sent."), reply_markup=back_to_user_menu(),
     )
     return ConversationHandler.END
 

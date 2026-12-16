@@ -5,10 +5,10 @@ administrator action is checked server-side for administrator status and the
 invoice permission.  A submitted payment proof stays PENDING until an
 administrator approves it.
 """
+from bot.ui.emoji import get as _emoji_get
 import logging
 from datetime import datetime
 
-from bot.ui.emoji import get as _emoji_get
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
     CallbackQueryHandler,
@@ -58,13 +58,13 @@ def _amt(value):
 
 def status_glyph(status):
     return {
-        inv.DRAFT: "📝",
-        inv.UNPAID: "🟡",
-        inv.PARTIALLY_PAID: "🟠",
-        inv.PAID: "✅",
-        inv.OVERDUE: "🔴",
-        inv.CANCELLED: "🛑",
-    }.get(str(status or "").upper(), "⚪")
+        inv.DRAFT: (_emoji_get('ui.glyph_memo_edc472', '📝')),
+        inv.UNPAID: (_emoji_get('ui.glyph_large_yellow_circle_59425b', '🟡')),
+        inv.PARTIALLY_PAID: (_emoji_get('ui.glyph_large_orange_circle_0cb1b6', '🟠')),
+        inv.PAID: (_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅')),
+        inv.OVERDUE: (_emoji_get('ui.glyph_large_red_circle_78d34f', '🔴')),
+        inv.CANCELLED: (_emoji_get('ui.glyph_octagonal_sign_dfcd6a', '🛑')),
+    }.get(str(status or "").upper(), (_emoji_get('ui.glyph_medium_white_circle_ab075e', '⚪')))
 
 
 def status_label(status):
@@ -102,7 +102,7 @@ async def show_user_invoices(q, tg_id, page=1, history=False):
     rows, page, pages, total = await inv.list_user_invoices(tg_id, page=page)
     title = "Invoice History" if history else "My Invoices"
     lines = [
-        design.category("🧾", title), "",
+        design.category((_emoji_get('ui.glyph_receipt_633592', '🧾')), title), "",
         design.field("Invoices", "%d · page %d/%d" % (total, page, pages)),
         design.note("Only invoices issued to your account are shown."),
         "",
@@ -129,17 +129,17 @@ async def show_user_invoices(q, tg_id, page=1, history=False):
         nav = []
         if page > 1:
             nav.append(InlineKeyboardButton(
-                ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="user:invoices:page:%d" % (page - 1),
+                ("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="user:invoices:page:%d" % (page - 1),
             ))
         if page < pages:
             nav.append(InlineKeyboardButton(
-                ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="user:invoices:page:%d" % (page + 1),
+                ("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="user:invoices:page:%d" % (page + 1),
             ))
         if nav:
             buttons.append(nav)
     buttons.append([
-        InlineKeyboardButton("🧾 My Invoices", callback_data="user:invoices"),
-        InlineKeyboardButton("📜 Invoice History", callback_data="user:invoices:history"),
+        InlineKeyboardButton((_emoji_get('ui.my_invoices_3acb84', '🧾') + " My Invoices"), callback_data="user:invoices"),
+        InlineKeyboardButton((_emoji_get('ui.invoice_history_d76925', '📜') + " Invoice History"), callback_data="user:invoices:history"),
     ])
     buttons.append(nav_row("user:usermenu", include_back=True))
     await _screen(q, "\n".join(lines), InlineKeyboardMarkup(buttons))
@@ -148,16 +148,16 @@ async def show_user_invoices(q, tg_id, page=1, history=False):
 def _user_invoice_markup(invoice):
     invoice_id = invoice.get("invoice_id")
     rows = [[
-        InlineKeyboardButton("📕 PDF", callback_data="invoice:pdf:%s" % invoice_id),
-        InlineKeyboardButton("💳 Payment Info", callback_data="invoice:payinfo:%s" % invoice_id),
+        InlineKeyboardButton((_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data="invoice:pdf:%s" % invoice_id),
+        InlineKeyboardButton((_emoji_get('ui.payment_info_5523dd', '💳') + " Payment Info"), callback_data="invoice:payinfo:%s" % invoice_id),
     ]]
     if (invoice.get("status") not in (inv.CANCELLED, inv.DRAFT)
             and float(invoice.get("balance") or 0) > 0.004):
         rows.append([InlineKeyboardButton(
-            "📤 Submit Payment Proof", callback_data="invoice:proof:%s" % invoice_id,
+            (_emoji_get('ui.submit_payment_proof_abd54b', '📤') + " Submit Payment Proof"), callback_data="invoice:proof:%s" % invoice_id,
         )])
     rows.append([InlineKeyboardButton(
-        "📜 Payment History", callback_data="invoice:payments:%s" % invoice_id,
+        (_emoji_get('ui.payment_history_798936', '📜') + " Payment History"), callback_data="invoice:payments:%s" % invoice_id,
     )])
     rows.append(back_row())
     rows.append([
@@ -180,26 +180,26 @@ async def show_invoice_view(q, invoice, admin=False):
         rows = []
         if status == inv.DRAFT:
             rows.append([InlineKeyboardButton(
-                "✅ Issue Invoice", callback_data="admin:inv:issue:%s" % invoice_id,
+                (_emoji_get('ui.issue_invoice_27e12f', '✅') + " Issue Invoice"), callback_data="admin:inv:issue:%s" % invoice_id,
             )])
         rows.append([
-            InlineKeyboardButton("📕 PDF", callback_data="admin:inv:pdf:%s" % invoice_id),
-            InlineKeyboardButton("📜 Audit Trail", callback_data="admin:inv:audit:%s" % invoice_id),
+            InlineKeyboardButton((_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data="admin:inv:pdf:%s" % invoice_id),
+            InlineKeyboardButton((_emoji_get('ui.audit_trail_a3130e', '📜') + " Audit Trail"), callback_data="admin:inv:audit:%s" % invoice_id),
         ])
         if status != inv.CANCELLED and status != inv.DRAFT:
             rows.append([InlineKeyboardButton(
-                "📤 Send to Customer", callback_data="admin:invx:send:%s" % invoice_id,
+                (_emoji_get('ui.send_customer_f1bd28', '📤') + " Send to Customer"), callback_data="admin:invx:send:%s" % invoice_id,
             )])
         if status != inv.CANCELLED and status != inv.DRAFT and float(invoice.get("balance") or 0) > 0.004:
             rows.append([InlineKeyboardButton(
-                "💳 Record Payment", callback_data="admin:inv:pay:%s" % invoice_id,
+                (_emoji_get('ui.record_payment_2024aa', '💳') + " Record Payment"), callback_data="admin:inv:pay:%s" % invoice_id,
             )])
         if status not in (inv.CANCELLED, inv.PAID):
             rows.append([InlineKeyboardButton(
-                "🛑 Cancel Invoice", callback_data="admin:inv:cancel:%s" % invoice_id,
+                (_emoji_get('ui.cancel_invoice_e23661', '🛑') + " Cancel Invoice"), callback_data="admin:inv:cancel:%s" % invoice_id,
             )])
         rows.append([InlineKeyboardButton(
-            "📋 All Invoices", callback_data="admin:inv:list",
+            (_emoji_get('ui.all_invoices_3fba19', '📋') + " All Invoices"), callback_data="admin:inv:list",
         )])
         rows.extend(back_to_admin_menu().inline_keyboard)
         await _screen(q, "\n".join(lines), InlineKeyboardMarkup(rows))
@@ -214,7 +214,7 @@ async def show_invoice_payinfo(q, invoice):
     )
     configured = str((row or {}).get("value") or "").strip()
     lines = [
-        design.category("💳", "Payment Information"), "",
+        design.category((_emoji_get('ui.glyph_credit_card_43bd53', '💳')), "Payment Information"), "",
         design.field("Invoice", invoice.get("invoice_number") or invoice.get("invoice_id")),
         design.field("Status", status_label(invoice.get("status"))),
         design.field("Amount due", "%s %s" % (
@@ -224,7 +224,7 @@ async def show_invoice_payinfo(q, invoice):
         "",
     ]
     if configured:
-        lines += [design.category("🏦", "Configured Payment Details"), configured, ""]
+        lines += [design.category((_emoji_get('ui.glyph_bank_ff4835', '🏦')), "Configured Payment Details"), configured, ""]
     else:
         lines += [
             design.warning(
@@ -241,11 +241,11 @@ async def show_invoice_payinfo(q, invoice):
     if (invoice.get("status") not in (inv.CANCELLED, inv.DRAFT)
             and float(invoice.get("balance") or 0) > 0.004):
         rows.append([InlineKeyboardButton(
-            "📤 Submit Payment Proof",
+            (_emoji_get('ui.submit_payment_proof_abd54b', '📤') + " Submit Payment Proof"),
             callback_data="invoice:proof:%s" % invoice.get("invoice_id"),
         )])
     rows.append([
-        InlineKeyboardButton("🧾 View Invoice", callback_data="invoice:view:%s" % invoice.get("invoice_id")),
+        InlineKeyboardButton((_emoji_get('ui.view_invoice_daf126', '🧾') + " View Invoice"), callback_data="invoice:view:%s" % invoice.get("invoice_id")),
         InlineKeyboardButton(("%s Back to Submenu" % _emoji_get("navigation.back_submenu", "↩️")), callback_data="user:invoices"),
     ])
     rows.append(back_row())
@@ -258,7 +258,7 @@ async def show_invoice_payinfo(q, invoice):
 
 async def show_invoice_payments(q, invoice):
     lines = [
-        design.category("📜", "Payment History"), "",
+        design.category((_emoji_get('ui.glyph_scroll_ab67c3', '📜')), "Payment History"), "",
         design.field("Invoice", invoice.get("invoice_number") or invoice.get("invoice_id")),
         design.field("Total", "%s %s" % (invoice.get("currency") or "", _amt(invoice.get("total")))),
         design.field("Amount paid", "%s %s" % (invoice.get("currency") or "", _amt(invoice.get("amount_paid")))),
@@ -280,7 +280,7 @@ async def show_invoice_payments(q, invoice):
         )))
     markup = InlineKeyboardMarkup([
         [InlineKeyboardButton(
-            "🧾 View Invoice", callback_data="invoice:view:%s" % invoice.get("invoice_id"),
+            (_emoji_get('ui.view_invoice_daf126', '🧾') + " View Invoice"), callback_data="invoice:view:%s" % invoice.get("invoice_id"),
         )],
         [InlineKeyboardButton(
             ("%s Back to Submenu" % _emoji_get("navigation.back_submenu", "↩️")), callback_data="invoice:view:%s" % invoice.get("invoice_id"),
@@ -317,15 +317,15 @@ async def show_admin_invoices(q):
     ]
     markup = InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("📋 All Invoices", callback_data="admin:inv:list"),
-            InlineKeyboardButton("➕ Create Invoice", callback_data="admin:inv:new"),
+            InlineKeyboardButton((_emoji_get('ui.all_invoices_3fba19', '📋') + " All Invoices"), callback_data="admin:inv:list"),
+            InlineKeyboardButton((_emoji_get('ui.create_invoice_11129c', '➕') + " Create Invoice"), callback_data="admin:inv:new"),
         ],
         [
             InlineKeyboardButton(
-                "💳 Payment Proofs (%d)" % summary["pending_proofs"],
+                (_emoji_get('ui.payment_proofs_3e7d62', '💳') + " Payment Proofs (%d)") % summary["pending_proofs"],
                 callback_data="admin:inv:proofs",
             ),
-            InlineKeyboardButton("👥 Customers", callback_data="admin:inv:new"),
+            InlineKeyboardButton((_emoji_get('ui.customers_ec05b2', '👥') + " Customers"), callback_data="admin:inv:new"),
         ],
     ] + list(back_to_admin_menu().inline_keyboard))
     await _screen(q, "\n".join(lines), markup)
@@ -364,17 +364,17 @@ async def show_admin_invoice_list(q, page=1):
         nav = []
         if page > 1:
             nav.append(InlineKeyboardButton(
-                ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:inv:list:page:%d" % (page - 1),
+                ("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:inv:list:page:%d" % (page - 1),
             ))
         if page < pages:
             nav.append(InlineKeyboardButton(
-                ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:inv:list:page:%d" % (page + 1),
+                ("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:inv:list:page:%d" % (page + 1),
             ))
         if nav:
             buttons.append(nav)
     buttons.append([
-        InlineKeyboardButton("➕ Create Invoice", callback_data="admin:inv:new"),
-        InlineKeyboardButton("🧾 Invoice Management", callback_data="admin:invoices"),
+        InlineKeyboardButton((_emoji_get('ui.create_invoice_11129c', '➕') + " Create Invoice"), callback_data="admin:inv:new"),
+        InlineKeyboardButton((_emoji_get('ui.invoice_management_189b49', '🧾') + " Invoice Management"), callback_data="admin:invoices"),
     ])
     buttons.extend(back_to_admin_menu().inline_keyboard)
     await _screen(q, "\n".join(lines), InlineKeyboardMarkup(buttons))
@@ -409,11 +409,11 @@ async def show_admin_customer_picker(q, page=1, per_page=10):
         username = str(row.get("username") or "").strip().lstrip("@")
         name = str(row.get("display_name") or "").strip()
         label = ("@" + username) if username else (name or "ID %s" % row.get("telegram_id"))
-        lines.append(design.bullet("👤 %s · %s · %s" % (
+        lines.append(design.bullet((_emoji_get('ui.label_99d467', '👤') + " %s · %s · %s") % (
             label, row.get("telegram_id"), row.get("state"),
         )))
         buttons.append([InlineKeyboardButton(
-            "👤 %s · %s" % (label[:28], row.get("telegram_id")),
+            (_emoji_get('ui.label_3ac90a', '👤') + " %s · %s") % (label[:28], row.get("telegram_id")),
             callback_data="admin:inv:newfor:%s" % row.get("telegram_id"),
         )])
     if not rows:
@@ -422,11 +422,11 @@ async def show_admin_customer_picker(q, page=1, per_page=10):
         nav = []
         if page > 1:
             nav.append(InlineKeyboardButton(
-                ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:inv:new:page:%d" % (page - 1),
+                ("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="admin:inv:new:page:%d" % (page - 1),
             ))
         if page < pages:
             nav.append(InlineKeyboardButton(
-                ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:inv:new:page:%d" % (page + 1),
+                ("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="admin:inv:new:page:%d" % (page + 1),
             ))
         if nav:
             buttons.append(nav)
@@ -447,7 +447,7 @@ async def show_admin_proofs(q):
     ]
     buttons = []
     for row in rows:
-        lines.append(design.bullet("📤 %s · invoice %s · customer %s · %s %s" % (
+        lines.append(design.bullet((_emoji_get('ui.invoice_customer_1fa032', '📤') + " %s · invoice %s · customer %s · %s %s") % (
             row.get("payment_id"), row.get("invoice_number") or row.get("invoice_id"),
             row.get("customer_telegram_id"), row.get("currency") or "",
             _amt(row.get("amount")),
@@ -462,18 +462,18 @@ async def show_admin_proofs(q):
             )[:160]))
         buttons.append([
             InlineKeyboardButton(
-                "✅ Approve %s" % row.get("payment_id"),
+                (_emoji_get('status.approved', '✅') + " Approve %s") % row.get("payment_id"),
                 callback_data="admin:inv:proof:approve:%s" % row.get("payment_id"),
             ),
             InlineKeyboardButton(
-                "❌ Reject %s" % row.get("payment_id"),
+                (_emoji_get('ui.reject_9ca17c', '❌') + " Reject %s") % row.get("payment_id"),
                 callback_data="admin:inv:proof:reject:%s" % row.get("payment_id"),
             ),
         ])
     if not rows:
         lines.append(design.note("No payment proofs are awaiting review."))
     buttons.append([InlineKeyboardButton(
-        "🧾 Invoice Management", callback_data="admin:invoices",
+        (_emoji_get('ui.invoice_management_189b49', '🧾') + " Invoice Management"), callback_data="admin:invoices",
     )])
     buttons.extend(back_to_admin_menu().inline_keyboard)
     await _screen(q, "\n".join(lines), InlineKeyboardMarkup(buttons))
@@ -494,7 +494,7 @@ async def show_admin_invoice_audit(q, invoice):
     if not events:
         lines.append(design.note("No audit events recorded."))
     for event in events:
-        lines.append(design.bullet("🗂️ %s · actor %s · %s" % (
+        lines.append(design.bullet((_emoji_get('ui.actor_bad669', '🗂️') + " %s · actor %s · %s") % (
             event.get("event_type"), event.get("actor_telegram_id") or "-",
             str(event.get("created_at") or "")[:19],
         )))
@@ -502,7 +502,7 @@ async def show_admin_invoice_audit(q, invoice):
             lines.append(design.note("  " + str(event.get("detail"))[:240]))
     buttons = InlineKeyboardMarkup([
         [InlineKeyboardButton(
-            "🧾 View Invoice", callback_data="admin:inv:view:%s" % invoice.get("invoice_id"),
+            (_emoji_get('ui.view_invoice_daf126', '🧾') + " View Invoice"), callback_data="admin:inv:view:%s" % invoice.get("invoice_id"),
         )],
         *[list(row) for row in back_to_admin_menu().inline_keyboard],
     ])
@@ -513,7 +513,7 @@ async def show_admin_invoice_audit(q, invoice):
 
 def _cancel_markup(callback="admin:inv:cancelinput"):
     return InlineKeyboardMarkup([[
-        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data=callback),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data=callback),
     ]])
 
 
@@ -541,7 +541,7 @@ async def _create_entry(update, context):
     )
     if not customer:
         await _message(update, "\n".join([
-            design.category("⛔", "Customer Not Found"), "",
+            design.category((_emoji_get('ui.glyph_no_entry_78b2b3', '⛔')), "Customer Not Found"), "",
             design.warning("No registered customer with that Telegram ID."),
         ]), back_to_admin_menu())
         return ConversationHandler.END
@@ -551,7 +551,7 @@ async def _create_entry(update, context):
     }
     label = ("@" + str(customer.get("username")).lstrip("@")) if customer.get("username") else str(customer_id)
     await _message(update, "\n".join([
-        design.category("➕", "Create Invoice · Line Items"), "",
+        design.category((_emoji_get('ui.glyph_heavy_plus_sign_e2a5b9', '➕')), "Create Invoice · Line Items"), "",
         design.field("Customer", "%s (ID %s)" % (label, customer_id)),
         design.field("Format", "description | quantity | unit price"),
         design.note("Send one line per item. Example: Host scan report | 1 | 50"),
@@ -607,13 +607,13 @@ async def _receive_items(update, context):
         state["items"] = _parse_items(update.message.text)
     except inv.InvoiceError as e:
         await _message(update, "\n".join([
-            design.category("⚠️", "Invalid Line Items"), "",
+            design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "Invalid Line Items"), "",
             design.warning(str(e)),
             design.note("Send the lines again or /cancel."),
         ]), _cancel_markup())
         return WAIT_ITEMS
     await _message(update, "\n".join([
-        design.category("🏷️", "Invoice · Discount"), "",
+        design.category((_emoji_get('ui.glyph_label_29f3d9', '🏷️')), "Invoice · Discount"), "",
         design.field("Line items", len(state["items"])),
         design.note("Send a discount such as 0, 10% or 500. Send 0 for no discount."),
     ]), _cancel_markup())
@@ -630,14 +630,14 @@ async def _receive_discount(update, context):
         inv.calculate_totals(state["items"], dtype, value, 0)
     except (ValueError, inv.InvoiceError) as e:
         await _message(update, "\n".join([
-            design.category("⚠️", "Invalid Discount"), "",
+            design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "Invalid Discount"), "",
             design.warning(str(e) if str(e) else "Enter 0, 10% or 500."),
         ]), _cancel_markup())
         return WAIT_DISCOUNT
     state["discount_type"] = dtype
     state["discount_value"] = value
     await _message(update, "\n".join([
-        design.category("🧮", "Invoice · Tax"), "",
+        design.category((_emoji_get('ui.glyph_abacus_f11312', '🧮')), "Invoice · Tax"), "",
         design.note("Send the tax rate as a percent, for example 16 or 0."),
     ]), _cancel_markup())
     return WAIT_TAX
@@ -653,13 +653,13 @@ async def _receive_tax(update, context):
             raise ValueError
     except ValueError:
         await _message(update, "\n".join([
-            design.category("⚠️", "Invalid Tax Rate"), "",
+            design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "Invalid Tax Rate"), "",
             design.warning("Enter a tax percent between 0 and 100."),
         ]), _cancel_markup())
         return WAIT_TAX
     state["tax_rate"] = tax
     await _message(update, "\n".join([
-        design.category("💱", "Invoice · Currency"), "",
+        design.category((_emoji_get('ui.glyph_currency_exchange_48b2ae', '💱')), "Invoice · Currency"), "",
         design.note("Send the currency code, for example USD or KES."),
     ]), _cancel_markup())
     return WAIT_CURRENCY
@@ -672,13 +672,13 @@ async def _receive_currency(update, context):
     code = str(update.message.text or "").strip().upper()
     if not code.isalpha() or not (3 <= len(code) <= 6):
         await _message(update, "\n".join([
-            design.category("⚠️", "Invalid Currency"), "",
+            design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "Invalid Currency"), "",
             design.warning("Enter a short alphabetic currency code, such as USD."),
         ]), _cancel_markup())
         return WAIT_CURRENCY
     state["currency"] = code
     await _message(update, "\n".join([
-        design.category("📅", "Invoice · Issue Date"), "",
+        design.category((_emoji_get('ui.glyph_calendar_200ef7', '📅')), "Invoice · Issue Date"), "",
         design.note("Send the issue date as YYYY-MM-DD."),
     ]), _cancel_markup())
     return WAIT_ISSUE_DATE
@@ -699,13 +699,13 @@ async def _receive_issue_date(update, context):
     value = _valid_date(update.message.text)
     if not value:
         await _message(update, "\n".join([
-            design.category("⚠️", "Invalid Date"), "",
+            design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "Invalid Date"), "",
             design.warning("Use the format YYYY-MM-DD."),
         ]), _cancel_markup())
         return WAIT_ISSUE_DATE
     state["issue_date"] = value
     await _message(update, "\n".join([
-        design.category("📅", "Invoice · Due Date"), "",
+        design.category((_emoji_get('ui.glyph_calendar_200ef7', '📅')), "Invoice · Due Date"), "",
         design.note("Send the due date as YYYY-MM-DD."),
     ]), _cancel_markup())
     return WAIT_DUE_DATE
@@ -718,7 +718,7 @@ async def _receive_due_date(update, context):
     value = _valid_date(update.message.text)
     if not value:
         await _message(update, "\n".join([
-            design.category("⚠️", "Invalid Date"), "",
+            design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "Invalid Date"), "",
             design.warning("Use the format YYYY-MM-DD."),
         ]), _cancel_markup())
         return WAIT_DUE_DATE
@@ -732,27 +732,27 @@ async def _receive_due_date(update, context):
         )
     except inv.InvoiceError as e:
         await _message(update, "\n".join([
-            design.category("⚠️", "Invoice Not Created"), "",
+            design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "Invoice Not Created"), "",
             design.warning(str(e)),
         ]), _cancel_markup())
         return WAIT_DUE_DATE
     context.user_data.pop(CREATE_KEY, None)
     lines = [
-        design.category("📝", "Draft Invoice Preview"), "",
+        design.category((_emoji_get('ui.glyph_memo_edc472', '📝')), "Draft Invoice Preview"), "",
         inv.invoice_text(invoice),
         "",
         design.note("Issue the invoice to assign its unique number and notify the customer."),
     ]
     markup = InlineKeyboardMarkup([
         [InlineKeyboardButton(
-            "✅ Issue Invoice", callback_data="admin:inv:issue:%s" % invoice["invoice_id"],
+            (_emoji_get('ui.issue_invoice_27e12f', '✅') + " Issue Invoice"), callback_data="admin:inv:issue:%s" % invoice["invoice_id"],
         )],
         [
             InlineKeyboardButton(
-                "📕 PDF Preview", callback_data="admin:inv:pdf:%s" % invoice["invoice_id"],
+                (_emoji_get('ui.pdf_preview_3e8e9b', '📕') + " PDF Preview"), callback_data="admin:inv:pdf:%s" % invoice["invoice_id"],
             ),
             InlineKeyboardButton(
-                "🧾 View Draft", callback_data="admin:inv:view:%s" % invoice["invoice_id"],
+                (_emoji_get('ui.view_draft_9fc426', '🧾') + " View Draft"), callback_data="admin:inv:view:%s" % invoice["invoice_id"],
             ),
         ],
         *[list(row) for row in back_to_admin_menu().inline_keyboard],
@@ -778,13 +778,13 @@ async def _pay_entry(update, context):
     invoice = await inv.load_invoice(invoice_id)
     if not invoice:
         await _message(update, "\n".join([
-            design.category("⛔", "Invoice Not Found"), "",
+            design.category((_emoji_get('ui.glyph_no_entry_78b2b3', '⛔')), "Invoice Not Found"), "",
             design.warning("No invoice has that reference."),
         ]), back_to_admin_menu())
         return ConversationHandler.END
     context.user_data[PAY_KEY] = invoice_id
     await _message(update, "\n".join([
-        design.category("💳", "Record Payment"), "",
+        design.category((_emoji_get('ui.glyph_credit_card_43bd53', '💳')), "Record Payment"), "",
         design.field("Invoice", invoice.get("invoice_number") or invoice_id),
         design.field("Outstanding balance", "%s %s" % (
             invoice.get("currency") or "", _amt(invoice.get("balance")),
@@ -803,7 +803,7 @@ async def _receive_payment(update, context):
     parts = [part.strip() for part in str(update.message.text or "").split("|")]
     if not parts or not parts[0]:
         await _message(update, "\n".join([
-            design.category("⚠️", "Invalid Payment"), "",
+            design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "Invalid Payment"), "",
             design.warning("Send: amount | method | reference"),
         ]), _cancel_markup())
         return WAIT_PAYMENT
@@ -818,14 +818,14 @@ async def _receive_payment(update, context):
         )
     except inv.InvoiceError as e:
         await _message(update, "\n".join([
-            design.category("⚠️", "Payment Not Recorded"), "",
+            design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "Payment Not Recorded"), "",
             design.warning(str(e)),
             design.note("Send the payment again or /cancel."),
         ]), _cancel_markup())
         return WAIT_PAYMENT
     context.user_data.pop(PAY_KEY, None)
     await _message(update, "\n".join([
-        design.category("✅", "Payment Recorded"), "",
+        design.category((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅')), "Payment Recorded"), "",
         design.field("Invoice", invoice.get("invoice_number") or invoice_id),
         design.field("Status", status_label(invoice.get("status"))),
         design.field("Amount paid", "%s %s" % (
@@ -836,7 +836,7 @@ async def _receive_payment(update, context):
         )),
     ]), InlineKeyboardMarkup([
         [InlineKeyboardButton(
-            "🧾 View Invoice", callback_data="admin:inv:view:%s" % invoice_id,
+            (_emoji_get('ui.view_invoice_daf126', '🧾') + " View Invoice"), callback_data="admin:inv:view:%s" % invoice_id,
         )],
         *[list(row) for row in back_to_admin_menu().inline_keyboard],
     ]))
@@ -849,7 +849,7 @@ async def _cancel_input(update, context):
     context.user_data.pop(PAY_KEY, None)
     context.user_data.pop(PROOF_KEY, None)
     text = "\n".join([
-        design.category("🛑", "Invoice Action Cancelled"), "",
+        design.category((_emoji_get('ui.glyph_octagonal_sign_dfcd6a', '🛑')), "Invoice Action Cancelled"), "",
         design.note("Nothing was saved."),
     ])
     if q is not None:
@@ -898,20 +898,20 @@ async def _proof_entry(update, context):
     invoice = await inv.get_invoice_for_user(invoice_id, tg_id)
     if not invoice:
         await _screen(q, "\n".join([
-            design.category("⛔", "Invoice Not Available"), "",
+            design.category((_emoji_get('ui.glyph_no_entry_78b2b3', '⛔')), "Invoice Not Available"), "",
             design.warning("That invoice does not belong to this account."),
         ]), _user_nav("user:invoices"))
         return ConversationHandler.END
     if (str(invoice.get("status") or "").upper() in (inv.CANCELLED, inv.DRAFT)
             or float(invoice.get("balance") or 0) <= 0.004):
         await _screen(q, "\n".join([
-            design.category("⚠️", "Payment Proof Not Applicable"), "",
+            design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "Payment Proof Not Applicable"), "",
             design.warning("This invoice is not open for payment."),
         ]), _user_invoice_markup(invoice))
         return ConversationHandler.END
     context.user_data[PROOF_KEY] = {"invoice_id": invoice_id, "user_id": tg_id}
     await _screen(q, "\n".join([
-        design.category("📤", "Submit Payment Proof · Amount"), "",
+        design.category((_emoji_get('ui.glyph_outbox_tray_c96c4f', '📤')), "Submit Payment Proof · Amount"), "",
         design.field("Invoice", invoice.get("invoice_number") or invoice_id),
         design.field("Outstanding balance", "%s %s" % (
             invoice.get("currency") or "", _amt(invoice.get("balance")),
@@ -919,7 +919,7 @@ async def _proof_entry(update, context):
         design.note("Send the amount you paid as your next message."),
         design.note("Send /cancel to stop."),
     ]), InlineKeyboardMarkup([[
-        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="invoice:proof:cancel"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="invoice:proof:cancel"),
     ]]))
     return WAIT_PROOF_AMOUNT
 
@@ -936,20 +936,20 @@ async def _receive_proof_amount(update, context):
         inv._check_payable(invoice, amount)
     except (ValueError, inv.InvoiceError) as e:
         await _message(update, "\n".join([
-            design.category("⚠️", "Invalid Amount"), "",
+            design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "Invalid Amount"), "",
             design.warning(str(e) if str(e) else "Enter a valid amount."),
         ]), InlineKeyboardMarkup([[
-            InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="invoice:proof:cancel"),
+            InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="invoice:proof:cancel"),
         ]]))
         return WAIT_PROOF_AMOUNT
     state["amount"] = amount
     await _message(update, "\n".join([
-        design.category("📎", "Submit Payment Proof · Evidence"), "",
+        design.category((_emoji_get('ui.glyph_paperclip_99ccc3', '📎')), "Submit Payment Proof · Evidence"), "",
         design.field("Amount", _amt(amount)),
         design.note("Send a transaction reference or note, or send a photo/document of the proof."),
         design.note("Send /skip to submit without evidence. Send /cancel to stop."),
     ]), InlineKeyboardMarkup([[
-        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="invoice:proof:cancel"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="invoice:proof:cancel"),
     ]]))
     return WAIT_PROOF_EVIDENCE
 
@@ -967,14 +967,14 @@ async def _finish_proof(update, context, reference=None, note=None,
         )
     except inv.InvoiceError as e:
         await _message(update, "\n".join([
-            design.category("⚠️", "Payment Proof Not Submitted"), "",
+            design.category((_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')), "Payment Proof Not Submitted"), "",
             design.warning(str(e)),
         ]), _user_nav("user:invoices"))
         context.user_data.pop(PROOF_KEY, None)
         return ConversationHandler.END
     context.user_data.pop(PROOF_KEY, None)
     await _message(update, "\n".join([
-        design.category("📤", "Payment Proof Submitted"), "",
+        design.category((_emoji_get('ui.glyph_outbox_tray_c96c4f', '📤')), "Payment Proof Submitted"), "",
         design.field("Invoice", invoice.get("invoice_number") or invoice.get("invoice_id")),
         design.field("Amount submitted", _amt(state["amount"])),
         design.field("Status", "Pending administrator review"),
@@ -983,7 +983,7 @@ async def _finish_proof(update, context, reference=None, note=None,
         design.note("An administrator must verify the payment proof."),
     ]), InlineKeyboardMarkup([
         [InlineKeyboardButton(
-            "🧾 View Invoice", callback_data="invoice:view:%s" % invoice.get("invoice_id"),
+            (_emoji_get('ui.view_invoice_daf126', '🧾') + " View Invoice"), callback_data="invoice:view:%s" % invoice.get("invoice_id"),
         )],
         [
             InlineKeyboardButton(("%s Back" % _emoji_get("navigation.back", "↩️")), callback_data="invoice:view:%s" % invoice.get("invoice_id")),
@@ -1022,7 +1022,7 @@ async def _receive_proof_evidence(update, context):
             proof_file_id=getattr(photo, "file_id", None),
         )
     await _message(update, "\n".join([
-        design.category("📎", "Submit Payment Proof · Evidence"), "",
+        design.category((_emoji_get('ui.glyph_paperclip_99ccc3', '📎')), "Submit Payment Proof · Evidence"), "",
         design.warning("Send a text reference, photo or document."),
     ]))
     return WAIT_PROOF_EVIDENCE
@@ -1036,7 +1036,7 @@ async def _cancel_proof(update, context):
     state = context.user_data.pop(PROOF_KEY, None)
     q = getattr(update, "callback_query", None)
     text = "\n".join([
-        design.category("🛑", "Payment Proof Cancelled"), "",
+        design.category((_emoji_get('ui.glyph_octagonal_sign_dfcd6a', '🛑')), "Payment Proof Cancelled"), "",
         design.note("Nothing was submitted."),
     ])
     if q is not None:
@@ -1156,7 +1156,7 @@ async def handle_invoice_callback(q, context, tg_id, data):
 
     # --- Administrator actions ---
     if not await is_admin(tg_id):
-        await _admin_denied(q, "🔒 This section is available to administrators only.")
+        await _admin_denied(q, (_emoji_get('ui.this_section_available_administrators_only_8a123e', '🔒') + " This section is available to administrators only."))
         return
     if not await has_permission(tg_id, INVOICE_PERMISSION):
         await _admin_denied(q)
@@ -1287,7 +1287,7 @@ async def handle_invoice_callback(q, context, tg_id, data):
             )],
             markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton(
-                    "🧾 View Invoice", callback_data="admin:inv:view:%s" % invoice_id,
+                    (_emoji_get('ui.view_invoice_daf126', '🧾') + " View Invoice"), callback_data="admin:inv:view:%s" % invoice_id,
                 )],
                 *[list(row) for row in back_to_admin_menu().inline_keyboard],
             ]),
@@ -1306,7 +1306,7 @@ async def set_payment_info_command(update: Update, context: ContextTypes.DEFAULT
     tg_id = update.effective_user.id
     if not await is_admin(tg_id):
         await update.effective_message.reply_text(
-            "⛔ ADMINISTRATORS ONLY — You are not authorized to access this panel.",
+            (_emoji_get('security.denied', '⛔') + " ADMINISTRATORS ONLY — You are not authorized to access this panel."),
         )
         return
     text = " ".join(context.args or []).strip()
@@ -1332,5 +1332,5 @@ async def set_payment_info_command(update: Update, context: ContextTypes.DEFAULT
             "updated_at": now_iso(),
         })
     await update.effective_message.reply_text(
-        "✅ Payment instructions saved from the administrator's input.",
+        (_emoji_get('ui.payment_instructions_saved_administrator_s_2fcb50', '✅') + " Payment instructions saved from the administrator's input."),
     )

@@ -3,6 +3,7 @@
 The centre is one page: a heading, one line per category with its unread count,
 then the newest events of the category the reader opened.
 """
+from bot.ui.emoji import get as _emoji_get
 from bot.ui import design
 from notifications import centre
 
@@ -67,7 +68,7 @@ def category_buttons(prefix="notif", with_nav=False):
             "%s %s" % (glyph, centre.category_title(category)),
             callback_data="%s:%s" % (prefix, category),
         )])
-    rows.append([InlineKeyboardButton("🔔 All Notifications", callback_data="%s:MENU" % prefix)])
+    rows.append([InlineKeyboardButton((_emoji_get('notifications.center', '🔔') + " All Notifications"), callback_data="%s:MENU" % prefix)])
     if with_nav:
         from bot.keyboards.user_kb import nav_row
         rows.append(nav_row("user:usermenu", include_back=True))
