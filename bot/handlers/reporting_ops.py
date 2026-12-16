@@ -23,6 +23,12 @@ logger = logging.getLogger(__name__)
 RANGES = {"all": ("All time", None), "today": ("Today", 1),
           "7d": ("Last 7 days", 7), "30d": ("Last 30 days", 30)}
 
+TEMPLATE_SECTION_CHOICES = [
+    ("overview", "Overview"), ("dns", "DNS"), ("ip", "IP & Hosting"),
+    ("http", "HTTP / HTTPS"), ("tls", "TLS"), ("ports", "Ports"),
+    ("security", "Security"), ("evidence", "Evidence"),
+]
+
 DEFAULT_TEMPLATE = {
     "title": "DEIZZEN HOSTINTEL Report",
     "branding": True,
@@ -106,6 +112,7 @@ async def metrics(range_key="all"):
 
 
 async def dashboard(q, tg_id, range_key="all"):
+    from bot.ui.emoji import get as emoji_get
     if str(range_key or "").startswith("range:"):
         range_key = range_key.split(":", 1)[1]
     if range_key not in RANGES:
@@ -134,16 +141,16 @@ async def dashboard(q, tg_id, range_key="all"):
         design.note("Every value is calculated from stored database records."),
     ]
     markup = feature_section_menu("reports", [
-        ("📊 Analytics Dashboard", "admin:rep:analytics:%s" % range_key),
-        ("🔢 Scan Statistics", "admin:rep:scans:%s" % range_key),
-        ("👥 User Activity Analytics", "admin:rep:users:%s" % range_key),
-        ("🛰️ Source & Discovery Analytics", "admin:rep:sources:%s" % range_key),
-        ("🗄️ Report Archive", "admin:rep:archive:1"),
-        ("📄 Report Generation", "admin:rep:generate"),
-        ("🖼️ Image & Visual Evidence", "admin:rep:evidence:1"),
-        ("📋 Report Templates", "admin:rep:templates"),
-        ("📤 Export Management", "admin:rep:exports:1"),
-        ("🗓️ Scheduled Reports", "admin:rep:schedules"),
+        ("%s Analytics Dashboard" % emoji_get("reports.analytics", "📊"), "admin:rep:analytics:%s" % range_key),
+        ("%s Scan Statistics" % emoji_get("reports.scans", "🔢"), "admin:rep:scans:%s" % range_key),
+        ("%s User Activity Analytics" % emoji_get("reports.users", "👥"), "admin:rep:users:%s" % range_key),
+        ("%s Source & Discovery Analytics" % emoji_get("reports.sources", "🛰️"), "admin:rep:sources:%s" % range_key),
+        ("%s Report Archive" % emoji_get("reports.archive", "🗄️"), "admin:rep:archive:1"),
+        ("%s Report Generation" % emoji_get("reports.generate", "📄"), "admin:rep:generate"),
+        ("%s Image & Visual Evidence" % emoji_get("reports.evidence", "🖼️"), "admin:rep:evidence:1"),
+        ("%s Report Templates" % emoji_get("reports.templates", "📋"), "admin:rep:templates"),
+        ("%s Export Management" % emoji_get("reports.exports", "📤"), "admin:rep:exports:1"),
+        ("%s Scheduled Reports" % emoji_get("reports.schedules", "🗓️"), "admin:rep:schedules"),
     ])
     range_row = [
         InlineKeyboardButton(
@@ -422,42 +429,432 @@ async def report_archive(q, tg_id, page=1):
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
 
-async def show_generation(q, tg_id):
-    db = await get_db()
-    scans = await db.fetchall(
-        "SELECT job_id, scan_type, target, created_at FROM scan_jobs "
-        "WHERE status IN ('COMPLETED','SUCCESS','PARTIAL') ORDER BY id DESC LIMIT 8"
-    )
-    images = await db.fetchall(
-        "SELECT image_scan_id, filename, created_at FROM image_scans "
-        "WHERE status IN ('COMPLETED','PARTIAL') ORDER BY id DESC LIMIT 4"
-    )
+_wizard_states = {}
+
+
+def _wizard_state(ud, tg_id):
+    if isinstance(ud, dict):
+        return ud.setdefault("report_wizard", {})
+    return _wizard_states.setdefault(tg_id, {})
+
+
+async def show_generation(q, tg_id, ud=None):
+    """Start the guided report workflow at Step 1 (Report type)."""
+    state = _wizard_state(ud, tg_id)
+    state.clear()
+    await _wizard_type_screen(q, tg_id, state)
+
+
+async def _wizard_type_screen(q, tg_id, state, note=None):
+    from reports.generation import REPORT_TYPES
     lines = [
         design.admin_signature("Report Generation")[0], design.ADMIN_RULE,
         design.display("REPORT GENERATION"), "",
-        design.note("Choose a stored scan and an export format. Branding, scan references, timestamps and contact details come from the report template."),
-        design.note("Supported formats: PDF, TXT, CSV and genuine XLSX."),
-        "",
+        design.note("Guided report workflow · Step 1 of 7 — choose the report type."),
+        design.note("Only report types with real stored data are offered."),
     ]
+    if note:
+        lines.append(design.warning(note))
     kb = []
-    for row in scans:
-        lines.append(design.bullet("%s · %s · %s" % (row["job_id"], row["scan_type"], row["target"])))
-        kb.append([
-            InlineKeyboardButton("📕 PDF", callback_data="admin:rep:gen:pdf:%s" % row["job_id"]),
-            InlineKeyboardButton("📝 TXT", callback_data="admin:rep:gen:txt:%s" % row["job_id"]),
-            InlineKeyboardButton("📊 CSV", callback_data="admin:rep:gen:csv:%s" % row["job_id"]),
-            InlineKeyboardButton("📗 XLSX", callback_data="admin:rep:gen:xlsx:%s" % row["job_id"]),
-        ])
-    for row in images:
-        lines.append(design.bullet("%s · Image · %s" % (row["image_scan_id"], row["filename"])))
-        kb.append([
-            InlineKeyboardButton("📕 PDF", callback_data="admin:rep:genimg:pdf:%s" % row["image_scan_id"]),
-            InlineKeyboardButton("📗 XLSX", callback_data="admin:rep:genimg:xlsx:%s" % row["image_scan_id"]),
-        ])
-    if not scans and not images:
-        lines.append(design.note("No completed scans are available to generate a report."))
-    kb.append([InlineKeyboardButton("🗄️ Report Archive", callback_data="admin:rep:archive:1")])
+    order = ["HOST_SCAN", "IMAGE_SCAN", "DISCOVERY", "WS_TEST", "SNI_SCAN", "PORT_SCAN", "CONSOLIDATED"]
+    for key in order:
+        info = REPORT_TYPES[key]
+        lines.append(design.bullet("%s — %s" % (info["label"], ", ".join(label for _k, label in info["sections"][:4]))))
+        kb.append([InlineKeyboardButton(
+            info["label"], callback_data="admin:rep:wizard:type:%s" % key,
+        )])
+    kb.append([InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:home:all")])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
+
+
+async def _wizard_scope_options(report_type):
+    from reports.generation import _completed_scans, _completed_images, _plain_host
+    options = [("All available data", "all"),
+               ("Today", "range:today"), ("Last 7 days", "range:7d"),
+               ("Last 30 days", "range:30d")]
+    if report_type == "IMAGE_SCAN":
+        rows = await _completed_images()
+        for row in rows[:5]:
+            options.append(("Image %s · %s" % (row.get("image_scan_id"), str(row.get("filename") or "")[:28]),
+                            "image:%s" % row.get("image_scan_id")))
+        return options
+    rows = await _completed_scans(report_type)
+    for row in rows[:5]:
+        options.append(("Scan %s · %s" % (row.get("job_id"), str(row.get("target") or "")[:28]),
+                        "scan:%s" % row.get("job_id")))
+    seen_hosts, seen_users = set(), set()
+    for row in rows[:60]:
+        host = _plain_host(row.get("target"))
+        if host and host not in seen_hosts and len(seen_hosts) < 4:
+            seen_hosts.add(host)
+            options.append(("Source %s" % host[:36], "source:%s" % host))
+    for row in rows[:80]:
+        uid = row.get("user_telegram_id")
+        if uid and uid not in seen_users and len(seen_users) < 4:
+            seen_users.add(uid)
+            options.append(("User %s" % uid, "user:%s" % uid))
+    return options
+
+
+async def _wizard_scope_screen(q, tg_id, state, note=None):
+    from reports.generation import REPORT_TYPES
+    report_type = state.get("report_type")
+    if report_type not in REPORT_TYPES:
+        return await _wizard_type_screen(q, tg_id, state, "Choose a report type first.")
+    options = await _wizard_scope_options(report_type)
+    state["scope_options"] = options
+    lines = [
+        design.admin_signature("Report Generation")[0], design.ADMIN_RULE,
+        design.display("REPORT SCOPE"), "",
+        design.note("Guided report workflow · Step 2 of 7 — choose the report scope."),
+        design.field("Report type", REPORT_TYPES[report_type]["label"]),
+    ]
+    if note:
+        lines.append(design.warning(note))
+    kb = []
+    for index, (label, value) in enumerate(options):
+        lines.append(design.bullet(label))
+        kb.append([InlineKeyboardButton(label[:60], callback_data="admin:rep:wizard:scope:%d" % index)])
+    kb.append([
+        InlineKeyboardButton("↩️ Back", callback_data="admin:rep:wizard:back:type"),
+        InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:wizard:cancel"),
+    ])
+    await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
+
+
+def _wizard_selected_sections(state):
+    from reports.generation import parse_sections
+    return parse_sections(state.get("sections"), state.get("report_type"))
+
+
+async def _wizard_sections_screen(q, tg_id, state, note=None):
+    from reports.generation import REPORT_TYPES, section_labels
+    report_type = state.get("report_type")
+    labels = section_labels(report_type)
+    selected = _wizard_selected_sections(state)
+    lines = [
+        design.admin_signature("Report Generation")[0], design.ADMIN_RULE,
+        design.display("REPORT SECTIONS"), "",
+        design.note("Guided report workflow · Step 3 of 7 — select report sections."),
+        design.field("Report type", REPORT_TYPES[report_type]["label"]),
+        design.field("Scope", state.get("scope")),
+        design.field("Template sections", ", ".join(labels.get(k, k) for k in selected) or "-"),
+    ]
+    if note:
+        lines.append(design.warning(note))
+    kb = []
+    for key, _label in REPORT_TYPES[report_type]["sections"]:
+        mark = "✅" if key in selected else "⬜"
+        kb.append([InlineKeyboardButton(
+            "%s %s" % (mark, labels.get(key, key)),
+            callback_data="admin:rep:wizard:sec:%s" % key,
+        )])
+    kb.append([
+        InlineKeyboardButton("➡️ Continue to Layout", callback_data="admin:rep:wizard:sections_done"),
+    ])
+    kb.append([
+        InlineKeyboardButton("↩️ Back", callback_data="admin:rep:wizard:back:scope"),
+        InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:wizard:cancel"),
+    ])
+    await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
+
+
+async def _wizard_layout_screen(q, tg_id, state):
+    from reports.generation import section_labels
+    labels = section_labels(state.get("report_type"))
+    lines = [
+        design.admin_signature("Report Generation")[0], design.ADMIN_RULE,
+        design.display("REPORT LAYOUT"), "",
+        design.note("Guided report workflow · Step 4 of 7 — choose the layout."),
+        design.field("Report type", state.get("report_type")),
+        design.field("Scope", state.get("scope")),
+        design.field("Sections", ", ".join(labels.get(k, k) for k in _wizard_selected_sections(state))),
+        design.field("Current layout", str(state.get("layout") or "detailed").title()),
+        "",
+        design.note("Compact uses a short presentation. Detailed includes full field rows and references."),
+    ]
+    kb = [
+        [InlineKeyboardButton("▫️ Compact", callback_data="admin:rep:wizard:layout:compact"),
+         InlineKeyboardButton("🔹 Detailed", callback_data="admin:rep:wizard:layout:detailed")],
+        [InlineKeyboardButton("↩️ Back", callback_data="admin:rep:wizard:back:sections")],
+        [InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:wizard:cancel")],
+    ]
+    await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
+
+
+async def _wizard_format_screen(q, tg_id, state):
+    lines = [
+        design.admin_signature("Report Generation")[0], design.ADMIN_RULE,
+        design.display("OUTPUT FORMAT"), "",
+        design.note("Guided report workflow · Step 5 of 7 — choose the output format."),
+        design.field("Report type", state.get("report_type")),
+        design.field("Scope", state.get("scope")),
+        design.field("Sections", len(_wizard_selected_sections(state))),
+        design.field("Layout", str(state.get("layout") or "detailed").title()),
+        design.note("PDF, TXT, CSV and genuine XLSX are supported for every offered report type."),
+    ]
+    kb = [
+        [InlineKeyboardButton("📄 PDF", callback_data="admin:rep:wizard:format:pdf"),
+         InlineKeyboardButton("📝 TXT", callback_data="admin:rep:wizard:format:txt")],
+        [InlineKeyboardButton("📊 CSV", callback_data="admin:rep:wizard:format:csv"),
+         InlineKeyboardButton("📗 XLSX", callback_data="admin:rep:wizard:format:xlsx")],
+        [InlineKeyboardButton("↩️ Back", callback_data="admin:rep:wizard:back:layout")],
+        [InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:wizard:cancel")],
+    ]
+    await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
+
+
+async def _wizard_preview_screen(q, tg_id, state, note=None):
+    from reports.generation import prepare_report
+    config = {
+        "format": state.get("format") or "pdf",
+        "layout": state.get("layout") or "detailed",
+        "sections": _wizard_selected_sections(state),
+        "template_id": state.get("template_id") or "default",
+    }
+    try:
+        prepared = await prepare_report(state.get("report_type"), state.get("scope") or "all", config)
+    except Exception as exc:
+        lines = [
+            design.admin_signature("Report Preview")[0], design.ADMIN_RULE,
+            design.display("REPORT PREVIEW"), "",
+            design.warning(str(exc)[:300]),
+            design.note("No report was generated. Change the scope or cancel."),
+        ]
+        await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [
+            [InlineKeyboardButton("↩️ Choose Scope", callback_data="admin:rep:wizard:back:scope")],
+            [InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:wizard:cancel")],
+        ]))
+        return None
+    template = prepared["template"]
+    lines = [
+        design.admin_signature("Report Preview")[0], design.ADMIN_RULE,
+        design.display("REPORT PREVIEW"), "",
+        design.note("Guided report workflow · Step 6 of 7 — review before generation."),
+        design.field("Report type", prepared["label"]),
+        design.field("Scope", prepared["scope"]),
+        design.field("Sections", ", ".join(prepared["section_labels"])),
+        design.field("Layout", prepared["layout"].title()),
+        design.field("Output format", prepared["format"].upper()),
+        design.field("Reference", prepared["reference"]),
+        design.field("Target", prepared["target"]),
+        design.field("Template", state.get("template_id") or "default"),
+        design.field("Template title", template.get("title")),
+        design.field("Template layout", template.get("layout")),
+        design.field("Unavailable or empty sections",
+                    ", ".join(prepared["unavailable"]) or "None"),
+        "",
+        design.category("📋", "Configuration to apply"),
+        design.bullet("Title: %s" % template.get("title")),
+        design.bullet("Sections: %s" % ", ".join(prepared["section_labels"])),
+        design.bullet("Layout: %s" % prepared["layout"].title()),
+        design.bullet("Format: %s" % prepared["format"].upper()),
+        design.bullet("Tables: %s · Captions: %s · Timestamps: %s · References: %s" % (
+            "ON" if template.get("tables", True) else "OFF",
+            "ON" if template.get("captions", True) else "OFF",
+            "ON" if template.get("timestamps", True) else "OFF",
+            "ON" if template.get("references", True) else "OFF",
+        )),
+        design.bullet("Evidence images: %s" % ("ON" if template.get("evidence_images") else "OFF")),
+    ]
+    if note:
+        lines.append(design.warning(note))
+    lines += ["", design.note("No final file has been generated yet. Confirm to generate and receive it.")]
+    kb = [
+        [InlineKeyboardButton("✅ Generate Report", callback_data="admin:rep:wizard:confirm")],
+        [InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:wizard:cancel")],
+        [InlineKeyboardButton("↩️ Change Sections", callback_data="admin:rep:wizard:back:sections"),
+         InlineKeyboardButton("↩️ Change Format", callback_data="admin:rep:wizard:back:format")],
+    ]
+    await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
+    return prepared
+
+
+async def prefill_generation(q, tg_id, ud, report_type, scope, fmt=None):
+    from reports.generation import load_template_config, normalize_report_type, supported_sections, parse_sections
+    report_type = normalize_report_type(report_type)
+    if not report_type:
+        return await show_generation(q, tg_id, ud)
+    template = await load_template_config("default")
+    selected = parse_sections(template.get("sections"), report_type) or supported_sections(report_type)
+    state = _wizard_state(ud, tg_id)
+    state.clear()
+    state.update({
+        "report_type": report_type, "scope": scope,
+        "format": (fmt or "pdf").lower() if (fmt or "pdf").lower() in ("pdf", "txt", "csv", "xlsx") else "pdf",
+        "layout": template.get("layout") if template.get("layout") in ("compact", "detailed") else "detailed",
+        "sections": selected, "template_id": "default",
+    })
+    await _wizard_sections_screen(q, tg_id, state)
+
+
+async def handle_wizard_callback(q, tg_id, ud, parts):
+    if not await has_permission(tg_id, PERM_REPORTS):
+        await _screen(q, "\n".join([
+            design.category(design.GLYPH["denied"], "Insufficient Permissions"), "",
+            design.warning("Reports permission is required."),
+        ]), submenu_kb("admin:sec:reports", []))
+        return
+    from reports.generation import (
+        FORMATS, REPORT_TYPES, load_template_config, normalize_report_type,
+        parse_sections, prepare_report, supported_sections,
+    )
+    state = _wizard_state(ud, tg_id)
+    action = parts[3] if len(parts) > 3 else ""
+    rest = parts[4:]
+    if action == "start":
+        state.clear()
+        return await _wizard_type_screen(q, tg_id, state)
+    if action == "cancel":
+        state.clear()
+        return await dashboard(q, tg_id, "all")
+    if action == "type":
+        report_type = normalize_report_type(rest[0] if rest else "")
+        if not report_type:
+            return await _wizard_type_screen(q, tg_id, state, "Unsupported report type.")
+        template = await load_template_config("default")
+        selected = parse_sections(template.get("sections"), report_type) or supported_sections(report_type)
+        state.clear()
+        state.update({
+            "report_type": report_type, "scope": None,
+            "sections": selected,
+            "layout": template.get("layout") if template.get("layout") in ("compact", "detailed") else "detailed",
+            "format": "pdf", "template_id": "default",
+        })
+        return await _wizard_scope_screen(q, tg_id, state)
+    if action == "scope":
+        if not state.get("report_type"):
+            return await _wizard_type_screen(q, tg_id, state)
+        value = ":".join(rest)
+        if value.isdigit():
+            options = state.get("scope_options") or []
+            idx = int(value)
+            if 0 <= idx < len(options):
+                value = options[idx][1]
+            else:
+                return await _wizard_scope_screen(q, tg_id, state, "That scope option is no longer available.")
+        if not value:
+            return await _wizard_scope_screen(q, tg_id, state, "Choose a scope.")
+        try:
+            await prepare_report(state["report_type"], value, {
+                "format": state.get("format") or "pdf",
+                "layout": state.get("layout") or "detailed",
+                "sections": _wizard_selected_sections(state),
+                "template_id": state.get("template_id") or "default",
+            })
+        except Exception as exc:
+            return await _wizard_scope_screen(q, tg_id, state, str(exc)[:240])
+        state["scope"] = value
+        return await _wizard_sections_screen(q, tg_id, state)
+    if action == "sec":
+        key = rest[0] if rest else ""
+        allowed = supported_sections(state.get("report_type"))
+        if key not in allowed:
+            return await _wizard_sections_screen(q, tg_id, state, "That section is not available for this report type.")
+        selected = _wizard_selected_sections(state)
+        if key in selected:
+            if len(selected) == 1:
+                return await _wizard_sections_screen(q, tg_id, state, "Keep at least one section selected.")
+            selected.remove(key)
+        else:
+            selected.append(key)
+        state["sections"] = [s for s in allowed if s in selected]
+        return await _wizard_sections_screen(q, tg_id, state)
+    if action == "sections_done":
+        if not _wizard_selected_sections(state):
+            return await _wizard_sections_screen(q, tg_id, state, "Select at least one section.")
+        return await _wizard_layout_screen(q, tg_id, state)
+    if action == "layout":
+        layout = (rest[0] if rest else "").lower()
+        if layout not in ("compact", "detailed"):
+            return await _wizard_layout_screen(q, tg_id, state)
+        state["layout"] = layout
+        return await _wizard_format_screen(q, tg_id, state)
+    if action == "format":
+        fmt = (rest[0] if rest else "").lower()
+        if fmt not in FORMATS:
+            return await _wizard_format_screen(q, tg_id, state)
+        state["format"] = fmt
+        return await _wizard_preview_screen(q, tg_id, state)
+    if action == "preview":
+        return await _wizard_preview_screen(q, tg_id, state)
+    if action == "back":
+        target = rest[0] if rest else "type"
+        if target == "type":
+            return await _wizard_type_screen(q, tg_id, state)
+        if target == "scope":
+            return await _wizard_scope_screen(q, tg_id, state)
+        if target == "sections":
+            return await _wizard_sections_screen(q, tg_id, state)
+        if target == "layout":
+            return await _wizard_layout_screen(q, tg_id, state)
+        if target == "format":
+            return await _wizard_format_screen(q, tg_id, state)
+        return await _wizard_preview_screen(q, tg_id, state)
+    if action == "confirm":
+        if not state.get("report_type") or not state.get("scope"):
+            return await _wizard_type_screen(q, tg_id, state, "The report configuration is incomplete. Start again.")
+        config = {
+            "format": state.get("format") or "pdf",
+            "layout": state.get("layout") or "detailed",
+            "sections": _wizard_selected_sections(state),
+            "template_id": state.get("template_id") or "default",
+        }
+        report_type, scope = state["report_type"], state["scope"]
+        # Remove the pending configuration before generation so a repeated or
+        # concurrent confirmation callback cannot generate a second file.
+        state.clear()
+        result = await generation_generate(
+            tg_id, report_type, config["format"], scope, config,
+        )
+        if not result.get("ok"):
+            lines = [
+                design.admin_signature("Report Generation Failed")[0], design.ADMIN_RULE,
+                design.display("REPORT GENERATION FAILED"), "",
+                design.field("Reference", scope),
+                design.field("Format", config["format"]),
+                design.warning(str(result.get("error") or "Generation failed.")[:300]),
+                design.note("The failure was recorded in report records, exports and operation failures."),
+            ]
+            await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [
+                [InlineKeyboardButton("📄 Generate Another Report", callback_data="admin:rep:generate")],
+                [InlineKeyboardButton("🗄️ Report Archive", callback_data="admin:rep:archive:1")],
+            ]))
+            return
+        delivery_error = None
+        try:
+            await q.message.reply_document(
+                document=result["doc"], filename=result["filename"],
+            )
+        except Exception as exc:
+            delivery_error = str(exc)[:200]
+        lines = [
+            design.admin_signature("Report Generated")[0], design.ADMIN_RULE,
+            design.display("REPORT GENERATED"), "",
+            design.field("Report reference", result["report_id"]),
+            design.field("Report type", result["prepared"]["label"]),
+            design.field("Format", result["format"].upper()),
+            design.field("File name", result["filename"]),
+            design.field("Source reference", result["reference"]),
+        ]
+        if delivery_error:
+            lines.append(design.warning("File delivery failed: %s" % delivery_error))
+        else:
+            lines.append(design.note("The generated report was sent to this chat and recorded in the archive."))
+        await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [
+            [InlineKeyboardButton("📄 Generate Another Report", callback_data="admin:rep:generate")],
+            [InlineKeyboardButton("🗄️ Report Archive", callback_data="admin:rep:archive:1")],
+        ]))
+        return
+    return await _wizard_type_screen(q, tg_id, state)
+
+
+def generation_generate(tg_id, report_type, fmt, scope, config, owner_id=None, schedule_id=None):
+    from reports.generation import generate_and_record
+    return generate_and_record(
+        tg_id, report_type, fmt, scope, config,
+        owner_id=owner_id, schedule_id=schedule_id,
+    )
 
 
 async def _record_export(tg_id, export_type, fmt, ref, status="COMPLETED",
@@ -475,53 +872,42 @@ async def _record_export(tg_id, export_type, fmt, ref, status="COMPLETED",
 
 
 async def generate_export(q, tg_id, fmt, reference, image=False):
+    """Generate and send one archived report using the shared report engine.
+
+    This direct helper is used by archive re-export actions.  The main
+    Generate Report screen always uses the guided preview and confirmation
+    workflow before this function is called.
+    """
+    from reports.generation import generate_and_record
     fmt = str(fmt or "pdf").lower()
     if fmt not in ("pdf", "txt", "csv", "xlsx"):
         fmt = "pdf"
-    started = now_iso()
-    try:
-        if image:
-            from image_scanner import store
-            from bot.report_export import build_image_export
-            scan = await store.load_scan(reference)
-            if not scan:
-                raise ValueError("Image scan not found.")
-            doc, filename = await build_image_export(scan, fmt)
-        else:
-            from bot.report_export import build_scan_export
-            built = await build_scan_export(reference, fmt)
-            if not built:
-                raise ValueError("Scan report data is not available.")
-            doc, filename, _text = built
-        # Record the report and export.
-        db = await get_db()
-        await db.insert("report_records", {
-            "report_id": new_id("RPT"), "report_type": "IMAGE_SCAN" if image else "SCAN",
-            "reference": reference, "target": reference, "owner_telegram_id": tg_id,
-            "format": fmt, "status": "READY", "filename": filename,
-            "created_at": now_iso(), "generated_at": now_iso(),
-        })
-        await _record_export(tg_id, "IMAGE" if image else "SCAN", fmt, reference,
-                             filename=filename, size=len(doc), started=started)
-        await log_audit(tg_id, "report_generated", "report", reference,
-                        "%s %s" % (fmt, filename))
-        await q.message.reply_document(document=doc, filename=filename)
-        return doc, filename
-    except Exception as e:
-        await record_failure("REPORT", "Report generation failed: %s" % e,
-                             "report", reference, tg_id, diagnostic=str(e))
-        await _record_export(tg_id, "IMAGE" if image else "SCAN", fmt, reference,
-                             status="FAILED", error=str(e)[:500], started=started)
+    db = await get_db()
+    if image or str(reference or "").startswith("IMG-"):
+        report_type = "IMAGE_SCAN"
+        scope = "image:%s" % reference
+    else:
+        row = await db.fetchone("SELECT scan_type FROM scan_jobs WHERE job_id=?", (reference,))
+        report_type = str((row or {}).get("scan_type") or "HOST_SCAN").upper()
+        scope = "scan:%s" % reference
+    result = await generate_and_record(tg_id, report_type, fmt, scope, {"format": fmt})
+    if not result.get("ok"):
+        error = str(result.get("error") or "Report generation failed.")
         await _screen(q, "\n".join([
             design.category(design.GLYPH["bad"], "Report Generation Failed"), "",
             design.field("Reference", reference),
             design.field("Format", fmt),
-            design.warning(str(e)[:300]),
-            design.note("The failure was recorded in Export Management and Operation Failures."),
+            design.warning(error[:300]),
+            design.note("The failure was recorded in report records and Export Management."),
         ]), submenu_kb("admin:sec:reports", [
             [InlineKeyboardButton("📤 Export Management", callback_data="admin:rep:exports:1")],
         ]))
         return None, None
+    try:
+        await q.message.reply_document(document=result["doc"], filename=result["filename"])
+    except Exception as exc:
+        logger.error("report file send failed: %s", exc)
+    return result["doc"], result["filename"]
 
 
 async def evidence_gallery(q, tg_id, page=1, query=None, category=None):
@@ -673,8 +1059,16 @@ async def show_templates(q, tg_id):
         design.field("Footer", config.get("footer")),
         design.field("Contact", config.get("contact")),
         "",
-        design.note("Sections: " + ", ".join(config.get("sections") or [])),
+        design.field("Sections", ", ".join(config.get("sections") or []) or "None"),
+        design.note("Template changes affect the guided preview and generated files."),
     ]
+    sec_kb = []
+    for key, label in TEMPLATE_SECTION_CHOICES:
+        mark = "✅" if key in (config.get("sections") or []) else "⬜"
+        sec_kb.append(InlineKeyboardButton(
+            "%s %s" % (mark, label), callback_data="admin:rep:tpl:toggle:section:%s" % key,
+        ))
+    section_rows = [sec_kb[i:i + 2] for i in range(0, len(sec_kb), 2)]
     kb = [
         [InlineKeyboardButton(
             "📐 Layout: %s" % str(config.get("layout", "detailed")).title(),
@@ -697,6 +1091,7 @@ async def show_templates(q, tg_id):
             "🆔 References: %s" % ("ON" if config.get("references") else "OFF"),
             callback_data="admin:rep:tpl:toggle:references",
         )],
+        *section_rows,
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
@@ -704,7 +1099,15 @@ async def show_templates(q, tg_id):
 async def toggle_template_option(q, tg_id, option):
     if not await has_permission(tg_id, PERM_REPORTS):
         return
-    if option not in ("layout", "evidence_images", "tables", "captions", "timestamps", "references"):
+    valid = {"layout", "evidence_images", "tables", "captions", "timestamps", "references"}
+    section_key = None
+    if str(option or "").startswith("section:"):
+        section_key = option.split(":", 1)[1]
+        allowed_sections = [key for key, _label in TEMPLATE_SECTION_CHOICES]
+        if section_key not in allowed_sections:
+            await show_templates(q, tg_id)
+            return
+    elif option not in valid:
         await show_templates(q, tg_id)
         return
     row = await ensure_template()
@@ -713,17 +1116,29 @@ async def toggle_template_option(q, tg_id, option):
         config.update(json.loads(row.get("config_json") or "{}"))
     except Exception:
         pass
-    if option == "layout":
+    if section_key:
+        sections = [s for s in (config.get("sections") or []) if s in [k for k, _l in TEMPLATE_SECTION_CHOICES]]
+        if section_key in sections:
+            if len(sections) == 1:
+                await show_templates(q, tg_id)
+                return
+            sections.remove(section_key)
+        else:
+            sections.append(section_key)
+        config["sections"] = sections
+        changed = "sections=%s" % ",".join(sections)
+    elif option == "layout":
         config["layout"] = "compact" if config.get("layout") != "compact" else "detailed"
+        changed = "layout=%s" % config["layout"]
     else:
         config[option] = not bool(config.get(option))
+        changed = "%s=%s" % (option, config.get(option))
     db = await get_db()
     await db.update("report_templates", {
         "config_json": json.dumps(config), "updated_by": tg_id,
         "updated_at": now_iso(),
     }, "template_id='default'")
-    await log_audit(tg_id, "report_template_updated", "template", "default",
-                    "%s=%s" % (option, config.get(option)))
+    await log_audit(tg_id, "report_template_updated", "template", "default", changed)
     await show_templates(q, tg_id)
 
 
@@ -775,7 +1190,8 @@ async def show_schedules(q, tg_id):
     lines = [
         design.admin_signature("Scheduled Reports")[0], design.ADMIN_RULE,
         design.display("SCHEDULED REPORTS"), "",
-        design.note("Scheduled execution is only offered for configured reports. No duplicate runs are created."),
+        design.note("The running scheduler claims due occurrences atomically and records each execution."),
+        design.note("Overdue occurrences under 24 hours run once after restart. Older overdue occurrences are skipped."),
         "",
     ]
     kb = []
@@ -783,15 +1199,29 @@ async def show_schedules(q, tg_id):
         lines.append(design.note("No scheduled reports are configured."))
     for row in rows:
         glyph, _ = design.status_word("ACTIVE" if row.get("enabled") else "CANCELLED")
-        lines.append(design.bullet("%s %s · %s · scope %s · %s · next %s · last %s (%s)" % (
-            glyph, row.get("schedule_id"), row.get("name"), row.get("scope"),
-            row.get("frequency"), row.get("next_run_at") or "-",
-            row.get("last_run_at") or "-", row.get("last_status") or "-",
+        lines.append(design.bullet("%s %s · %s · %s · %s · scope %s" % (
+            glyph, row.get("schedule_id"), row.get("name"),
+            row.get("report_type") or "CONSOLIDATED",
+            str(row.get("format") or "pdf").upper(), row.get("scope"),
         )))
-        kb.append([InlineKeyboardButton(
-            "🟢 Disable" if row.get("enabled") else "⚪ Enable",
-            callback_data="admin:rep:schedule:toggle:%s" % row.get("schedule_id"),
-        )])
+        lines.append(design.note(
+            "  recipients %s · %s at %s (%s) · next %s%s · last %s (%s)%s" % (
+                row.get("recipients") or "-", row.get("frequency"),
+                row.get("time_of_day") or "09:00", row.get("timezone") or "UTC",
+                str(row.get("next_run_at") or "-")[:19],
+                (" · retry " + str(row.get("retry_at"))[:19]) if row.get("retry_at") else "",
+                str(row.get("last_run_at") or "-")[:19], row.get("last_status") or "-",
+                (" · error " + str(row.get("last_error") or "")[:120]) if row.get("last_error") else "",
+            )
+        ))
+        kb.append([
+            InlineKeyboardButton(
+                "🟢 Disable" if row.get("enabled") else "⚪ Enable",
+                callback_data="admin:rep:schedule:toggle:%s" % row.get("schedule_id"),
+            ),
+            InlineKeyboardButton("✏️ Edit", callback_data="admin:rep:schedule:edit:%s" % row.get("schedule_id")),
+            InlineKeyboardButton("🗑️ Delete", callback_data="admin:rep:schedule:delete:%s" % row.get("schedule_id")),
+        ])
     kb.append([InlineKeyboardButton("➕ Add Schedule", callback_data="admin:rep:schedule:add")])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
@@ -800,53 +1230,289 @@ async def schedule_add_prompt(q):
     lines = [
         design.admin_signature("Add Scheduled Report")[0], design.ADMIN_RULE,
         design.display("ADD SCHEDULED REPORT"), "",
-        design.field("Format", "name | scope | recipients | frequency"),
-        design.note("Example: Weekly Summary | all | 123456 | WEEKLY"),
-        design.note("Frequency: DAILY, WEEKLY or MONTHLY. Send /cancel to stop."),
+        design.field("Format", "name | report_type | scope | recipients | frequency | format | timezone | time | sections | layout"),
+        design.note("Example: Weekly Host | HOST_SCAN | all | 123456,654321 | WEEKLY | pdf | Africa/Nairobi | 09:00 | overview,dns,tls | detailed"),
+        design.note("Legacy short form also works: name | scope | recipients | frequency."),
+        design.note("Report types: HOST_SCAN, IMAGE_SCAN, DISCOVERY, WS_TEST, SNI_SCAN, PORT_SCAN, CONSOLIDATED."),
+        design.note("Scope: all, scan:<id>, image:<id>, source:<host>, user:<id>, range:today, range:7d, range:30d."),
+        design.note("Frequency: DAILY, WEEKLY or MONTHLY. Formats: pdf, txt, csv, xlsx. Layout: compact or detailed."),
+        design.note("Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [[
         InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:schedules"),
     ]]))
 
 
-async def save_schedule(tg_id, raw):
+def _validate_scope(scope, report_type):
+    from reports.generation import REPORT_TYPES
+    value = str(scope or "").strip()
+    lower = value.lower()
+    if lower in ("all", "today", "7d", "30d"):
+        return "all" if lower == "all" else "range:%s" % lower
+    allowed = ("scan:", "image:", "source:", "user:", "range:")
+    if not lower.startswith(allowed):
+        raise ValueError("Scope must be all, scan:<id>, image:<id>, source:<host>, user:<id> or range:<period>.")
+    prefix, rest = value.split(":", 1)
+    if not rest.strip():
+        raise ValueError("Scope reference is required after '%s:'." % prefix)
+    if prefix == "scan" and report_type == "IMAGE_SCAN":
+        raise ValueError("IMAGE_SCAN schedules use image:<image_scan_id>, not scan:<id>.")
+    if prefix == "image" and report_type != "IMAGE_SCAN":
+        raise ValueError("An image scope requires report type IMAGE_SCAN.")
+    if prefix == "range" and rest.lower() not in ("today", "7d", "30d", "all"):
+        raise ValueError("Range scope must use today, 7d, 30d or all.")
+    if prefix == "user":
+        try:
+            int(rest)
+        except ValueError:
+            raise ValueError("User scope must be a numeric Telegram ID.")
+    return value
+
+
+def _normalize_schedule_payload(raw, existing=None):
+    """Parse legacy and full schedule text into a validated row dictionary."""
+    from reports.generation import (
+        FORMATS, REPORT_TYPES, normalize_report_type,
+        parse_sections, supported_sections,
+    )
     parts = [p.strip() for p in str(raw or "").split("|")]
-    if len(parts) < 4 or not parts[0] or not parts[1]:
-        raise ValueError("Send: name | scope | recipients | frequency")
-    frequency = parts[3].upper()
+    now = datetime.now(timezone.utc)
+    if len(parts) == 4 and not normalize_report_type(parts[1]):
+        name, scope, recipients_raw, frequency = parts
+        report_type = "CONSOLIDATED"
+        if str(scope).lower().startswith("scan:"):
+            report_type = "HOST_SCAN"
+        fmt = "pdf"
+        timezone_name = "UTC"
+        time_of_day = now.strftime("%H:%M")
+        sections = []
+        layout = "detailed"
+        legacy = True
+    elif len(parts) >= 5:
+        padded = parts + [""] * (10 - len(parts))
+        (name, report_type_raw, scope, recipients_raw, frequency, fmt,
+         timezone_name, time_of_day, sections_raw, layout) = padded[:10]
+        report_type = normalize_report_type(report_type_raw)
+        if not report_type:
+            raise ValueError("Unsupported report type: %s" % report_type_raw)
+        fmt = (fmt or "pdf").lower()
+        timezone_name = timezone_name or "UTC"
+        time_of_day = time_of_day or "09:00"
+        layout = (layout or "detailed").lower()
+        sections = parse_sections(sections_raw, report_type) if sections_raw else []
+        legacy = False
+    else:
+        raise ValueError("Send: name | report_type | scope | recipients | frequency | format | timezone | time | sections | layout")
+    if not name:
+        raise ValueError("Schedule name is required.")
+    if not report_type:
+        raise ValueError("Unsupported report type.")
+    frequency = str(frequency or "").upper()
     if frequency not in ("DAILY", "WEEKLY", "MONTHLY"):
         raise ValueError("Frequency must be DAILY, WEEKLY or MONTHLY.")
-    recipients = [r.strip() for r in parts[2].split(",") if r.strip()]
+    if fmt not in FORMATS:
+        raise ValueError("Format must be pdf, txt, csv or xlsx.")
+    scope = _validate_scope(scope, report_type)
+    recipients = [r.strip() for r in str(recipients_raw or "").split(",") if r.strip()]
+    if not recipients:
+        raise ValueError("At least one recipient Telegram ID is required.")
     for r in recipients:
         if not r.lstrip("-").isdigit():
             raise ValueError("Recipients must be numeric Telegram IDs.")
-    now = datetime.now(timezone.utc)
-    delta = timedelta(days=1 if frequency == "DAILY" else 7 if frequency == "WEEKLY" else 30)
+    from zoneinfo import ZoneInfo
+    try:
+        ZoneInfo(timezone_name)
+    except Exception:
+        raise ValueError("Invalid timezone: %s" % timezone_name)
+    try:
+        hh, mm = str(time_of_day).split(":", 1)
+        hour, minute = int(hh), int(mm)
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            raise ValueError
+        time_of_day = "%02d:%02d" % (hour, minute)
+    except ValueError:
+        raise ValueError("Time must use HH:MM (24-hour).")
+    if layout not in ("compact", "detailed"):
+        raise ValueError("Layout must be compact or detailed.")
+    # When no sections are supplied, the report engine uses the active
+    # template sections at preview and execution time.
+    day_of_week = now.weekday()
+    day_of_month = now.day
+    if legacy:
+        delta = timedelta(days=1 if frequency == "DAILY" else 7 if frequency == "WEEKLY" else 30)
+        next_run_at = (now + delta).isoformat()
+    else:
+        next_run_at = None
+    return {
+        "name": name[:120], "report_type": report_type, "scope": scope[:120],
+        "recipients": ",".join(recipients), "frequency": frequency,
+        "format": fmt, "template_id": "default", "timezone": timezone_name,
+        "time_of_day": time_of_day, "day_of_week": day_of_week,
+        "day_of_month": day_of_month,
+        "config_json": json.dumps({"sections": sections, "layout": layout}) if sections else json.dumps({"layout": layout}),
+        "next_run_at": next_run_at, "legacy": legacy,
+    }
+
+
+async def save_schedule(tg_id, raw):
+    from reports.scheduled_execution import compute_next_run
+    data = _normalize_schedule_payload(raw)
+    legacy = data.pop("legacy")
     db = await get_db()
     schedule_id = new_id("SCH")
-    await db.insert("scheduled_reports", {
-        "schedule_id": schedule_id, "name": parts[0][:120], "scope": parts[1][:120],
-        "recipients": ",".join(recipients), "frequency": frequency,
-        "next_run_at": (now + delta).isoformat(), "enabled": 1,
-        "created_by": tg_id, "created_at": now_iso(), "updated_at": now_iso(),
-    })
+    now = now_iso()
+    row = {**data, "schedule_id": schedule_id, "enabled": 1, "created_by": tg_id,
+           "created_at": now, "updated_at": now}
+    if not legacy:
+        row["next_run_at"] = compute_next_run(row, after=datetime.now(timezone.utc)).isoformat()
+    await db.insert("scheduled_reports", row)
     await log_audit(tg_id, "scheduled_report_created", "schedule", schedule_id,
-                    "%s · %s · %s" % (parts[0], parts[1], frequency))
+                    "%s · %s · %s · %s" % (row["name"], row["report_type"], row["frequency"], row["format"]))
+    return schedule_id
+
+
+async def edit_schedule_prompt(q, tg_id, schedule_id):
+    db = await get_db()
+    row = await db.fetchone("SELECT * FROM scheduled_reports WHERE schedule_id=?", (schedule_id,))
+    if not row:
+        await show_schedules(q, tg_id)
+        return
+    lines = [
+        design.admin_signature("Edit Scheduled Report")[0], design.ADMIN_RULE,
+        design.display("EDIT SCHEDULED REPORT"), "",
+        design.field("Schedule", row.get("schedule_id")),
+        design.field("Current name", row.get("name")),
+        design.field("Current report type", row.get("report_type") or "CONSOLIDATED"),
+        design.field("Current scope", row.get("scope")),
+        design.field("Current recipients", row.get("recipients") or "-"),
+        design.field("Current frequency", row.get("frequency")),
+        design.field("Current format", row.get("format") or "pdf"),
+        design.field("Current timezone", row.get("timezone") or "UTC"),
+        design.field("Current time", row.get("time_of_day") or "09:00"),
+        "",
+        design.note("Send the full replacement in the add format. Send /cancel to stop."),
+        design.note("Format: name | report_type | scope | recipients | frequency | format | timezone | time | sections | layout"),
+    ]
+    await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [[
+        InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:schedules"),
+    ]]))
+
+
+async def edit_schedule(tg_id, schedule_id, raw):
+    from reports.scheduled_execution import compute_next_run
+    db = await get_db()
+    row = await db.fetchone("SELECT * FROM scheduled_reports WHERE schedule_id=?", (schedule_id,))
+    if not row:
+        raise ValueError("Scheduled report not found.")
+    lock_until = row.get("lock_expires_at")
+    if row.get("claim_token") and lock_until:
+        try:
+            if datetime.fromisoformat(str(lock_until).replace("Z", "+00:00")) > datetime.now(timezone.utc):
+                raise ValueError("This schedule is currently executing. Try again after it finishes.")
+        except ValueError as exc:
+            if "currently executing" in str(exc):
+                raise
+    data = _normalize_schedule_payload(raw)
+    legacy = data.pop("legacy")
+    # Editing an existing schedule is always a full configuration; treat a
+    # 4-part text as legacy only when no other fields are supplied.
+    enabled = int(row.get("enabled") or 0)
+    merged = {**row, **data, "enabled": enabled, "updated_at": now_iso(),
+              "retry_at": None, "attempts": 0, "last_error": None,
+              "claim_token": None, "claimed_at": None, "lock_expires_at": None}
+    if legacy and row:
+        merged["next_run_at"] = data.get("next_run_at")
+    else:
+        merged["next_run_at"] = compute_next_run(merged, after=datetime.now(timezone.utc)).isoformat()
+    update_data = {k: merged.get(k) for k in (
+        "name", "report_type", "scope", "recipients", "frequency", "format",
+        "template_id", "timezone", "time_of_day", "day_of_week", "day_of_month",
+        "config_json", "next_run_at", "enabled", "updated_at", "retry_at",
+        "attempts", "last_error", "claim_token", "claimed_at", "lock_expires_at",
+    )}
+    await db.update("scheduled_reports", update_data, "schedule_id=?", (schedule_id,))
+    await log_audit(tg_id, "scheduled_report_edited", "schedule", schedule_id,
+                    "%s · %s · %s" % (merged["name"], merged["next_run_at"], merged["frequency"]))
     return schedule_id
 
 
 async def toggle_schedule(q, tg_id, schedule_id):
     if not await has_permission(tg_id, PERM_REPORTS):
         return
+    from reports.scheduled_execution import compute_next_run
     db = await get_db()
     row = await db.fetchone("SELECT * FROM scheduled_reports WHERE schedule_id=?", (schedule_id,))
     if row:
-        await db.update("scheduled_reports", {
-            "enabled": 0 if row.get("enabled") else 1, "updated_at": now_iso(),
-        }, "schedule_id=?", (schedule_id,))
+        enabled = 0 if row.get("enabled") else 1
+        data = {"enabled": enabled, "updated_at": now_iso()}
+        if enabled:
+            data["retry_at"] = None
+            data["attempts"] = 0
+            if not row.get("next_run_at") or str(row.get("next_run_at")) <= now_iso():
+                try:
+                    data["next_run_at"] = compute_next_run(row, after=datetime.now(timezone.utc)).isoformat()
+                except ValueError as exc:
+                    data["enabled"] = 0
+                    data["last_status"] = "INVALID"
+                    data["last_error"] = str(exc)[:500]
+        else:
+            data["claim_token"] = None
+            data["claimed_at"] = None
+            data["lock_expires_at"] = None
+        await db.update("scheduled_reports", data, "schedule_id=?", (schedule_id,))
         await log_audit(tg_id, "scheduled_report_toggled", "schedule", schedule_id,
-                        "enabled=%s" % (0 if row.get("enabled") else 1))
+                        "enabled=%s" % data.get("enabled"))
     await show_schedules(q, tg_id)
+
+
+async def schedule_delete_confirm(q, tg_id, schedule_id):
+    db = await get_db()
+    row = await db.fetchone("SELECT * FROM scheduled_reports WHERE schedule_id=?", (schedule_id,))
+    if not row:
+        await show_schedules(q, tg_id)
+        return
+    lines = [
+        design.admin_signature("Delete Scheduled Report")[0], design.ADMIN_RULE,
+        design.display("DELETE SCHEDULED REPORT"), "",
+        design.field("Schedule", row.get("schedule_id")),
+        design.field("Name", row.get("name")),
+        design.field("Report type", row.get("report_type") or "CONSOLIDATED"),
+        design.warning("The schedule stops. Historical execution records are kept."),
+    ]
+    await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [
+        [InlineKeyboardButton("🗑️ Confirm Delete", callback_data="admin:rep:schedule:delete_confirm:%s" % schedule_id)],
+        [InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:schedules")],
+    ]))
+
+
+async def delete_schedule(q, tg_id, schedule_id):
+    if not await has_permission(tg_id, PERM_REPORTS):
+        await show_schedules(q, tg_id)
+        return False
+    db = await get_db()
+    row = await db.fetchone("SELECT * FROM scheduled_reports WHERE schedule_id=?", (schedule_id,))
+    if not row:
+        await show_schedules(q, tg_id)
+        return False
+    if row.get("claim_token"):
+        lock_until = row.get("lock_expires_at")
+        try:
+            if lock_until and datetime.fromisoformat(str(lock_until).replace("Z", "+00:00")) > datetime.now(timezone.utc):
+                await _screen(q, "\n".join([
+                    design.admin_signature("Delete Scheduled Report")[0], design.ADMIN_RULE,
+                    design.display("SCHEDULE BUSY"), "",
+                    design.warning("This schedule is currently executing. Delete it after the execution finishes."),
+                ]), submenu_kb("admin:sec:reports", [[
+                    InlineKeyboardButton("↩️ Scheduled Reports", callback_data="admin:rep:schedules"),
+                ]]))
+                return False
+        except ValueError:
+            pass
+    await db.delete("scheduled_reports", "schedule_id=?", (schedule_id,))
+    await log_audit(tg_id, "scheduled_report_deleted", "schedule", schedule_id,
+                    "%s · history retained" % row.get("name"))
+    await show_schedules(q, tg_id)
+    return True
 
 
 async def handle_text(update, context, text):
@@ -874,5 +1540,17 @@ async def handle_text(update, context, text):
             await update.message.reply_text("⚠️ " + str(e))
             return True
         await update.message.reply_text("✅ Scheduled report saved: %s" % sid)
+        return True
+    if str(mode).startswith("schedule_edit:"):
+        if not await has_permission(tg_id, PERM_REPORTS):
+            await update.message.reply_text("⛔ Insufficient permissions.")
+            return True
+        schedule_id = str(mode).split(":", 1)[1]
+        try:
+            await edit_schedule(tg_id, schedule_id, text.strip())
+        except ValueError as e:
+            await update.message.reply_text("⚠️ " + str(e))
+            return True
+        await update.message.reply_text("✅ Scheduled report updated: %s" % schedule_id)
         return True
     return False

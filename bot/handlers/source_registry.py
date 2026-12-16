@@ -126,6 +126,7 @@ async def source_stats():
 
 
 async def dashboard(q, tg_id):
+    from bot.ui.emoji import get as emoji_get
     stats = await source_stats()
     lines = [
         design.admin_signature("Source Registry")[0], design.ADMIN_RULE,
@@ -146,20 +147,20 @@ async def dashboard(q, tg_id):
         design.note("One central registry. Scan, import and discovery keep their references."),
     ]
     items = [
-        ("🗄️ All Sources", "admin:src:view:all:1"),
-        ("🌐 Domains", "admin:src:view:domains:1"),
-        ("🔗 Hostnames & URLs", "admin:src:view:hosts:1"),
-        ("🔎 Subdomains", "admin:src:view:subdomains:1"),
-        ("4️⃣ IPv4 Addresses", "admin:src:view:ipv4:1"),
-        ("6️⃣ IPv6 Addresses", "admin:src:view:ipv6:1"),
-        ("📥 Imported Sources", "admin:src:view:imported:1"),
-        ("🛰️ Discovered Sources", "admin:src:view:discovered:1"),
-        ("✅ Verified Sources", "admin:src:view:verified:1"),
-        ("⚪ Unverified Sources", "admin:src:view:unverified:1"),
-        ("❌ Rejected Sources", "admin:src:view:rejected:1"),
-        ("🧩 Duplicate Records", "admin:src:view:duplicates:1"),
-        ("🔍 Search Sources", "admin:src:search"),
-        ("↻ Refresh", "admin:src:home"),
+        ("%s All Sources" % emoji_get("sources.all", "🗄️"), "admin:src:view:all:1"),
+        ("%s Domains" % emoji_get("sources.domains", "🌐"), "admin:src:view:domains:1"),
+        ("%s Hostnames & URLs" % emoji_get("sources.hosts", "🔗"), "admin:src:view:hosts:1"),
+        ("%s Subdomains" % emoji_get("sources.subdomains", "🔎"), "admin:src:view:subdomains:1"),
+        ("%s IPv4 Addresses" % emoji_get("sources.ipv4", "4️⃣"), "admin:src:view:ipv4:1"),
+        ("%s IPv6 Addresses" % emoji_get("sources.ipv6", "6️⃣"), "admin:src:view:ipv6:1"),
+        ("%s Imported Sources" % emoji_get("sources.imported", "📥"), "admin:src:view:imported:1"),
+        ("%s Discovered Sources" % emoji_get("sources.discovered", "🛰️"), "admin:src:view:discovered:1"),
+        ("%s Verified Sources" % emoji_get("sources.verified", "✅"), "admin:src:view:verified:1"),
+        ("%s Unverified Sources" % emoji_get("sources.unverified", "⚪"), "admin:src:view:unverified:1"),
+        ("%s Rejected Sources" % emoji_get("sources.rejected", "❌"), "admin:src:view:rejected:1"),
+        ("%s Duplicate Records" % emoji_get("sources.duplicates", "🧩"), "admin:src:view:duplicates:1"),
+        ("%s Search Sources" % emoji_get("sources.search", "🔍"), "admin:src:search"),
+        ("%s Refresh" % emoji_get("sources.refresh", "↻"), "admin:src:home"),
     ]
     await _screen(q, "\n".join(lines), feature_section_menu("sources", items))
 
@@ -283,6 +284,26 @@ async def show_view(q, tg_id, view="all", page=1, context=None, query=None,
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:sources", kb))
 
 
+def _plain_host(value):
+    """Return one host key for exact source association (never a LIKE)."""
+    text = normalize_source_target(value or "")
+    if "://" in text:
+        text = text.split("://", 1)[1]
+    text = text.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    if "@" in text:
+        text = text.rsplit("@", 1)[1]
+    if text.startswith("[") and "]" in text:
+        text = text[1:text.index("]")]
+    elif text.count(":") == 1:
+        text = text.split(":", 1)[0]
+    return text.strip().strip(".").lower()
+
+
+def _same_host(left, right):
+    a, b = _plain_host(left), _plain_host(right)
+    return bool(a and b and a == b)
+
+
 async def show_detail(q, tg_id, number):
     db = await get_db()
     row = await db.fetchone(
@@ -295,53 +316,115 @@ async def show_detail(q, tg_id, number):
         ]), back_to_admin_menu())
         return
     ref = row.get("source_ref") or "SRC-%06d" % int(number)
-    history = await get_registry_history(row.get("host"), limit=20)
-    scans = await db.fetchall(
-        "SELECT job_id, scan_type, target, status, created_at FROM scan_jobs "
-        "WHERE target LIKE ? ORDER BY id DESC LIMIT 10", ("%" + str(row.get("host")) + "%",),
+    host_value = row.get("host")
+    history = await get_registry_history(host_value, limit=20)
+    # Exact normalized matching prevents a scan for evil-example.com from
+    # appearing under example.com.  Read a bounded recent window and compare
+    # in Python because stored targets may include a scheme, path or port.
+    scan_candidates = await db.fetchall(
+        "SELECT * FROM scan_jobs ORDER BY id DESC LIMIT 500"
     )
-    discovered = await db.fetchall(
-        "SELECT session_id, resolved_ip, http_status, classification, discovered_at "
-        "FROM discovered_hosts WHERE host LIKE ? ORDER BY id DESC LIMIT 10",
-        ("%" + str(row.get("host")) + "%",),
+    scans = [s for s in scan_candidates if _same_host(s.get("target"), host_value)][:10]
+    scan_job_ids = [s.get("job_id") for s in scans if s.get("job_id")]
+    discovered_candidates = await db.fetchall(
+        "SELECT session_id, host, resolved_ip, http_status, classification, discovered_at "
+        "FROM discovered_hosts ORDER BY id DESC LIMIT 500"
     )
-    imports = await db.fetchall(
-        "SELECT import_id, module, filename, validation_status, created_at FROM import_items "
-        "WHERE normalized_value LIKE ? ORDER BY id DESC LIMIT 10",
-        ("%" + str(row.get("host")) + "%",),
+    discovered = [d for d in discovered_candidates if _same_host(d.get("host"), host_value)][:10]
+    import_candidates = await db.fetchall(
+        "SELECT i.import_id, i.normalized_value, i.validation_status, i.created_at, "
+        "r.module, r.filename, r.user_telegram_id "
+        "FROM import_items i JOIN import_records r ON r.import_id=i.import_id "
+        "ORDER BY i.id DESC LIMIT 500"
     )
-    reports = await db.fetchall(
-        "SELECT report_id, format, status, created_at FROM report_records "
-        "WHERE reference IN (SELECT job_id FROM scan_jobs WHERE target LIKE ?) "
-        "ORDER BY id DESC LIMIT 10", ("%" + str(row.get("host")) + "%",),
-    )
-    base_host = normalize_source_target(row.get("host") or "")
-    if base_host.startswith(("http://", "https://")):
-        base_host = base_host.split("://", 1)[1].split("/", 1)[0]
-    base_host = base_host.strip(".")
+    imports = [i for i in import_candidates if _same_host(i.get("normalized_value"), host_value)][:10]
+    reports = []
+    if scan_job_ids:
+        marks = ",".join("?" for _ in scan_job_ids)
+        reports = await db.fetchall(
+            "SELECT report_id, report_type, reference, format, status, created_at "
+            "FROM report_records WHERE reference IN (%s) ORDER BY id DESC LIMIT 10" % marks,
+            tuple(scan_job_ids),
+        )
+    elif any(str(s.get("scan_type") or "").upper() == "IMAGE_SCAN" for s in scans):
+        reports = []
+    base_host = _plain_host(host_value)
     sub_rows = []
     if base_host:
-        sub_rows = await db.fetchall(
+        registry_candidates = await db.fetchall(
             "SELECT source_ref, host, verification_status FROM registry_entries "
-            "WHERE host LIKE ? AND registry_number<>? ORDER BY registry_number DESC LIMIT 10",
-            ("%." + base_host, int(number)),
+            "WHERE registry_number<>? ORDER BY registry_number DESC LIMIT 500",
+            (int(number),),
         )
+        for candidate in registry_candidates:
+            candidate_host = _plain_host(candidate.get("host"))
+            if candidate_host and candidate_host.endswith("." + base_host):
+                sub_rows.append(candidate)
+                if len(sub_rows) >= 10:
+                    break
+    # Stored TLS evidence is shown only for scans of this exact host, with the
+    # originating scan reference and observation timestamp.  It is historical
+    # evidence, not a fresh verification.
     tls_lines = []
-    latest_scan = await db.fetchone(
-        "SELECT result_json FROM scan_jobs WHERE target LIKE ? AND result_json IS NOT NULL "
-        "ORDER BY id DESC LIMIT 1", ("%" + str(row.get("host")) + "%",),
-    )
-    if latest_scan and latest_scan.get("result_json"):
-        try:
-            parsed_scan = json.loads(latest_scan.get("result_json") or "{}")
-        except Exception:
-            parsed_scan = {}
-        for label, key in (("TLS version", "tls_version"), ("SNI", "sni"),
-                           ("Certificate validity", "tls_valid"),
-                           ("Certificate state", "cert_state"),
-                           ("Certificate issuer", "cert_issuer")):
-            if parsed_scan.get(key) not in (None, ""):
-                tls_lines.append(design.bullet("%s: %s" % (label, parsed_scan.get(key))))
+    for scan in scans[:5]:
+        result = {}
+        if scan.get("result_json"):
+            try:
+                result = json.loads(scan.get("result_json") or "{}")
+            except Exception:
+                result = {}
+        tls = result.get("tls") if isinstance(result.get("tls"), dict) else {}
+        cert_status = (
+            result.get("certificate_status") or tls.get("certificate_status")
+            or result.get("tls_valid") or result.get("cert_state")
+        )
+        tls_version = result.get("tls_version") or tls.get("tls_version")
+        sni = result.get("sni") or tls.get("sni")
+        issuer = result.get("cert_issuer") or tls.get("cert_issuer")
+        observed = (
+            result.get("timestamp") or scan.get("finished_at")
+            or scan.get("created_at") or "-"
+        )
+        fields = []
+        if tls_version:
+            fields.append("TLS version %s" % tls_version)
+        if sni:
+            fields.append("SNI %s" % sni)
+        if cert_status:
+            fields.append("Certificate status %s" % cert_status)
+        if issuer:
+            fields.append("Issuer %s" % issuer)
+        if result.get("cert_not_after") or tls.get("cert_not_after"):
+            fields.append("Certificate expiry %s" % (
+                result.get("cert_not_after") or tls.get("cert_not_after")))
+        if fields:
+            tls_lines.append(design.bullet(
+                "Stored historical evidence · scan %s · observed %s · %s" % (
+                    scan.get("job_id"), str(observed)[:19], " · ".join(fields),
+                )
+            ))
+    # Also expose stored sni_results for related jobs that did not keep JSON.
+    for job_id in scan_job_ids[:5]:
+        sni_rows = await db.fetchall(
+            "SELECT tls_version, cert_issuer, cert_trusted, hostname_match, scanned_at "
+            "FROM sni_results WHERE job_id=? ORDER BY id DESC LIMIT 2", (job_id,),
+        )
+        for item in sni_rows:
+            fields = []
+            if item.get("tls_version"):
+                fields.append("TLS version %s" % item["tls_version"])
+            if item.get("cert_issuer"):
+                fields.append("Issuer %s" % item["cert_issuer"])
+            if item.get("cert_trusted") is not None:
+                fields.append("Certificate trusted %s" % ("YES" if item["cert_trusted"] else "NO"))
+            if item.get("hostname_match") is not None:
+                fields.append("Hostname match %s" % ("YES" if item["hostname_match"] else "NO"))
+            if fields and not any(job_id in line for line in tls_lines):
+                tls_lines.append(design.bullet(
+                    "Stored historical evidence · scan %s · observed %s · %s" % (
+                        job_id, str(item.get("scanned_at") or "-")[:19], " · ".join(fields),
+                    )
+                ))
     lines = [
         design.admin_signature("Source Detail")[0], design.ADMIN_RULE,
         design.display("SOURCE DETAIL"), "",
@@ -398,16 +481,19 @@ async def show_detail(q, tg_id, number):
     if imports:
         for item in imports:
             lines.append(design.bullet("Import %s · %s · %s · %s" % (
-                item.get("import_id"), item.get("module"), item.get("filename"),
-                item.get("validation_status"),
+                item.get("import_id"), item.get("module") or "-",
+                item.get("filename") or "-", item.get("validation_status") or "-",
             )))
     if not discovered and not imports:
         lines.append(design.note("No discovery or import history found."))
-    lines += ["", design.category("🔒", "TLS Findings")]
+    lines += ["", design.category("🔒", "TLS Findings (Stored Historical Evidence)")]
     if tls_lines:
         lines += tls_lines
+        lines.append(design.note(
+            "These findings come from stored scan results. They are not a fresh TLS verification."
+        ))
     else:
-        lines.append(design.note("No TLS findings were stored for related scans."))
+        lines.append(design.note("No stored TLS findings were found for related scans."))
     lines += ["", design.category("🧬", "Associated Subdomains")]
     if sub_rows:
         for sub in sub_rows:
@@ -420,9 +506,10 @@ async def show_detail(q, tg_id, number):
     lines += ["", design.category("📄", "Related Reports")]
     if reports:
         for rep in reports:
-            lines.append(design.bullet("%s · %s · %s · %s" % (
-                rep.get("report_id"), rep.get("format") or "-",
-                rep.get("status") or "-", str(rep.get("created_at") or "")[:19],
+            lines.append(design.bullet("%s · %s · %s · %s · %s" % (
+                rep.get("report_id"), rep.get("report_type") or "-",
+                rep.get("format") or "-", rep.get("status") or "-",
+                str(rep.get("created_at") or "")[:19],
             )))
     else:
         lines.append(design.note("No related reports found."))
@@ -435,6 +522,7 @@ async def show_detail(q, tg_id, number):
             "🧩 Find Duplicates", callback_data="admin:src:duplicates:%s" % number,
         )])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:sources", kb))
+
 
 
 async def search_prompt(q):

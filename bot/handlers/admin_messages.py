@@ -598,9 +598,18 @@ async def retry_delivery(bot, delivery_id):
     caption = str(row.get("message_text") or "").strip()
     try:
         if dtype == "REPORT":
-            doc, filename, _rtype = await _load_report(
-                recipient_id, row.get("scan_reference"),
-            )
+            doc = filename = None
+            report_id = row.get("report_id")
+            if report_id:
+                from reports.generation import load_report_file
+                report_row = await db.fetchone(
+                    "SELECT * FROM report_records WHERE report_id=?", (report_id,),
+                )
+                doc, filename, _rtype = await load_report_file(report_row)
+            if doc is None:
+                doc, filename, _rtype = await _load_report(
+                    recipient_id, row.get("scan_reference"),
+                )
             if doc is None:
                 raise ValueError("The stored report is not available for this user.")
             final_caption = (
@@ -647,12 +656,32 @@ async def retry_delivery(bot, delivery_id):
             attempts=attempts,
         )
         await _notify_recipient(recipient_id, delivery_id, subject, detail)
+        await _adjust_batch_counts(row.get("broadcast_id"), success=True)
         return {
             "ok": True, "delivery_id": delivery_id, "message_id": message_id,
         }
     except Exception as e:
         await update_delivery(delivery_id, "FAILED", error=e, attempts=attempts)
+        await _adjust_batch_counts(row.get("broadcast_id"), success=False)
         return {"ok": False, "delivery_id": delivery_id, "error": str(e)[:300]}
+
+
+async def _adjust_batch_counts(broadcast_id, success):
+    if not broadcast_id:
+        return
+    db = await get_db()
+    batch = await db.fetchone(
+        "SELECT delivered, failed FROM admin_message_batches WHERE broadcast_id=?",
+        (broadcast_id,),
+    )
+    if not batch:
+        return
+    # A retried row moves out of the FAILED count when Telegram accepts it.
+    delivered = int(batch.get("delivered") or 0) + (1 if success else 0)
+    failed = int(batch.get("failed") or 0) + (-1 if success else 1)
+    await db.update("admin_message_batches", {
+        "delivered": delivered, "failed": max(0, failed),
+    }, "broadcast_id=?", (broadcast_id,))
 
 
 def _target_prompt_markup(target_id, label="❌ Cancel"):

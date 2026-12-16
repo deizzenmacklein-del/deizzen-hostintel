@@ -1,5 +1,7 @@
 """Message Users dashboard: individual, selected, bulk and filtered messaging."""
+import asyncio
 import logging
+import sqlite3
 import uuid
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -91,6 +93,7 @@ async def ensure_templates():
 
 
 async def dashboard(q, context, tg_id):
+    from bot.ui.emoji import get as emoji_get
     db = await get_db()
     eligible = await _one(db, "SELECT COUNT(*) c FROM users WHERE state='APPROVED'")
     sent = await _one(db, "SELECT COUNT(*) c FROM admin_messages")
@@ -107,7 +110,7 @@ async def dashboard(q, context, tg_id):
         design.field("Successful Telegram deliveries", delivered),
         design.field("Failed deliveries", failed),
         "",
-        design.category("📨", "Recent Message Activity"),
+        design.category(emoji_get("admin.messages", "📨"), "Recent Message Activity"),
     ]
     if not recent:
         lines.append(design.note("No messages have been sent yet."))
@@ -119,27 +122,32 @@ async def dashboard(q, context, tg_id):
         )))
     lines += ["", design.note("DELIVERED means Telegram accepted the message. It is not a read receipt.")]
     markup = feature_section_menu_messages([
-        ("👤 Message One User", "admin:msg:one:1"),
-        ("👥 Message Selected Users", "admin:msg:selected"),
-        ("📢 Message All Eligible Users", "admin:msg:all"),
-        ("🏷️ Message by Account Status", "admin:msg:status"),
-        ("👥 Message by User Group", "admin:msg:group"),
-        ("📜 Message History", "admin:msg:history"),
-        ("⚠️ Failed Deliveries", "admin:msg:history:failed"),
-        ("📝 Saved Templates", "admin:msg:templates"),
+        ("%s Message One User" % emoji_get("admin.messages.one", "👤"), "admin:msg:one:1"),
+        ("%s Message Selected Users" % emoji_get("admin.messages.selected", "👥"), "admin:msg:selected"),
+        ("%s Message All Eligible Users" % emoji_get("admin.messages.all", "📢"), "admin:msg:all"),
+        ("%s Message by Account Status" % emoji_get("admin.messages.by_status", "🏷️"), "admin:msg:status"),
+        ("%s Message by User Group" % emoji_get("admin.messages.by_group", "👥"), "admin:msg:group"),
+        ("%s Broadcast Stored Report" % emoji_get("admin.messages.reports", "📄"), "admin:msg:report"),
+        ("%s Message History" % emoji_get("admin.messages.history", "📜"), "admin:msg:history"),
+        ("%s Failed Deliveries" % emoji_get("admin.messages.failed", "⚠️"), "admin:msg:history:failed"),
+        ("%s Saved Templates" % emoji_get("admin.messages.templates", "📝"), "admin:msg:templates"),
     ])
     await _screen(q, "\n".join(lines), markup)
 
 
 def feature_section_menu_messages(items):
+    from bot.ui.emoji import get as emoji_get
     rows = []
     for i in range(0, len(items), 2):
         rows.append([InlineKeyboardButton(lbl, callback_data=cb) for lbl, cb in items[i:i + 2]])
     rows.append([
-        InlineKeyboardButton("↩️ Back", callback_data="admin:menu"),
-        InlineKeyboardButton("👑 Admin Panel", callback_data="admin:menu"),
+        InlineKeyboardButton("%s Back" % emoji_get("navigation.back", "↩️"), callback_data="admin:menu"),
+        InlineKeyboardButton("%s Admin Panel" % emoji_get("brand.admin", "👑"), callback_data="admin:menu"),
     ])
-    rows.append([InlineKeyboardButton("🏠 Back to Main Dashboard", callback_data="user:menu")])
+    rows.append([InlineKeyboardButton(
+        "%s Back to Main Dashboard" % emoji_get("navigation.dashboard", "🏠"),
+        callback_data="user:menu",
+    )])
     return InlineKeyboardMarkup(rows)
 
 
@@ -502,16 +510,16 @@ async def resolve_scope(scope):
 
 
 async def _selected_eligible(tg_id):
-    db = await get_db()
+    from security.auth import get_user_state
     ids = sorted(_selected.get(tg_id, set()))
     eligible = []
     excluded_reasons = []
     for tid in ids:
-        row = await db.fetchone("SELECT telegram_id, state FROM users WHERE telegram_id=?", (tid,))
-        if row and str(row.get("state")).upper() in ELIGIBLE_STATES:
+        state = await get_user_state(tid)
+        if state in ELIGIBLE_STATES:
             eligible.append(tid)
         else:
-            excluded_reasons.append("%s: ineligible or missing account" % tid)
+            excluded_reasons.append("%s: ineligible or missing account (%s)" % (tid, state or "missing"))
     return eligible, excluded_reasons
 
 
@@ -1003,6 +1011,431 @@ async def template_use(q, context, tg_id, template_id):
     await _screen(q, "\n".join(lines), msg_nav(kb, "admin:message"))
 
 
+_report_locks = {}
+
+
+def _report_ud(context):
+    if context is not None and getattr(context, "user_data", None) is not None:
+        return context.user_data
+    return {}
+
+
+async def _report_accessible(tg_id, row):
+    """Only an admin's own reports, other administrators' reports, or the
+    primary owner's archive may be selected for a broadcast.  A normal user's
+    private report can never be exposed through this workflow."""
+    if not row:
+        return False
+    owner = row.get("owner_telegram_id")
+    if owner in (None, "", tg_id):
+        return True
+    try:
+        # Another administrator's report is allowed; a normal user's private
+        # report is never exposed, even to the primary owner by role alone.
+        return bool(owner) and await is_admin(owner)
+    except Exception:
+        return False
+
+
+async def report_picker(q, tg_id, page=1):
+    """Step 1 — select an available stored report from the archive."""
+    if not await _permitted(tg_id):
+        return
+    db = await get_db()
+    rows = await db.fetchall(
+        "SELECT * FROM report_records WHERE status='READY' ORDER BY id DESC LIMIT 100"
+    )
+    accessible = [r for r in rows if await _report_accessible(tg_id, r)]
+    lines = [
+        design.admin_signature("Broadcast Stored Report")[0], design.ADMIN_RULE,
+        design.display("SELECT STORED REPORT"), "",
+        design.note("Choose a stored report. The actual report file is delivered as a Telegram document."),
+        design.field("Available reports", len(accessible)), "",
+    ]
+    kb = []
+    for row in accessible[:12]:
+        lines.append(design.bullet("%s · %s · %s · %s" % (
+            row.get("report_id"), row.get("report_type"), row.get("format"),
+            row.get("filename") or row.get("reference") or "-",
+        )))
+        kb.append([InlineKeyboardButton(
+            "%s · %s" % (row.get("report_id"), str(row.get("report_type") or "")[:24]),
+            callback_data="admin:msg:report_pick:%s" % row.get("report_id"),
+        )])
+    if not accessible:
+        lines.append(design.note("No stored reports are available for broadcast."))
+    kb.append([InlineKeyboardButton("❌ Cancel", callback_data="admin:message")])
+    await _screen(q, "\n".join(lines), msg_nav(kb))
+
+
+async def select_broadcast_report(q, context, tg_id, report_id):
+    """Verify report existence/ownership and start scope selection."""
+    if not await _permitted(tg_id):
+        return
+    from reports.generation import load_report_file
+    db = await get_db()
+    row = await db.fetchone("SELECT * FROM report_records WHERE report_id=?", (report_id,))
+    if not row or str(row.get("status") or "").upper() != "READY":
+        await _screen(q, "\n".join([
+            design.admin_signature("Broadcast Stored Report")[0], design.ADMIN_RULE,
+            design.display("REPORT NOT AVAILABLE"), "",
+            design.warning("The selected report is missing or is not READY."),
+        ]), msg_nav([[InlineKeyboardButton("↩️ Choose Report", callback_data="admin:msg:report")]]))
+        return
+    if not await _report_accessible(tg_id, row):
+        await log_audit(tg_id, "report_broadcast_denied", "report", report_id,
+                        "Report ownership check failed", severity="WARNING")
+        await _screen(q, "\n".join([
+            design.admin_signature("Broadcast Stored Report")[0], design.ADMIN_RULE,
+            design.display("REPORT ACCESS DENIED"), "",
+            design.warning("This report belongs to another user and cannot be broadcast."),
+        ]), msg_nav([[InlineKeyboardButton("↩️ Choose Report", callback_data="admin:msg:report")]]))
+        return
+    doc, filename, rtype = await load_report_file(row)
+    if not doc:
+        await _screen(q, "\n".join([
+            design.admin_signature("Broadcast Stored Report")[0], design.ADMIN_RULE,
+            design.display("REPORT FILE UNAVAILABLE"), "",
+            design.field("Report", report_id),
+            design.warning("The stored report file is missing and cannot be regenerated from its archive reference."),
+        ]), msg_nav([[InlineKeyboardButton("↩️ Choose Report", callback_data="admin:msg:report")]]))
+        return
+    ud = _report_ud(context)
+    ud["admin_broadcast_report"] = {
+        "report_id": row.get("report_id"),
+        "reference": row.get("reference"),
+        "filename": filename or row.get("filename") or "report.pdf",
+        "format": str(row.get("format") or "pdf").lower(),
+        "report_type": rtype or row.get("report_type"),
+        "idempotency_key": new_id("BCID"),
+    }
+    ud.pop("admin_broadcast_scope", None)
+    await report_scope_menu(q, context, tg_id)
+
+
+async def report_scope_menu(q, context, tg_id, note=None):
+    """Step 2 — select single, selected, all or filtered recipients."""
+    if not await _permitted(tg_id):
+        return
+    ud = _report_ud(context)
+    payload = ud.get("admin_broadcast_report")
+    if not payload:
+        return await report_picker(q, tg_id)
+    lines = [
+        design.admin_signature("Broadcast Stored Report")[0], design.ADMIN_RULE,
+        design.display("REPORT RECIPIENT SCOPE"), "",
+        design.field("Report", payload.get("report_id")),
+        design.field("Report type", payload.get("report_type")),
+        design.field("Reference", payload.get("reference")),
+        design.field("Format", str(payload.get("format") or "").upper()),
+        "",
+        design.note("Only APPROVED, non-restricted accounts are eligible. Excluded counts are shown before sending."),
+    ]
+    if note:
+        lines.append(design.warning(note))
+    kb = [
+        [InlineKeyboardButton("👤 One User", callback_data="admin:msg:report_scope:user"),
+         InlineKeyboardButton("👥 Selected Users", callback_data="admin:msg:report_scope:selected")],
+        [InlineKeyboardButton("📢 All Eligible Users", callback_data="admin:msg:report_scope:all")],
+    ]
+    for state in STATUS_GROUPS:
+        kb.append([InlineKeyboardButton(
+            "🏷️ Status: %s" % state, callback_data="admin:msg:report_scope:status:%s" % state,
+        )])
+    for key, label in (
+        ("approved_users", "Approved users"), ("administrators", "Administrators"),
+        ("new_users", "New users (last 7 days)"),
+        ("active_scanners", "Active scanners (last 30 days)"),
+        ("outstanding_invoices", "Users with outstanding invoices"),
+    ):
+        kb.append([InlineKeyboardButton(
+            "👥 Group: %s" % label, callback_data="admin:msg:report_scope:group:%s" % key,
+        )])
+    kb.append([
+        InlineKeyboardButton("↩️ Change Report", callback_data="admin:msg:report"),
+        InlineKeyboardButton("❌ Cancel", callback_data="admin:message"),
+    ])
+    await _screen(q, "\n".join(lines), msg_nav(kb))
+
+
+async def _report_scope_recipients(scope, admin_id=None):
+    """Resolve a report broadcast scope to eligible ids and exclusion detail."""
+    from security.auth import expire_suspensions, get_user_state
+    db = await get_db()
+    await expire_suspensions()
+    scope = str(scope or "all")
+    eligible, excluded = [], 0
+    reasons = []
+    if scope == "selected":
+        ids = sorted(_selected.get(admin_id, set()))
+        for tid in ids:
+            state = await get_user_state(tid)
+            if state in ELIGIBLE_STATES:
+                eligible.append(int(tid))
+            else:
+                excluded += 1
+                reasons.append("%s: %s" % (tid, state or "missing account"))
+        return eligible, excluded, reasons, "Selected users"
+    if scope.startswith("user:"):
+        try:
+            tid = int(scope.split(":", 1)[1])
+        except ValueError:
+            return [], 1, ["Invalid Telegram ID"], "One user"
+        state = await get_user_state(tid)
+        if state in ELIGIBLE_STATES:
+            return [tid], 0, [], "User %s" % tid
+        return [], 1, ["%s: %s" % (tid, state or "missing account")], "User %s" % tid
+    if scope == "all":
+        rows = await db.fetchall("SELECT telegram_id FROM users ORDER BY id ASC")
+        for row in rows:
+            tid = int(row["telegram_id"])
+            state = await get_user_state(tid)
+            if state in ELIGIBLE_STATES:
+                eligible.append(tid)
+            else:
+                excluded += 1
+                reasons.append("%s: %s" % (tid, state or "missing account"))
+        return eligible, excluded, reasons, "All eligible users"
+    if scope.startswith("status:"):
+        wanted = scope.split(":", 1)[1].upper()
+        rows = await db.fetchall("SELECT telegram_id FROM users")
+        for row in rows:
+            tid = int(row["telegram_id"])
+            state = await get_user_state(tid)
+            if wanted in ELIGIBLE_STATES and state in ELIGIBLE_STATES:
+                eligible.append(tid)
+            elif state == wanted:
+                excluded += 1
+                reasons.append("%s: status %s is not eligible for broadcast" % (tid, state))
+        return eligible, excluded, reasons, "Account status %s" % wanted
+    if scope.startswith("group:"):
+        ids, excluded, reasons, label = await resolve_scope(scope)
+        for tid in ids:
+            if await get_user_state(tid) in ELIGIBLE_STATES:
+                eligible.append(int(tid))
+            else:
+                excluded += 1
+        return eligible, excluded, reasons, label
+    return [], 1, ["Unknown recipient scope"], str(scope)
+
+
+async def preview_broadcast_report(q, context, tg_id, scope):
+    """Step 3 — preview recipient count and report before confirmation."""
+    if not await _permitted(tg_id):
+        return
+    from reports.generation import load_report_file
+    ud = _report_ud(context)
+    payload = ud.get("admin_broadcast_report")
+    if not payload:
+        return await report_picker(q, tg_id)
+    db = await get_db()
+    row = await db.fetchone(
+        "SELECT * FROM report_records WHERE report_id=?", (payload.get("report_id"),),
+    )
+    if not row or str(row.get("status") or "").upper() != "READY" or not await _report_accessible(tg_id, row):
+        ud.pop("admin_broadcast_report", None)
+        return await report_picker(q, tg_id)
+    if scope == "user":
+        ud["admin_msg_mode"] = "report_user"
+        ud["admin_broadcast_scope"] = "user"
+        lines = [
+            design.admin_signature("Report Recipient")[0], design.ADMIN_RULE,
+            design.display("MESSAGE ONE USER"), "",
+            design.field("Report", payload.get("report_id")),
+            design.note("Send the Telegram ID of the single recipient."),
+            design.note("Send /cancel to stop."),
+        ]
+        await _screen(q, "\n".join(lines), msg_nav([[InlineKeyboardButton(
+            "❌ Cancel", callback_data="admin:msg:report_scope_menu",
+        )]]))
+        return
+    ids, excluded, reasons, label = await _report_scope_recipients(scope, tg_id)
+    doc, filename, rtype = await load_report_file(row)
+    if not doc:
+        await _screen(q, "\n".join([
+            design.admin_signature("Report Broadcast Preview")[0], design.ADMIN_RULE,
+            design.display("REPORT FILE UNAVAILABLE"), "",
+            design.warning("The report file is missing and could not be regenerated."),
+        ]), msg_nav([[InlineKeyboardButton("↩️ Choose Report", callback_data="admin:msg:report")]]))
+        return
+    payload["filename"] = filename or payload.get("filename")
+    payload["report_type"] = rtype or payload.get("report_type")
+    ud["admin_broadcast_report"] = payload
+    ud["admin_broadcast_scope"] = scope
+    ud["admin_broadcast_scope_label"] = label
+    lines = [
+        design.admin_signature("Report Broadcast Preview")[0], design.ADMIN_RULE,
+        design.display("REPORT BROADCAST PREVIEW"), "",
+        design.field("Report reference", payload.get("report_id")),
+        design.field("Report type", payload.get("report_type")),
+        design.field("Source reference", payload.get("reference") or "-"),
+        design.field("Format", str(payload.get("format") or "").upper()),
+        design.field("File name", payload.get("filename")),
+        design.field("Target", label),
+        design.field("Intended recipients", len(ids)),
+        design.field("Excluded recipients", excluded),
+        "",
+        design.note("The actual report file will be sent as a Telegram document. DELIVERED means Telegram accepted the message, not that it was read."),
+    ]
+    if reasons:
+        lines.append(design.note("Exclusions: " + "; ".join(str(r) for r in reasons[:8])[:500]))
+    kb = []
+    if ids:
+        kb.append([InlineKeyboardButton(
+            "✅ Confirm & Send Report to %d Recipients" % len(ids),
+            callback_data="admin:msg:report_send",
+        )])
+    kb.append([
+        InlineKeyboardButton("↩️ Change Scope", callback_data="admin:msg:report_scope_menu"),
+        InlineKeyboardButton("❌ Cancel", callback_data="admin:message"),
+    ])
+    await _screen(q, "\n".join(lines), msg_nav(kb))
+
+
+async def send_broadcast_report(q, context, tg_id):
+    """Step 4 — deliver the confirmed report file and record every result."""
+    if not await _permitted(tg_id):
+        return
+    from reports.generation import load_report_file
+    ud = _report_ud(context)
+    payload = ud.get("admin_broadcast_report")
+    if not payload or not payload.get("idempotency_key"):
+        await _screen(q, "\n".join([
+            design.category(design.GLYPH["warning"], "No Report Prepared"),
+            "",
+            design.note("Select a stored report and preview it before sending. A repeated confirmation does not send twice."),
+        ]), msg_nav([[InlineKeyboardButton("📄 Choose Report", callback_data="admin:msg:report")]]))
+        return
+    key = payload["idempotency_key"]
+    lock = _report_locks.setdefault((tg_id, key), asyncio.Lock())
+    async with lock:
+        payload = ud.get("admin_broadcast_report")
+        if not payload or payload.get("idempotency_key") != key:
+            await _screen(q, "\n".join([
+                design.category(design.GLYPH["done"], "Report Broadcast Already Processed"), "",
+                design.note("This confirmation was already processed. No duplicate was sent."),
+            ]), msg_nav([[InlineKeyboardButton("📜 Message History", callback_data="admin:msg:batches")]]))
+            return
+        scope = ud.get("admin_broadcast_scope") or "all"
+        label = ud.get("admin_broadcast_scope_label") or scope
+        # Consume before any await that reaches Telegram.  Repeated or
+        # simultaneous confirmation callbacks find no pending report.
+        ud.pop("admin_broadcast_report", None)
+        ud.pop("admin_broadcast_scope", None)
+        ud.pop("admin_broadcast_scope_label", None)
+        db = await get_db()
+        row = await db.fetchone(
+            "SELECT * FROM report_records WHERE report_id=?", (payload.get("report_id"),),
+        )
+        if not row or str(row.get("status") or "").upper() != "READY" or not await _report_accessible(tg_id, row):
+            await _screen(q, "\n".join([
+                design.category(design.GLYPH["denied"], "Report Not Available"), "",
+                design.warning("The selected report is no longer available. Nothing was sent."),
+            ]), msg_nav([[InlineKeyboardButton("📄 Choose Report", callback_data="admin:msg:report")]]))
+            return
+        doc, filename, rtype = await load_report_file(row)
+        if not doc:
+            await _screen(q, "\n".join([
+                design.category(design.GLYPH["warning"], "Report File Unavailable"), "",
+                design.warning("The report file is missing and could not be regenerated. Nothing was sent."),
+            ]), msg_nav([[InlineKeyboardButton("📄 Choose Report", callback_data="admin:msg:report")]]))
+            return
+        ids, excluded, reasons, label = await _report_scope_recipients(scope, tg_id)
+        broadcast_id = new_id("BC")
+        now = now_iso()
+        filename = filename or payload.get("filename") or "report.pdf"
+        caption = ("%s report · %s" % (rtype or row.get("report_type") or "Stored", payload.get("reference") or row.get("reference") or ""))[:1000]
+        try:
+            await db.insert("admin_message_batches", {
+                "broadcast_id": broadcast_id, "admin_telegram_id": tg_id, "scope": scope,
+                "subject": "Stored report broadcast",
+                "message_text": caption, "message_type": "REPORT",
+                "intended": len(ids), "excluded": excluded,
+                "excluded_reasons": "; ".join(str(r) for r in reasons or [])[:2000],
+                "delivered": 0, "failed": 0, "pending": len(ids),
+                "report_id": row.get("report_id"),
+                "report_reference": row.get("reference"),
+                "idempotency_key": key, "created_at": now,
+            })
+        except sqlite3.IntegrityError:
+            existing = await db.fetchone(
+                "SELECT * FROM admin_message_batches WHERE idempotency_key=?", (key,),
+            )
+            await _screen(q, "\n".join([
+                design.category(design.GLYPH["done"], "Report Broadcast Already Processed"), "",
+                design.field("Broadcast reference", (existing or {}).get("broadcast_id") or "-"),
+                design.note("This confirmation was already processed. No duplicate was sent."),
+            ]), msg_nav([[InlineKeyboardButton("📜 Message History", callback_data="admin:msg:batches")]]))
+            return
+        bot = getattr(context, "bot", None) if context is not None else None
+        delivered = failed = 0
+        final_caption = (
+            caption + "\n\n⚡ DEIZZEN HOSTINTEL · POWERED BY DEIZZEN 001"
+        )[:1024]
+        for recipient in ids:
+            delivery = await record_delivery(
+                tg_id, recipient, message_text=caption,
+                document_name=filename, document_type="REPORT",
+                scan_reference=row.get("reference"), attempts=1,
+            )
+            delivery_id = delivery["delivery_id"]
+            await db.update("admin_messages", {
+                "broadcast_id": broadcast_id, "report_id": row.get("report_id"),
+                "message_type": "REPORT",
+            }, "delivery_id=?", (delivery_id,))
+            if bot is None or not callable(getattr(bot, "send_document", None)):
+                await update_delivery(delivery_id, "FAILED", error="Telegram bot is not available.")
+                failed += 1
+                continue
+            try:
+                sent = await bot.send_document(
+                    chat_id=recipient, document=doc, filename=filename,
+                    caption=final_caption,
+                )
+                await update_delivery(
+                    delivery_id, "DELIVERED",
+                    telegram_message_id=getattr(sent, "message_id", None),
+                )
+                try:
+                    from notifications.centre import SYSTEM, add
+                    await add(recipient, SYSTEM, "admin_message",
+                              subject="Stored report from the administrator",
+                              detail=caption[:240],
+                              dedupe_key="admin_message:%s" % delivery_id)
+                except Exception:
+                    pass
+                delivered += 1
+            except Exception as exc:
+                await update_delivery(delivery_id, "FAILED", error=str(exc)[:400])
+                failed += 1
+        await db.update("admin_message_batches", {
+            "delivered": delivered, "failed": failed, "pending": 0,
+            "finished_at": now_iso(),
+        }, "broadcast_id=?", (broadcast_id,))
+        await log_audit(tg_id, "report_broadcast", "broadcast", broadcast_id,
+                        "report=%s intended=%d excluded=%d delivered=%d failed=%d" % (
+                            row.get("report_id"), len(ids), excluded, delivered, failed))
+    lines = [
+        design.admin_signature("Report Broadcast Complete")[0], design.ADMIN_RULE,
+        design.display("REPORT BROADCAST RESULT"), "",
+        design.field("Broadcast reference", broadcast_id),
+        design.field("Report reference", row.get("report_id")),
+        design.field("Report type", rtype or row.get("report_type")),
+        design.field("File name", filename),
+        design.field("Target", label),
+        design.field("Intended recipients", len(ids)),
+        design.field("Excluded recipients", excluded),
+        design.field("Delivered", delivered),
+        design.field("Failed", failed),
+        "",
+        design.note("DELIVERED means Telegram accepted the report file. Inspect failed deliveries in Message History."),
+    ]
+    await _screen(q, "\n".join(lines), msg_nav([
+        [InlineKeyboardButton("📨 Broadcast Detail", callback_data="admin:msg:batch:%s" % broadcast_id)],
+        [InlineKeyboardButton("⚠️ Failed Deliveries", callback_data="admin:msg:history:failed")],
+    ], "admin:message"))
+
+
 async def handle_text(update, context, text):
     data = getattr(context, "user_data", None) or {}
     mode = data.get("admin_msg_mode")
@@ -1034,5 +1467,13 @@ async def handle_text(update, context, text):
             return True
         await update.message.reply_text("✅ Template saved: %s" % tid)
         await templates_screen(q, tg_id)
+        return True
+    if mode == "report_user":
+        raw = text.strip()
+        if not raw.lstrip("-").isdigit():
+            await update.message.reply_text("⚠️ Send a numeric Telegram ID.")
+            data["admin_msg_mode"] = "report_user"
+            return True
+        await preview_broadcast_report(q, context, tg_id, "user:%s" % raw)
         return True
     return False

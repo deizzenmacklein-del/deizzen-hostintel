@@ -839,11 +839,11 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         doc = history_xlsx(rows, owner=identity)
         await q.message.reply_document(document=doc, filename="scan-history.xlsx")
     elif data == "user:compare":
+        # Legacy Compare Scans callback stays harmless: no comparison screen
+        # and no data are exposed after the feature was removed from the UI.
         lines = [
-            design.category("⚖️", "Compare Scans"), "",
-            design.field("Usage", "/compare SCAN-xxxx SCAN-yyyy"),
-            "",
-            design.note("Find scan IDs in My Scan History."),
+            design.category(design.GLYPH["denied"], "Feature Not Available"), "",
+            design.note("Compare Scans is not available in the Phase 1 user interface."),
         ]
         await replace_screen(q, render("\n".join(lines)), markup=back_to_user_menu())
     elif data == "user:reports" or data.startswith("user:reports:page:"):

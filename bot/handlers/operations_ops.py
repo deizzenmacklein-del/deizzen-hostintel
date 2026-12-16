@@ -521,31 +521,33 @@ async def retry_scan_admin(q, tg_id, job_id):
             design.warning("This account lacks the required permission."),
         ]), submenu_kb("admin:sec:scans", []))
         return
-    db = await get_db()
-    row = await db.fetchone("SELECT * FROM scan_jobs WHERE job_id=?", (job_id,))
-    if not row:
-        await show_scan_detail(q, tg_id, job_id)
+    from workers.scan_retry import enqueue_scan_retry
+    queued, error = await enqueue_scan_retry(job_id, tg_id)
+    if error or not queued:
+        await _screen(q, "\n".join([
+            design.admin_signature("Scan Retry")[0], design.ADMIN_RULE,
+            design.display("RETRY NOT QUEUED"), "",
+            design.field("Original scan", job_id),
+            design.warning(error or "The retry could not be queued."),
+        ]), submenu_kb("admin:sec:scans", [
+            [InlineKeyboardButton("🖥️ View Scan", callback_data="admin:ops:detail:%s" % job_id)],
+        ]))
         return
-    now = now_iso()
-    # Queue a new independent scan record; keep the failed record intact.
-    from bot.handlers.scan_ref import new_scan_ref
-    new_id = new_scan_ref()
-    await db.insert("scan_jobs", {
-        "job_id": new_id, "user_telegram_id": row.get("user_telegram_id"),
-        "scan_type": row.get("scan_type"), "target": row.get("target"),
-        "status": "PENDING", "mode": row.get("mode") or "auto",
-        "options": row.get("options"), "created_at": now,
-    })
+    new_id = queued["job_id"]
     await log_audit(tg_id, "scan_requeued", "scan_job", new_id,
-                    "created from failed scan %s" % job_id)
+                    "worker retry queued from scan %s (background %s)" % (
+                        job_id, queued.get("background_job_id") or "existing"))
     lines = [
-        design.category(design.GLYPH["done"], "Scan Queued"), "",
+        design.category(design.GLYPH["done"],
+                        "Retry Already Queued" if queued.get("existing") else "Scan Retry Queued"),
+        "",
         design.field("New Scan ID", new_id),
         design.field("Original scan", job_id),
-        design.field("Target", row.get("target")),
-        design.field("Status", "PENDING"),
-        design.note("The failed record and its diagnostic are preserved."),
+        design.field("Status", queued.get("status") or "PENDING"),
+        design.field("Background job", queued.get("background_job_id") or "existing worker job"),
     ]
+    if not queued.get("existing"):
+        lines += [design.note("The worker consumes this retry. The original scan history is preserved.")]
     await _screen(q, "\n".join(lines), InlineKeyboardMarkup([
         [InlineKeyboardButton("🖥️ View Queued Scan", callback_data="admin:ops:detail:%s" % new_id)],
         [InlineKeyboardButton("📋 Scan List", callback_data="admin:ops:list:all:1")],

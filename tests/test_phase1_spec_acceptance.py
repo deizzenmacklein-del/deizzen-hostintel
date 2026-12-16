@@ -320,6 +320,7 @@ class FakeInlineBot:
 async def test_backup_restore_requires_owner_and_retention_protects_finance():
     from bot.handlers import system_admin
     db = await get_db()
+    await system_admin.ensure_retention_defaults()
     backup = await backup_create_helper()
     assert backup is not None
     # A non-primary administrator cannot execute restore.
@@ -351,6 +352,7 @@ async def backup_create_helper():
 @pytest.mark.asyncio
 async def test_invoice_draft_edit_and_xlsx_generation():
     from billing import invoices as inv
+    await _approved(9401, "invoice_customer")
     draft = await inv.create_draft(9401, 1001, [{"description": "Test item", "quantity": 2, "unit_price": 100}])
     invoice_id = draft["invoice_id"]
     updated = await inv.update_draft(

@@ -25,13 +25,37 @@ def fresh_screens():
 
 @pytest.fixture(autouse=True)
 async def fresh_db():
-    # Reset DB singleton between tests.
+    # Every test gets its own database file.  This prevents fixed user IDs or
+    # earlier approvals from leaking into another test, regardless of order.
     import database.db as dbmod
+    from config.settings import Config
+
+    old_path = dbmod.DB_PATH
+    old_config_path = Config.DATABASE_PATH
+    old_env_path = os.environ.get("DATABASE_PATH")
+    handle, path = tempfile.mkstemp(prefix="hostintel-test-", suffix=".db")
+    os.close(handle)
+    dbmod.DB_PATH = path
+    Config.DATABASE_PATH = path
+    os.environ["DATABASE_PATH"] = path
     dbmod._db_instance = None
     db = await dbmod.get_db()
-    yield db
     try:
-        await db.close()
-    except Exception:
-        pass
-    dbmod._db_instance = None
+        yield db
+    finally:
+        try:
+            await db.close()
+        except Exception:
+            pass
+        dbmod._db_instance = None
+        dbmod.DB_PATH = old_path
+        Config.DATABASE_PATH = old_config_path
+        if old_env_path is None:
+            os.environ.pop("DATABASE_PATH", None)
+        else:
+            os.environ["DATABASE_PATH"] = old_env_path
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            try:
+                os.remove(path + suffix)
+            except FileNotFoundError:
+                pass

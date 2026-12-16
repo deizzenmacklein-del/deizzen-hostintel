@@ -50,4 +50,8 @@ async def test_compare_command_requires_ownership(monkeypatch):
     upd = FakeUpd(1001)
     ctx = FakeCtx(["NOPE1", "NOPE2"])
     await compare_command(upd, ctx)
-    assert any("not found" in r.lower() or "not owned" in r.lower() for r in upd.message.replies)
+    # Phase 1 removed Compare Scans from the user interface. The legacy
+    # command must now refuse access and must not expose scan ownership data.
+    replies = [str(r).lower() for r in upd.message.replies]
+    assert replies and any("not available" in r for r in replies)
+    assert not any("not found" in r or "not owned" in r for r in replies)

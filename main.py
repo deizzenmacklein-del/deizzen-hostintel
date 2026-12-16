@@ -107,7 +107,7 @@ def main():
     from bot.handlers.image_ops import image_command, image_message_handler
     from bot.handlers.commands import (
         scan_command, sni_command, ws_command, discover_command,
-        history_command, compare_command, account_command, help_command, admin_command,
+        history_command, account_command, help_command, admin_command,
         ports_command, fetch_command, engines_command, benchmark_command,
         approve_command, reject_command, block_command, suspend_command,
         restore_command, backup_command, appoint_admin_command,
@@ -126,7 +126,6 @@ def main():
     app.add_handler(CommandHandler("import", import_command))
     app.add_handler(CommandHandler("history", history_command))
     app.add_handler(CommandHandler("notifications", notifications_command))
-    app.add_handler(CommandHandler("compare", compare_command))
     app.add_handler(CommandHandler("account", account_command))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("engines", engines_command))

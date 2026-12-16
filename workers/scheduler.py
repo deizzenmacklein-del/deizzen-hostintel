@@ -55,6 +55,7 @@ def register_job_handler(job_type, handler):
 class Scheduler:
     def __init__(self, bot=None):
         self.bot = bot
+        self.worker_id = "WRK-%s-%s" % (os.getpid(), __import__("uuid").uuid4().hex[:6])
         self.running = False
         self.tasks = []
         self.job_semaphore = asyncio.Semaphore(Config.MAX_CONCURRENCY)
@@ -82,6 +83,16 @@ class Scheduler:
             await recover_pending()
         except Exception:
             pass
+        try:
+            from reports.scheduled_execution import recover_scheduled_reports
+            await recover_scheduled_reports()
+        except Exception:
+            logger.exception("Scheduled report recovery failed")
+        try:
+            from security.auth import expire_suspensions
+            await expire_suspensions()
+        except Exception:
+            logger.exception("Suspension expiry startup check failed")
         await self._ensure_state("monitoring", enabled=True)
         await self._ensure_state("backup", enabled=True)
         await self._ensure_state("daily_summary", enabled=True)
@@ -91,6 +102,7 @@ class Scheduler:
             asyncio.create_task(self._daily_summary_loop(), name="daily_summary_loop"),
             asyncio.create_task(self._job_worker_loop(), name="job_worker_loop"),
             asyncio.create_task(self._notification_loop(), name="notification_loop"),
+            asyncio.create_task(self._scheduled_reports_loop(), name="scheduled_reports_loop"),
         ]
         logger.info("Scheduler started")
 
@@ -219,6 +231,17 @@ class Scheduler:
         if jt in _JOB_HANDLERS:
             handler = _JOB_HANDLERS[jt]
             return await handler(row, payload, self.bot)
+        if jt == "scan_retry":
+            from workers.scan_retry import execute_scan_retry
+            scan_job_id = payload.get("scan_job_id")
+            db = await get_db()
+            if scan_job_id:
+                await db.execute(
+                    "UPDATE scan_jobs SET worker_id=? WHERE job_id=? AND worker_id IS NULL",
+                    (self.worker_id, scan_job_id),
+                )
+                await db.conn.commit()
+            return await execute_scan_retry(payload, self.worker_id, self.bot)
         if jt == "host_scan":
             from scanner.host_scanner.host_scanner import scan_host
             target = row.get("target")
@@ -245,6 +268,11 @@ class Scheduler:
                 enabled = row["enabled"] if row else 1
                 if enabled and not await is_lockdown_active():
                     await run_monitoring_cycle()
+                try:
+                    from security.auth import expire_suspensions
+                    await expire_suspensions()
+                except Exception:
+                    logger.exception("Suspension expiry check failed")
                 await self._mark_run("monitoring")
                 await asyncio.sleep(60)
             except asyncio.CancelledError:
@@ -354,6 +382,22 @@ class Scheduler:
             logger.error("owner notification failed: %s", e)
             from security.audit import log_audit
             await log_audit(Config.PRIMARY_OWNER_ID, "notification_failed", "telegram", "owner", str(e), "HIGH")
+
+    async def run_due_scheduled_reports(self, now=None):
+        from reports.scheduled_execution import process_due_scheduled_reports
+        return await process_due_scheduled_reports(bot=self.bot, now=now)
+
+    async def _scheduled_reports_loop(self):
+        while self.running and not self._stop_event.is_set():
+            try:
+                if not await is_lockdown_active():
+                    await self.run_due_scheduled_reports()
+                await asyncio.sleep(5)
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.exception("scheduled reports loop error: %s", e)
+                await asyncio.sleep(10)
 
     async def _notification_loop(self):
         while self.running and not self._stop_event.is_set():

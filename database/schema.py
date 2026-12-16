@@ -59,7 +59,10 @@ CREATE TABLE IF NOT EXISTS scan_jobs (
     cancel_flag INTEGER NOT NULL DEFAULT 0,
     cancelled_at TEXT,
     cancelled_by INTEGER,
-    cancel_reason TEXT
+    cancel_reason TEXT,
+    worker_id TEXT,
+    retry_of TEXT,
+    retry_count INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS host_scan_results (
@@ -549,6 +552,7 @@ CREATE TABLE IF NOT EXISTS admin_messages (
     error TEXT,
     attempts INTEGER NOT NULL DEFAULT 0,
     document_file_id TEXT,
+    report_id TEXT,
     created_at TEXT NOT NULL,
     delivered_at TEXT
 );
@@ -796,6 +800,8 @@ CREATE TABLE IF NOT EXISTS report_records (
     format TEXT,
     status TEXT NOT NULL DEFAULT 'READY',
     filename TEXT,
+    storage_path TEXT,
+    config_json TEXT,
     error TEXT,
     created_at TEXT NOT NULL,
     generated_at TEXT
@@ -844,8 +850,49 @@ CREATE TABLE IF NOT EXISTS scheduled_reports (
     enabled INTEGER NOT NULL DEFAULT 1,
     created_by INTEGER,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    report_type TEXT NOT NULL DEFAULT 'CONSOLIDATED',
+    format TEXT NOT NULL DEFAULT 'pdf',
+    template_id TEXT DEFAULT 'default',
+    timezone TEXT NOT NULL DEFAULT 'UTC',
+    time_of_day TEXT NOT NULL DEFAULT '09:00',
+    day_of_week INTEGER NOT NULL DEFAULT 1,
+    day_of_month INTEGER NOT NULL DEFAULT 1,
+    config_json TEXT,
+    last_error TEXT,
+    last_execution_ref TEXT,
+    last_report_id TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 3,
+    retry_at TEXT,
+    claim_token TEXT,
+    claimed_at TEXT,
+    lock_expires_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS scheduled_report_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT UNIQUE NOT NULL,
+    schedule_id TEXT NOT NULL,
+    scheduled_for TEXT NOT NULL,
+    trigger TEXT NOT NULL DEFAULT 'SCHEDULE',
+    status TEXT NOT NULL DEFAULT 'RUNNING',
+    attempt INTEGER NOT NULL DEFAULT 1,
+    execution_ref TEXT,
+    report_id TEXT,
+    recipients_total INTEGER NOT NULL DEFAULT 0,
+    delivered_count INTEGER NOT NULL DEFAULT 0,
+    failed_count INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    result_json TEXT,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(schedule_id, scheduled_for)
+);
+CREATE INDEX IF NOT EXISTS idx_scheduled_report_runs_schedule
+    ON scheduled_report_runs(schedule_id, id);
 
 CREATE TABLE IF NOT EXISTS evidence_records (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1012,8 +1059,13 @@ CREATE TABLE IF NOT EXISTS admin_message_batches (
     delivered INTEGER NOT NULL DEFAULT 0,
     failed INTEGER NOT NULL DEFAULT 0,
     pending INTEGER NOT NULL DEFAULT 0,
+    report_id TEXT,
+    report_reference TEXT,
+    idempotency_key TEXT,
     created_at TEXT NOT NULL,
     finished_at TEXT
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_message_batches_idem
+    ON admin_message_batches(idempotency_key);
 
 """

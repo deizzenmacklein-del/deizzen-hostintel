@@ -53,7 +53,7 @@ async def dashboard(q, tg_id):
         lines += ["", design.category("⚠️", "Missing Default Keys")]
         lines += [design.bullet(k) for k in stats["missing_keys"][:12]]
     rows = [
-        [InlineKeyboardButton("📚 All Mappings", callback_data="admin:sys:emoji:list:1")],
+        [InlineKeyboardButton("%s All Mappings" % emoji_registry.get("user.history", "🗂️"), callback_data="admin:sys:emoji:list:1")],
         [InlineKeyboardButton("🗂️ Categories", callback_data="admin:sys:emoji:cats")],
         [InlineKeyboardButton("🔍 Search", callback_data="admin:sys:emoji:search")],
         [InlineKeyboardButton("➕ Add Mapping", callback_data="admin:sys:emoji:add")],
@@ -160,7 +160,7 @@ async def show_add_prompt(q):
         design.display("ADD EMOJI MAPPING"), "",
         design.field("Format", "key | category | label | emoji | description"),
         design.note("Example: status.review | Scan Status | Review | 🔍 | Under review"),
-        design.note("Use a stable lowercase key. Duplicate keys update the existing mapping."),
+        design.note("Use a stable lowercase key. Existing keys cannot be duplicated here; open the mapping and use Edit to change it."),
         design.note("Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), _nav([[InlineKeyboardButton(

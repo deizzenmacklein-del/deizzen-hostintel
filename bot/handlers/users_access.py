@@ -78,6 +78,7 @@ def _row_label(row):
 
 
 async def dashboard(q, tg_id):
+    from bot.ui.emoji import get as emoji_get
     db = await get_db()
     counts = {}
     for status in ("PENDING", "APPROVED", "REJECTED", "BLOCKED", "SUSPENDED"):
@@ -101,16 +102,16 @@ async def dashboard(q, tg_id):
         design.note("Manage identities, access status, roles and permissions."),
     ]
     markup = feature_section_menu("users", [
-        ("🕒 Pending Requests", "admin:ua:pending"),
-        ("✅ Approved Users", "admin:ua:list:APPROVED:1"),
-        ("❌ Rejected Users", "admin:ua:list:REJECTED:1"),
-        ("🚫 Blocked Users", "admin:ua:list:BLOCKED:1"),
-        ("⏸️ Suspended Users", "admin:ua:list:SUSPENDED:1"),
-        ("👑 Administrators", "admin:ua:admins"),
-        ("👥 All Registered Users", "admin:ua:list:ALL:1"),
-        ("🔍 User Search", "admin:ua:search"),
-        ("🔐 Access & Permissions", "admin:ua:perms"),
-        ("📜 User Activity", "admin:ua:activity"),
+        ("%s Pending Requests" % emoji_get("users.pending", "🕒"), "admin:ua:pending"),
+        ("%s Approved Users" % emoji_get("users.approved", "✅"), "admin:ua:list:APPROVED:1"),
+        ("%s Rejected Users" % emoji_get("users.rejected", "❌"), "admin:ua:list:REJECTED:1"),
+        ("%s Blocked Users" % emoji_get("users.blocked", "🚫"), "admin:ua:list:BLOCKED:1"),
+        ("%s Suspended Users" % emoji_get("users.suspended", "⏸️"), "admin:ua:list:SUSPENDED:1"),
+        ("%s Administrators" % emoji_get("users.administrators", "👑"), "admin:ua:admins"),
+        ("%s All Registered Users" % emoji_get("users.all", "👥"), "admin:ua:list:ALL:1"),
+        ("%s User Search" % emoji_get("users.search", "🔍"), "admin:ua:search"),
+        ("%s Access & Permissions" % emoji_get("users.permissions", "🔐"), "admin:ua:perms"),
+        ("%s User Activity" % emoji_get("users.activity", "📜"), "admin:ua:activity"),
     ])
     await _screen(q, "\n".join(lines), markup)
 

@@ -171,15 +171,17 @@ async def route_admin(q, context, tg_id, data):
         elif action == "archive":
             await reporting_ops.report_archive(q, tg_id, _int(arg, 1))
         elif action == "generate":
-            await reporting_ops.show_generation(q, tg_id)
+            await reporting_ops.show_generation(q, tg_id, ud)
+        elif action == "wizard":
+            await reporting_ops.handle_wizard_callback(q, tg_id, ud, parts)
         elif action == "gen":
             fmt = parts[3] if len(parts) > 3 else "pdf"
             ref = parts[4] if len(parts) > 4 else ""
-            await reporting_ops.generate_export(q, tg_id, fmt, ref)
+            await reporting_ops.prefill_generation(q, tg_id, ud, "HOST_SCAN", "scan:%s" % ref, fmt)
         elif action == "genimg":
             fmt = parts[3] if len(parts) > 3 else "pdf"
             ref = parts[4] if len(parts) > 4 else ""
-            await reporting_ops.generate_export(q, tg_id, fmt, ref, image=True)
+            await reporting_ops.prefill_generation(q, tg_id, ud, "IMAGE_SCAN", "image:%s" % ref, fmt)
         elif action == "reexport":
             fmt = parts[3] if len(parts) > 3 else "pdf"
             ref = parts[4] if len(parts) > 4 else ""
@@ -202,7 +204,7 @@ async def route_admin(q, context, tg_id, data):
             await reporting_ops.show_templates(q, tg_id)
         elif action == "tpl":
             if len(parts) > 3 and parts[3] == "toggle":
-                await reporting_ops.toggle_template_option(q, tg_id, parts[4] if len(parts) > 4 else "")
+                await reporting_ops.toggle_template_option(q, tg_id, ":".join(parts[4:]))
             else:
                 await reporting_ops.show_templates(q, tg_id)
         elif action == "exports":
@@ -210,11 +212,20 @@ async def route_admin(q, context, tg_id, data):
         elif action == "schedules":
             await reporting_ops.show_schedules(q, tg_id)
         elif action == "schedule":
-            if len(parts) > 3 and parts[3] == "add":
+            sub = parts[3] if len(parts) > 3 else ""
+            schedule_id = parts[4] if len(parts) > 4 else ""
+            if sub == "add":
                 ud["admin_rep_mode"] = "schedule_add"
                 await reporting_ops.schedule_add_prompt(q)
-            elif len(parts) > 3 and parts[3] == "toggle":
-                await reporting_ops.toggle_schedule(q, tg_id, parts[4] if len(parts) > 4 else "")
+            elif sub == "toggle":
+                await reporting_ops.toggle_schedule(q, tg_id, schedule_id)
+            elif sub == "edit":
+                ud["admin_rep_mode"] = "schedule_edit:%s" % schedule_id
+                await reporting_ops.edit_schedule_prompt(q, tg_id, schedule_id)
+            elif sub == "delete":
+                await reporting_ops.schedule_delete_confirm(q, tg_id, schedule_id)
+            elif sub == "delete_confirm":
+                await reporting_ops.delete_schedule(q, tg_id, schedule_id)
             else:
                 await reporting_ops.show_schedules(q, tg_id)
         else:
@@ -635,6 +646,16 @@ async def route_admin(q, context, tg_id, data):
             await message_users.send_broadcast(q, context, tg_id)
         elif action == "bcast_media_send":
             await message_users.send_broadcast_media(q, context, tg_id)
+        elif action == "report":
+            await message_users.report_picker(q, tg_id)
+        elif action == "report_pick":
+            await message_users.select_broadcast_report(q, context, tg_id, parts[3] if len(parts) > 3 else "")
+        elif action == "report_scope_menu":
+            await message_users.report_scope_menu(q, context, tg_id)
+        elif action == "report_scope":
+            await message_users.preview_broadcast_report(q, context, tg_id, ":".join(parts[3:]))
+        elif action == "report_send":
+            await message_users.send_broadcast_report(q, context, tg_id)
         elif action == "batches":
             await message_users.batches_screen(q, tg_id)
         elif action == "batch":

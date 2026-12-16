@@ -82,75 +82,13 @@ async def fetch_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await failed(update, "Fetch Failed", e)
 
 async def compare_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    tg_id = update.effective_user.id
-    allowed, reason = await check_user_access(tg_id)
-    if not allowed:
-        await denied(update, f"Access not allowed: {reason}")
-        return
-    args = context.args or []
-    if len(args) < 2:
-        await update.message.reply_text(
-            "Usage: /compare <scan_ref_1> <scan_ref_2>",
-            reply_markup=back_to_user_menu(),
-        )
-        return
-    j1, j2 = args[0], args[1]
-    db = await get_db()
-    r1 = await db.fetchone("SELECT * FROM scan_jobs WHERE job_id=? AND user_telegram_id=?", (j1, tg_id))
-    r2 = await db.fetchone("SELECT * FROM scan_jobs WHERE job_id=? AND user_telegram_id=?", (j2, tg_id))
-    if not r1 or not r2:
-        await denied(update, "One or both scans were not found for this account.", title="Scan Not Found")
-        return
-    import json as _json
-    try:
-        a = _json.loads(r1.get("result_json") or "{}")
-        b = _json.loads(r2.get("result_json") or "{}")
-    except Exception as e:
-        await failed(update, "Comparison Failed", e)
-        return
-    if not a or not b:
-        await denied(update, "Scan data is missing or incomplete.", title="Comparison Unavailable")
-        return
-    # determine comparison type
-    if r1.get("scan_type") == "SNI_SCAN" or r2.get("scan_type") == "SNI_SCAN":
-        from intelligence.historical_comparison import compare_sni_scans
-        diff = compare_sni_scans(a, b)
-        lines = ["SNI COMPARISON", f"{j1} vs {j2}", f"Data class: {DATA_HISTORICAL}", ""]
-        for k, v in diff.items():
-            lines.append(f"{k}: {v}")
-    else:
-        from intelligence.historical_comparison import compare_host_scans
-        diff = compare_host_scans(a, b)
-        lines = ["HOST SCAN COMPARISON", f"{j1} vs {j2}", f"Data class: {DATA_HISTORICAL}", ""]
-        # summarize NEW/CHANGED/REMOVED/UNCHANGED
-        lines.append("Summary:")
-        for s in diff.get("summary", []):
-            lines.append(f"  - {s}")
-        lines.append("")
-        lines.append(f"IP changed: {diff.get('ip_changed')}")
-        if diff.get("ip_changes"):
-            lines.append(f"  {diff.get('ip_changes')}")
-        lines.append(f"DNS changed: {bool(diff.get('dns_changes'))}")
-        if diff.get("dns_changes"):
-            lines.append(f"  {diff.get('dns_changes')}")
-        lines.append(f"HTTP status changed: {diff.get('http_status_changed')}")
-        lines.append(f"Redirect changed: {diff.get('redirect_changed')}")
-        lines.append(f"Server changed: {diff.get('server_changed')}")
-        lines.append(f"CDN changed: {diff.get('cdn_changed')}")
-        lines.append(f"Tech changed: {diff.get('tech_changed')}")
-        lines.append(f"DNSSEC changed: {diff.get('dnssec_changed')}")
-        if diff.get("dnssec_changed"):
-            lines.append(f"  {diff.get('dnssec')}")
-        port_changes = diff.get("port_changes") or {}
-        if port_changes:
-            lines.append(f"Ports opened: {port_changes.get('opened')}")
-            lines.append(f"Ports closed: {port_changes.get('closed')}")
-            lines.append(f"Services changed: {port_changes.get('services_changed')}")
-    body = "\n".join(design.signature("Scan Comparison", meta=f"{j1} vs {j2}")) + "\n\n" + "\n".join(lines)
-    pages = render_pages(body)
-    for index, page in enumerate(pages):
-        last = index == len(pages) - 1
-        await update.message.reply_text(
-            page, parse_mode="HTML",
-            reply_markup=back_to_user_menu() if last else None,
-        )
+    """Legacy Compare Scans entry point.
+
+    Compare Scans is not part of the Phase 1 user interface.  The command is
+    deliberately disabled so old messages or bookmarks cannot reopen it.
+    """
+    await denied(
+        update,
+        "Compare Scans is not available in the Phase 1 user interface.",
+        title="Feature Not Available",
+    )

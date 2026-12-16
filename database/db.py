@@ -1,12 +1,15 @@
 """Database connection and helper utilities."""
 import aiosqlite
+import logging
 import os
+import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from config.settings import Config
 
 DB_PATH = Config.DATABASE_PATH
+logger = logging.getLogger(__name__)
 
 
 def now_iso():
@@ -31,59 +34,110 @@ class Database:
     async def init_schema(self):
         from database.schema import SCHEMA_SQL
         await self.conn.executescript(SCHEMA_SQL)
-        # lightweight migrations
-        for stmt in (
-            "ALTER TABLE scan_jobs ADD COLUMN result_json TEXT",
-            "ALTER TABLE scan_jobs ADD COLUMN cancel_flag INTEGER NOT NULL DEFAULT 0",
-            "ALTER TABLE scan_jobs ADD COLUMN cancelled_at TEXT",
-            "ALTER TABLE scan_jobs ADD COLUMN cancelled_by INTEGER",
-            "ALTER TABLE scan_jobs ADD COLUMN cancel_reason TEXT",
-            "ALTER TABLE registry_entries ADD COLUMN submitted_by INTEGER",
-            "ALTER TABLE registry_entries ADD COLUMN submitted_username TEXT",
-            "ALTER TABLE registry_entries ADD COLUMN submission_source TEXT",
-            "ALTER TABLE registry_entries ADD COLUMN submitted_at TEXT",
-            "ALTER TABLE admin_messages ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
-            "ALTER TABLE admin_messages ADD COLUMN document_file_id TEXT",
-            "ALTER TABLE administrators ADD COLUMN role TEXT",
-            "ALTER TABLE registry_entries ADD COLUMN source_ref TEXT",
-            "ALTER TABLE registry_entries ADD COLUMN target_type TEXT",
-            "ALTER TABLE registry_entries ADD COLUMN origin TEXT",
-            "ALTER TABLE registry_entries ADD COLUMN verification_status TEXT DEFAULT 'UNVERIFIED'",
-            "ALTER TABLE registry_entries ADD COLUMN updated_at TEXT",
-            "ALTER TABLE notifications ADD COLUMN ref_type TEXT",
-            "ALTER TABLE notifications ADD COLUMN ref_id TEXT",
-            "ALTER TABLE admin_messages ADD COLUMN broadcast_id TEXT",
-            "ALTER TABLE admin_messages ADD COLUMN message_type TEXT DEFAULT 'TEXT'",
-            "ALTER TABLE admin_messages ADD COLUMN subject TEXT",
-            "ALTER TABLE backups ADD COLUMN backup_type TEXT DEFAULT 'MANUAL'",
-            "ALTER TABLE backups ADD COLUMN status TEXT DEFAULT 'COMPLETED'",
-            "ALTER TABLE backups ADD COLUMN reference TEXT",
-            "ALTER TABLE provider_config ADD COLUMN last_success TEXT",
-            "ALTER TABLE provider_config ADD COLUMN last_failure TEXT",
-            "ALTER TABLE provider_config ADD COLUMN last_error TEXT",
-            "ALTER TABLE provider_config ADD COLUMN last_latency_ms INTEGER",
-            "ALTER TABLE audit_logs ADD COLUMN previous_value TEXT",
-            "ALTER TABLE audit_logs ADD COLUMN new_value TEXT",
-            "ALTER TABLE audit_logs ADD COLUMN result TEXT",
-            "ALTER TABLE invoices ADD COLUMN payment_instructions TEXT",
-            "ALTER TABLE users ADD COLUMN suspended_until TEXT",
+        # Additive, repeatable migrations.  A real migration failure is never
+        # hidden: an existing column is expected, every other error is raised
+        # after an actionable log line.
+        migrations = (
+            ("scan_jobs", "result_json", "TEXT"),
+            ("scan_jobs", "cancel_flag", "INTEGER NOT NULL DEFAULT 0"),
+            ("scan_jobs", "cancelled_at", "TEXT"),
+            ("scan_jobs", "cancelled_by", "INTEGER"),
+            ("scan_jobs", "cancel_reason", "TEXT"),
+            ("scan_jobs", "worker_id", "TEXT"),
+            ("scan_jobs", "retry_of", "TEXT"),
+            ("scan_jobs", "retry_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("registry_entries", "submitted_by", "INTEGER"),
+            ("registry_entries", "submitted_username", "TEXT"),
+            ("registry_entries", "submission_source", "TEXT"),
+            ("registry_entries", "submitted_at", "TEXT"),
+            ("admin_messages", "attempts", "INTEGER NOT NULL DEFAULT 0"),
+            ("admin_messages", "document_file_id", "TEXT"),
+            ("admin_messages", "report_id", "TEXT"),
+            ("admin_message_batches", "report_id", "TEXT"),
+            ("admin_message_batches", "report_reference", "TEXT"),
+            ("admin_message_batches", "idempotency_key", "TEXT"),
+            ("administrators", "role", "TEXT"),
+            ("registry_entries", "source_ref", "TEXT"),
+            ("registry_entries", "target_type", "TEXT"),
+            ("registry_entries", "origin", "TEXT"),
+            ("registry_entries", "verification_status", "TEXT DEFAULT 'UNVERIFIED'"),
+            ("registry_entries", "updated_at", "TEXT"),
+            ("notifications", "ref_type", "TEXT"),
+            ("notifications", "ref_id", "TEXT"),
+            ("admin_messages", "broadcast_id", "TEXT"),
+            ("admin_messages", "message_type", "TEXT DEFAULT 'TEXT'"),
+            ("admin_messages", "subject", "TEXT"),
+            ("backups", "backup_type", "TEXT DEFAULT 'MANUAL'"),
+            ("backups", "status", "TEXT DEFAULT 'COMPLETED'"),
+            ("backups", "reference", "TEXT"),
+            ("provider_config", "last_success", "TEXT"),
+            ("provider_config", "last_failure", "TEXT"),
+            ("provider_config", "last_error", "TEXT"),
+            ("provider_config", "last_latency_ms", "INTEGER"),
+            ("audit_logs", "previous_value", "TEXT"),
+            ("audit_logs", "new_value", "TEXT"),
+            ("audit_logs", "result", "TEXT"),
+            ("invoices", "payment_instructions", "TEXT"),
+            ("users", "suspended_until", "TEXT"),
+            ("report_records", "storage_path", "TEXT"),
+            ("report_records", "config_json", "TEXT"),
+            ("scheduled_reports", "report_type", "TEXT NOT NULL DEFAULT 'CONSOLIDATED'"),
+            ("scheduled_reports", "format", "TEXT NOT NULL DEFAULT 'pdf'"),
+            ("scheduled_reports", "template_id", "TEXT DEFAULT 'default'"),
+            ("scheduled_reports", "timezone", "TEXT NOT NULL DEFAULT 'UTC'"),
+            ("scheduled_reports", "time_of_day", "TEXT NOT NULL DEFAULT '09:00'"),
+            ("scheduled_reports", "day_of_week", "INTEGER NOT NULL DEFAULT 1"),
+            ("scheduled_reports", "day_of_month", "INTEGER NOT NULL DEFAULT 1"),
+            ("scheduled_reports", "config_json", "TEXT"),
+            ("scheduled_reports", "last_error", "TEXT"),
+            ("scheduled_reports", "last_execution_ref", "TEXT"),
+            ("scheduled_reports", "last_report_id", "TEXT"),
+            ("scheduled_reports", "attempts", "INTEGER NOT NULL DEFAULT 0"),
+            ("scheduled_reports", "max_attempts", "INTEGER NOT NULL DEFAULT 3"),
+            ("scheduled_reports", "retry_at", "TEXT"),
+            ("scheduled_reports", "claim_token", "TEXT"),
+            ("scheduled_reports", "claimed_at", "TEXT"),
+            ("scheduled_reports", "lock_expires_at", "TEXT"),
+        )
+        for table, column, ddl in migrations:
+            await self._ensure_column(table, column, ddl)
+        await self.conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_message_batches_idem "
+            "ON admin_message_batches(idempotency_key)"
+        )
+        # Record additive schema versions once.
+        for version, name in (
+            (1, "phase1_complete_system_schema"),
+            (2, "phase1_completion_hardening"),
         ):
-            try:
-                await self.conn.execute(stmt)
-            except Exception:
-                pass
-        # Record the additive Phase 1 schema version once.
-        try:
-            cur = await self.conn.execute("SELECT COUNT(*) FROM schema_migrations WHERE version=1")
+            cur = await self.conn.execute(
+                "SELECT COUNT(*) FROM schema_migrations WHERE version=?", (version,),
+            )
             row = await cur.fetchone()
             if not row or not row[0]:
                 await self.conn.execute(
                     "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)",
-                    (1, "phase1_complete_system_schema", now_iso()),
+                    (version, name, now_iso()),
                 )
-        except Exception:
-            pass
         await self.conn.commit()
+
+    async def _ensure_column(self, table, column, ddl):
+        cur = await self.conn.execute("PRAGMA table_info(%s)" % table)
+        columns = {row[1] for row in await cur.fetchall()}
+        if column in columns:
+            return
+        try:
+            await self.conn.execute(
+                "ALTER TABLE %s ADD COLUMN %s %s" % (table, column, ddl)
+            )
+        except sqlite3.OperationalError as exc:
+            if "duplicate column name" in str(exc).lower():
+                return
+            logger.error("Migration failed for %s.%s: %s", table, column, exc)
+            raise
+        except Exception:
+            logger.exception("Migration failed for %s.%s", table, column)
+            raise
 
     async def close(self):
         if self.conn:

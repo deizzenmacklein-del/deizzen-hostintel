@@ -1,5 +1,6 @@
 """Authentication and authorization service."""
 import logging
+from datetime import datetime, timezone
 from config.settings import Config
 from database.db import get_db, now_iso
 
@@ -147,9 +148,97 @@ async def has_permission(telegram_id, perm):
     return any(alias in perms for alias in aliases.get(perm, ()))
 
 
+def _parse_expiry(value):
+    if value in (None, ""):
+        return None
+    text = str(value).strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+async def _expire_suspension_row(row, now=None):
+    """Normalize one expired SUSPENDED row to APPROVED.
+
+    Only the SUSPENDED state can expire.  REJECTED, BLOCKED and REVOKED rows
+    keep their restriction even if an old suspended_until timestamp exists.
+    Permanent suspensions have no timestamp and stay suspended.
+    """
+    if not row or str(row.get("state") or "").upper() != "SUSPENDED":
+        return row
+    until = _parse_expiry(row.get("suspended_until"))
+    if until is None:
+        return row
+    current = now or datetime.now(timezone.utc)
+    if until > current:
+        return row
+    db = await get_db()
+    now_iso_value = now_iso()
+    changed = await db.update(
+        "users",
+        {"state": "APPROVED", "suspended_until": None, "updated_at": now_iso_value},
+        "telegram_id=? AND state='SUSPENDED' AND suspended_until=?",
+        (row.get("telegram_id"), row.get("suspended_until")),
+    )
+    if not changed:
+        return await db.fetchone(
+            "SELECT * FROM users WHERE telegram_id=?", (row.get("telegram_id"),),
+        ) or row
+    try:
+        await db.insert("account_status_history", {
+            "user_telegram_id": row.get("telegram_id"),
+            "previous_state": "SUSPENDED",
+            "new_state": "APPROVED",
+            "actor_telegram_id": None,
+            "reason": "Suspension expired at %s" % str(row.get("suspended_until")),
+            "created_at": now_iso_value,
+        })
+        await log_user_activity(
+            row.get("telegram_id"), "account_status_changed",
+            detail="SUSPENDED -> APPROVED · suspension expired at %s" % str(
+                row.get("suspended_until")),
+            reference="APPROVED",
+        )
+    except Exception as exc:
+        logger.debug("suspension expiry history skipped: %s", exc)
+    from security.audit import log_audit
+    await log_audit(
+        None, "suspension_expired", "user", row.get("telegram_id"),
+        "Expired at %s; access restored to APPROVED" % str(row.get("suspended_until")),
+    )
+    return await db.fetchone(
+        "SELECT * FROM users WHERE telegram_id=?", (row.get("telegram_id"),),
+    )
+
+
+async def expire_suspensions(now=None, telegram_id=None):
+    """Apply the suspension expiry policy to one user or all users."""
+    db = await get_db()
+    params = []
+    sql = "SELECT * FROM users WHERE state='SUSPENDED' AND suspended_until IS NOT NULL AND suspended_until<>''"
+    if telegram_id is not None:
+        sql += " AND telegram_id=?"
+        params.append(telegram_id)
+    rows = await db.fetchall(sql, tuple(params))
+    changed = 0
+    for row in rows:
+        before = str(row.get("state") or "")
+        after = await _expire_suspension_row(row, now=now)
+        if str(after.get("state") or "") != before:
+            changed += 1
+    return changed
+
+
 async def get_user(telegram_id):
     db = await get_db()
-    return await db.fetchone("SELECT * FROM users WHERE telegram_id=?", (telegram_id,))
+    row = await db.fetchone("SELECT * FROM users WHERE telegram_id=?", (telegram_id,))
+    return await _expire_suspension_row(row)
 
 
 async def get_user_state(telegram_id):
@@ -258,6 +347,7 @@ async def extend_suspension(telegram_id, until_iso, actor_id, reason=None):
     """Extend an existing suspension to a new expiry timestamp."""
     if telegram_id == Config.PRIMARY_OWNER_ID:
         return False, "The primary owner account is protected."
+    await expire_suspensions(telegram_id=telegram_id)
     db = await get_db()
     user = await db.fetchone(
         "SELECT state FROM users WHERE telegram_id=?", (telegram_id,),
