@@ -41,23 +41,31 @@ fi
 if ! id "$DEPLOY_USER" >/dev/null 2>&1; then
     useradd --create-home --shell /bin/bash "$DEPLOY_USER"
 fi
-# Deployment account remains separate from the private hostintel group.
+# The deployment account joins the hostintel group so the pre-deployment
+# backup gate can read the database and write only the backup drop directory.
+# Application data remains read-only for the deployment account.
+if ! id -nG "$DEPLOY_USER" | tr ' ' '\n' | grep -qx "$SERVICE_USER"; then
+    usermod -aG "$SERVICE_USER" "$DEPLOY_USER"
+fi
 
 # --- persistent directories ----------------------------------------------------
-mkdir -p "$APP_DIR" "$RELEASES_DIR" "$APP_DIR/data" "$APP_DIR/backups" "$APP_DIR/logs"
+mkdir -p "$APP_DIR" "$RELEASES_DIR" "$APP_DIR/data" "$APP_DIR/backups" "$APP_DIR/backups/predeploy" "$APP_DIR/logs"
 
 # Group-writable app tree (setgid keeps the group on new files).
 # Deployment account owns application code and release directories.
 chown "$DEPLOY_USER:$DEPLOY_USER" "$APP_DIR" "$RELEASES_DIR"
 chmod 0755 "$APP_DIR" "$RELEASES_DIR"
 
-# Only the service account owns persistent application data.
-chown "$SERVICE_USER:$SERVICE_USER" "$APP_DIR/data" "$APP_DIR/backups" "$APP_DIR/logs"
+# Only the service account owns persistent application data.  The deploy
+# account gets group read access; predeploy backup drop directory is group
+# writable so the read-only backup gate can record its verified copy there.
+chown "$SERVICE_USER:$SERVICE_USER" "$APP_DIR/data" "$APP_DIR/backups" "$APP_DIR/backups/predeploy" "$APP_DIR/logs"
 chmod 0750 "$APP_DIR/data" "$APP_DIR/backups" "$APP_DIR/logs"
+chmod 0770 "$APP_DIR/backups/predeploy"
 
 if [ -f "$APP_DIR/.env" ]; then
     chown "$SERVICE_USER:$SERVICE_USER" "$APP_DIR/.env"
-    chmod 0600 "$APP_DIR/.env"
+    chmod 0640 "$APP_DIR/.env"
 fi
 
 # Shared virtual environment.

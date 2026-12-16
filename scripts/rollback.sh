@@ -110,6 +110,17 @@ if ! capture_journal_baseline "$BASELINE_FILE"; then
     JOURNAL_CHECK=0
 fi
 
+BACKUP_GATE_SCRIPT="${PREDEPLOY_BACKUP_SCRIPT:-$APP_DIR/predeploy_backup.py}"
+BACKUP_PYTHON="${PREDEPLOY_PYTHON:-python3}"
+if [ -s "$BACKUP_GATE_SCRIPT" ]; then
+    echo "Pre-deployment backup metadata (use this backup if a database restore is needed):"
+    if ! "$BACKUP_PYTHON" "$BACKUP_GATE_SCRIPT" --show-latest --app-dir "$APP_DIR"; then
+        echo "WARNING: could not read pre-deployment backup metadata; inspect $APP_DIR/backups/predeploy/" >&2
+    fi
+else
+    echo "WARNING: pre-deployment backup helper is missing; inspect $APP_DIR/backups/predeploy/" >&2
+fi
+
 echo "Rolling back from '${CURRENT_RELEASE:-unknown}' to '$PREVIOUS_RELEASE'"
 ln -sfn "$PREVIOUS_RELEASE" "$CURRENT_LINK.new"
 mv -Tf "$CURRENT_LINK.new" "$CURRENT_LINK"

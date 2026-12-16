@@ -8,27 +8,46 @@ umask 022
 
 COMMIT_SHA="${1:?commit SHA is required}"
 
-APP_DIR="/opt/deizzen-hostintel"
+APP_DIR="${APP_DIR:-/opt/deizzen-hostintel}"
+APP_DIR="${APP_DIR%/}"
 RELEASES_DIR="$APP_DIR/releases"
 CURRENT_LINK="$APP_DIR/current"
-SERVICE_NAME="deizzen-hostintel.service"
+SERVICE_NAME="${SERVICE_NAME:-deizzen-hostintel.service}"
+BACKUP_GATE_SCRIPT="${PREDEPLOY_BACKUP_SCRIPT:-$APP_DIR/predeploy_backup.py}"
+BACKUP_PYTHON="${PREDEPLOY_PYTHON:-python3}"
 KEEP_RELEASES=5
-HEALTH_WAIT=20
+HEALTH_WAIT="${HEALTH_WAIT:-20}"
 
 if ! [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
     echo "ERROR: invalid commit SHA: $COMMIT_SHA" >&2
     exit 1
 fi
 
-REPO_URL="https://github.com/deizzenmacklein-del/deizzen-hostintel.git"
-
-mkdir -p "$RELEASES_DIR"
+REPO_URL="${REPO_URL:-https://github.com/deizzenmacklein-del/deizzen-hostintel.git}"
 
 PREVIOUS_RELEASE=""
 if [ -L "$CURRENT_LINK" ]; then
     PREVIOUS_RELEASE="$(readlink -f "$CURRENT_LINK" || true)"
 fi
 
+# Mandatory pre-deployment database backup gate.  This runs before any release
+# checkout, dependency install, symlink switch or service restart.  A failed
+# backup or integrity check stops the deployment here.
+if [ ! -s "$BACKUP_GATE_SCRIPT" ]; then
+    echo "ERROR: pre-deployment backup gate script is missing: $BACKUP_GATE_SCRIPT" >&2
+    echo "ERROR: refusing to deploy without a verified backup gate" >&2
+    exit 1
+fi
+BACKUP_ARGS=(--app-dir "$APP_DIR" --commit-sha "$COMMIT_SHA")
+if [ -n "$PREVIOUS_RELEASE" ]; then
+    BACKUP_ARGS+=(--previous-release "$PREVIOUS_RELEASE")
+fi
+if ! "$BACKUP_PYTHON" "$BACKUP_GATE_SCRIPT" "${BACKUP_ARGS[@]}"; then
+    echo "ERROR: pre-deployment database backup failed; deployment stopped before any application change" >&2
+    exit 1
+fi
+
+mkdir -p "$RELEASES_DIR"
 RELEASE_DIR="$RELEASES_DIR/$COMMIT_SHA"
 
 if [ ! -d "$RELEASE_DIR" ]; then

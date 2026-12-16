@@ -84,12 +84,17 @@ jobs:
             APP_DIR=/opt/deizzen-hostintel
             mkdir -p "$APP_DIR"
             TMP_SCRIPT="$(mktemp "$APP_DIR/.deploy.sh.XXXXXX")"
-            trap 'rm -f "$TMP_SCRIPT"' EXIT
+            TMP_BACKUP="$(mktemp "$APP_DIR/.predeploy_backup.py.XXXXXX")"
+            trap 'rm -f "$TMP_SCRIPT" "$TMP_BACKUP"' EXIT
             curl -fsSL "https://raw.githubusercontent.com/deizzenmacklein-del/deizzen-hostintel/${{ github.sha }}/scripts/deploy.sh" -o "$TMP_SCRIPT"
             test -s "$TMP_SCRIPT"
             bash -n "$TMP_SCRIPT"
-            chmod 755 "$TMP_SCRIPT"
+            curl -fsSL "https://raw.githubusercontent.com/deizzenmacklein-del/deizzen-hostintel/${{ github.sha }}/scripts/predeploy_backup.py" -o "$TMP_BACKUP"
+            test -s "$TMP_BACKUP"
+            python3 -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$TMP_BACKUP"
+            chmod 755 "$TMP_SCRIPT" "$TMP_BACKUP"
             mv -f "$TMP_SCRIPT" "$APP_DIR/deploy.sh"
+            mv -f "$TMP_BACKUP" "$APP_DIR/predeploy_backup.py"
             trap - EXIT
             bash "$APP_DIR/deploy.sh" ${{ github.sha }}
 
@@ -134,7 +139,7 @@ jobs:
       - name: Report deployment failure clearly
         if: failure()
         run: |
-          echo "::error::Production deployment FAILED for commit ${{ github.sha }}. If the deploy step failed, scripts/deploy.sh keeps the previous release when its own health check fails. If post-deploy verification failed, scripts/rollback.sh was attempted. Check the step logs; if the rollback also failed, production needs manual attention."
+          echo "::error::Production deployment FAILED for commit ${{ github.sha }}. A pre-deployment backup failure stops the deploy script before any application or database change. If the deploy step failed later, scripts/deploy.sh keeps the previous release when its own health check fails. If post-deploy verification failed, scripts/rollback.sh was attempted. Check the step logs and /opt/deizzen-hostintel/backups/predeploy/latest.json; if rollback also failed, production needs manual attention."
           {
             echo "### DEIZZEN HOSTINTEL deployment failed"
             echo ""
@@ -168,8 +173,9 @@ jobs:
             echo "| Push status | \`$TRIGGER\` event received on the production branch |"
             echo "| Merge status | $merge_status |"
             echo "| Tests | passed before deployment |"
+            echo "| Pre-deployment backup | passed (verified SQLite copy recorded on VPS before release switch) |"
             echo "| VPS deployment | succeeded |"
-            echo "| Live health check | passed (release matches commit, systemd active; deploy log gate passed) |"
+            echo "| Live health check | passed (release matches commit, systemd active, backup artifact matches commit) |"
             echo "| Verified at (UTC) | $(date -u +%Y-%m-%dT%H:%M:%SZ) |"
             echo "| Workflow run | $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID |"
           } >> "$GITHUB_STEP_SUMMARY"

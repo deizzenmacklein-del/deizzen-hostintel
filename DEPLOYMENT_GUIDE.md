@@ -53,6 +53,42 @@ Then: systemctl daemon-reload && systemctl enable --now deizzen-hostintel
 
 journalctl -u deizzen-hostintel -f
 
+## Pre-deployment database backup gate
+
+Every deployment runs `scripts/predeploy_backup.py` before `scripts/deploy.sh`
+creates a release checkout, installs dependencies, switches `current`, or
+restarts the service. The gate reads `DATABASE_PATH` and `BACKUP_DIR` from
+`/opt/deizzen-hostintel/.env` (relative paths resolve under
+`/opt/deizzen-hostintel`), makes a consistent copy with the SQLite online backup
+API, checks `PRAGMA integrity_check`, and confirms the copy is readable and
+non-empty. It records the UTC timestamp, backup path, size, SHA-256 checksum,
+commit SHA and previous release in `backups/predeploy/latest.json` and a
+per-backup `.json` sidecar. Any failure exits non-zero and stops deployment
+before application changes.
+
+Pre-deployment backups live in `/opt/deizzen-hostintel/backups/predeploy/`.
+Retention keeps every pre-deployment backup younger than 30 days and always
+keeps the newest 10. Only files named `predeploy_*.db` and their sidecars are
+pruned; all other files in `backups/` are never touched. Override the policy with
+`PREDEPLOY_BACKUP_KEEP` and `PREDEPLOY_BACKUP_RETENTION_DAYS` in `.env` if
+needed.
+
+The deployment account needs read access to the configured database and the
+`.env` file, and write access only to `backups/predeploy`. Run updated
+`scripts/vps_one_time_setup.sh` as root once, or apply the equivalent permission
+changes: add the deploy user to the `hostintel` group, set `.env` to `0640`
+hostintel:hostintel, and make `backups/predeploy` `0770` hostintel:hostintel.
+The gate fails closed with a clear permission error if access is missing.
+
+`scripts/verify_deploy.sh` re-verifies the latest pre-deployment backup record,
+checksum and commit SHA after deployment. If verification fails,
+`scripts/rollback.sh` switches `current` back to `/opt/deizzen-hostintel/previous-release`
+and prints the matching backup path, checksum and previous release. To restore
+the database only when needed, stop the service, copy the recorded backup over
+the configured `DATABASE_PATH` (keep a copy of the current file), then run
+`PRAGMA integrity_check` before restarting the service. Migrations in this
+release are additive.
+
 ## Backup
 
 Automatic backup command via /backup. Database file copied to backups/.

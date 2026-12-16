@@ -12,6 +12,8 @@ APP_DIR="${APP_DIR:-/opt/deizzen-hostintel}"
 APP_DIR="${APP_DIR%/}"
 SERVICE_NAME="${SERVICE_NAME:-deizzen-hostintel.service}"
 HEALTH_WAIT="${HEALTH_WAIT:-5}"
+BACKUP_GATE_SCRIPT="${PREDEPLOY_BACKUP_SCRIPT:-$APP_DIR/predeploy_backup.py}"
+BACKUP_PYTHON="${PREDEPLOY_PYTHON:-python3}"
 
 if ! [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
     echo "ERROR: invalid commit SHA: $COMMIT_SHA" >&2
@@ -54,8 +56,19 @@ if ! sudo systemctl is-active --quiet "$SERVICE_NAME"; then
     exit 1
 fi
 
+if [ ! -s "$BACKUP_GATE_SCRIPT" ]; then
+    echo "ERROR: pre-deployment backup helper is missing: $BACKUP_GATE_SCRIPT" >&2
+    exit 1
+fi
+if ! "$BACKUP_PYTHON" "$BACKUP_GATE_SCRIPT" --verify-latest \
+        --app-dir "$APP_DIR" --expected-commit-sha "$COMMIT_SHA"; then
+    echo "ERROR: pre-deployment backup verification failed for $COMMIT_SHA" >&2
+    exit 1
+fi
+
 # The deploy script already compared journal errors before and after its
-# restart. This independent check confirms the live release and service state.
+# restart. This independent check confirms the live release, service state and
+# the pre-deployment backup artifact recorded for this exact commit.
 echo "VPS deployment verified"
 echo "commit=$DEPLOYED_SHA"
 echo "release=$CURRENT_RELEASE"

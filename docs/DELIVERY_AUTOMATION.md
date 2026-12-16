@@ -107,6 +107,30 @@ workflow run, `authorize-delivery.yml` explicitly dispatches `deploy.yml` after
 a successful merge. The dispatch is the only reason the merge workflow needs
 `actions: write`.
 
+## Pre-deployment backup gate
+
+Before any release checkout, dependency install, symlink switch or service
+restart, `scripts/deploy.sh` runs `scripts/predeploy_backup.py` with the target
+commit and current release path. The gate:
+
+1. reads the real `DATABASE_PATH` and `BACKUP_DIR` from
+   `/opt/deizzen-hostintel/.env` and resolves relative paths under that app dir;
+2. makes a consistent SQLite online backup under `backups/predeploy/` without
+   overwriting any existing file;
+3. runs `PRAGMA integrity_check` and confirms the backup is readable and non-empty;
+4. records UTC timestamp, location, size, SHA-256 checksum, commit SHA and
+   previous release in `backups/predeploy/latest.json`;
+5. keeps all pre-deployment backups younger than 30 days and always keeps the
+   newest 10, touching only `predeploy_*.db` files and sidecars.
+
+A backup or integrity failure stops the deployment before application changes.
+The workflow installs the helper before invoking `scripts/deploy.sh`.
+`scripts/verify_deploy.sh` verifies the backup record matches the deployed
+commit and checksum, and `scripts/rollback.sh` prints the backup location and
+previous release before switching back. The deploy account needs read access to
+`.env` and the database plus write access to `backups/predeploy`; see
+`DEPLOYMENT_GUIDE.md` and `scripts/vps_one_time_setup.sh`.
+
 ## Health checks and rollback
 
 Deployment health is gated twice:
@@ -147,6 +171,7 @@ branch and pull request intact.
 | Tests fail before merge | Pull request is not merged, a comment is posted, production is unchanged. |
 | Merge blocked by protection/conflict | Pull request stays open, a comment is posted, no deployment is started. |
 | Deployment dispatch fails | Pull request is merged but not deployed; a comment gives the manual dispatch command. |
+| Pre-deployment backup fails | Deployment stops before any application or database change; job fails with a clear error. |
 | Deploy script fails | Its internal rollback restores the previous release; job fails with a clear error. |
 | Post-deploy verification fails | `rollback.sh` restores the recorded previous release; job fails with a clear error. |
 | Rollback fails | Job fails and explicitly states that production needs manual attention. |
