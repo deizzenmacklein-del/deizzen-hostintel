@@ -286,7 +286,7 @@ async def test_curl_refuses_a_redirect_to_a_blocked_address(allow_local):
                       headers={"Location": "http://169.254.169.254/latest/"}, body=b"")
     engine = CurlEngine()
     result = await engine.probe(base(allow_local), follow_redirects=True)
-    assert result.reason == "blocked_destination"
+    assert result.reason == "blocked_ip"
     assert "169.254.169.254" in (result.error or "")
     # The redirect was answered, so the status stays a measured fact.
     assert result.status == 302
@@ -327,7 +327,7 @@ async def test_curl_rejects_a_blocked_target_without_connecting():
     engine = CurlEngine()
     result = await engine.probe("http://127.0.0.1/")
     assert result.status is None
-    assert result.reason == "blocked_destination"
+    assert result.reason == "blocked_ip"
 
 
 @pytest.mark.asyncio

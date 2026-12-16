@@ -50,6 +50,25 @@ def _dns_summary(dns):
     return list(a) + list(aaaa)
 
 
+def _confirmed_public_nxdomain(scan):
+    """Require independent public-resolver NXDOMAIN evidence for DEAD."""
+    if str((scan or {}).get("namespace") or "").upper() != "PUBLIC DNS · NXDOMAIN":
+        return False
+    dns = (scan or {}).get("dns") or {}
+    if _dns_summary(dns) or (scan or {}).get("ip") or any(
+        ((dns.get(record) or {}).get("values") or [])
+        for record in ("CNAME",)
+    ):
+        return False
+    comparison = dns.get("resolver_comparison") or {}
+    results = comparison.get("results") or []
+    observed = {
+        str(item.get("resolver") or "").lower(): str(item.get("error") or "").upper()
+        for item in results if isinstance(item, dict)
+    }
+    return observed.get("google") == "NXDOMAIN" and observed.get("cloudflare") == "NXDOMAIN"
+
+
 def host_status(scan):
     """Evidence-based host status: REACHABLE, RESOLVES, UNREACHABLE or UNKNOWN."""
     http = scan.get("http") or {}
@@ -61,15 +80,29 @@ def host_status(scan):
         return "UNKNOWN"
     if http.get("http_status") is not None or http.get("https_status") is not None:
         return "REACHABLE"
-    flags = ds.get("flags") or {}
-    if flags.get("application_responding"):
-        return "REACHABLE"
     if _dns_summary(dns) or scan.get("ip"):
         return "RESOLVES"
     if "AVAILABLE" in state or "RESOLVES" in state:
         return "RESOLVES"
-    if scan_status in ("SUCCESS", "PARTIAL"):
+
+    # A public NXDOMAIN observation is the only DNS-only condition that may
+    # produce the legacy DEAD label. Local/custom namespaces and incomplete
+    # vantage-specific checks are never proof of non-existence.
+    if _confirmed_public_nxdomain(scan):
         return "UNREACHABLE"
+    # DNS errors, resolver disagreement, scope rejection, and scans that did
+    # not run DNS/HTTP are inconclusive rather than negative host evidence.
+    flags = ds.get("flags") or {}
+    if flags.get("lookup_failed") or flags.get("dns_disagreement"):
+        return "UNKNOWN"
+    if state in ("DNS_LOOKUP_FAILED", "DNS_PROPAGATION"):
+        return "UNKNOWN"
+    namespace = str(scan.get("namespace") or "").upper()
+    if namespace in (
+        "LOCAL / NON-PUBLIC", "PRIVATE NETWORK HOST", "INTERCEPTED BY CAPTIVE PORTAL",
+        "DNS INCONCLUSIVE", "NOT RESOLVED",
+    ):
+        return "UNKNOWN"
     return "UNKNOWN"
 
 
@@ -89,10 +122,10 @@ DEAD_HOST_MESSAGE = (
 def host_classification(scan):
     """One shared host state used by every report and menu.
 
-    A DNS answer alone is not proof that the service works.  Only a real
-    application response is WORKING.  A bare DNS answer is reported as
-    DNS RESOLVED / HTTP UNAVAILABLE, a failed check is DEAD / NON-RESOLVING,
-    and a missing or cancelled check is INCONCLUSIVE rather than dead.
+    A DNS answer alone is not proof that the service works. Only a real
+    application response is reachable. A bare DNS answer is reported as
+    DNS RESOLVED / HTTP UNAVAILABLE. DEAD is reserved for an observed public
+    NXDOMAIN; local namespaces and incomplete checks remain INCONCLUSIVE.
     """
     status = host_status(scan)
     if status == "REACHABLE":
@@ -115,7 +148,7 @@ def _scan_alive(scan):
 
 
 def host_state(scan):
-    """LIVE only for a working host, DEAD for a non-resolving one."""
+    """LIVE for an HTTP responder, DEAD only for confirmed public NXDOMAIN."""
     state = host_classification(scan)
     if state == HOST_WORKING:
         return "LIVE"
@@ -128,6 +161,19 @@ def host_state_line(scan):
     """Status field value with its indicator and real state."""
     state = host_classification(scan)
     if state == HOST_WORKING:
+        http = scan.get("http") or {}
+        _scheme, code = _http_status(http)
+        if isinstance(code, int) and code >= 400:
+            return f"{GLYPH['partial']} HTTP_ERROR · REACHABLE ({code})"
+        redirects = http.get("redirects") or {}
+        redirected = bool(http.get("http_to_https_redirect") or http.get("redirect_chain"))
+        if isinstance(redirects, dict):
+            redirected = redirected or any(
+                bool((redirects.get(scheme) or {}).get("redirected"))
+                for scheme in ("http", "https")
+            )
+        if redirected:
+            return f"{GLYPH['partial']} REDIRECTED · REACHABLE"
         return f"{GLYPH['ok']} LIVE"
     if state == HOST_DNS_ONLY:
         return f"{GLYPH['partial']} {HOST_DNS_ONLY}"

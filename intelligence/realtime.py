@@ -32,6 +32,8 @@ _RE_HOST = re.compile(r"^[a-z0-9._:-]+$")
 _MULTI_SUFFIXES = (
     "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au",
     "co.jp", "co.nz", "co.za", "com.br", "com.mx", "com.tr", "com.sg",
+    "co.ke", "or.ke", "ne.ke", "go.ke", "ac.ke", "sc.ke", "me.ke",
+    "co.in", "com.ng", "co.tz", "co.ug",
 )
 
 

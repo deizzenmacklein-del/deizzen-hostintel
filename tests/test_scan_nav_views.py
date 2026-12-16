@@ -51,13 +51,13 @@ def test_scan_alive_not_fabricated_from_status():
     assert _scan_alive(scan) is False
 
 
-def test_scan_completion_summary_dead_host():
+def test_scan_completion_summary_without_dns_or_http_evidence_is_inconclusive():
     scan = {"host": "dead.example", "status": "SUCCESS", "http": {}, "dns": {}, "ip": None}
     text = scan_completion_summary(scan)
     assert "SCAN COMPLETED SUCCESSFULLY" not in text
     assert "SUCCESSFULLY" not in text
     assert "Save it as PDF or TXT" in text
-    assert "Status: 🔴 DEAD / NON-RESOLVING" in text
+    assert "Status: ⚪ INCONCLUSIVE" in text
     assert "IP: —" in text
     assert "HTTP: —" in text
 
@@ -80,3 +80,58 @@ def test_scan_completion_summary_is_clean():
     assert "Job" not in text
     assert "Scheduled" not in text
     assert "Login" not in text
+
+
+def test_local_namespace_nxdomain_is_inconclusive_not_dead():
+    from bot.handlers.scan_nav import host_classification, host_is_dead
+    for host in ("knet.spot", "login.wifi"):
+        scan = {
+            "host": host, "status": "PARTIAL", "http": {}, "dns": {},
+            "namespace": "LOCAL / NON-PUBLIC",
+            "dns_state": {"state": "DNS_NOT_CONFIGURED", "flags": {}},
+        }
+        assert host_classification(scan) == "INCONCLUSIVE"
+        assert host_is_dead(scan) is False
+
+
+def test_dns_timeout_servfail_disagreement_and_skipped_checks_are_not_dead():
+    from bot.handlers.scan_nav import host_classification, host_is_dead
+    scans = [
+        {"status": "PARTIAL", "dns": {}, "http": {},
+         "dns_state": {"state": "DNS_LOOKUP_FAILED", "flags": {"lookup_failed": True}}},
+        {"status": "PARTIAL", "dns": {}, "http": {},
+         "dns_state": {"state": "DNS_PROPAGATION", "flags": {"dns_disagreement": True}}},
+        {"status": "SUCCESS", "dns": {}, "http": {}},
+    ]
+    for scan in scans:
+        assert host_classification(scan) == "INCONCLUSIVE"
+        assert host_is_dead(scan) is False
+
+
+def test_http_error_is_reachable_but_not_reported_as_live():
+    from bot.handlers.scan_nav import host_classification, host_state_line
+    for code in (403, 404, 500, 503):
+        scan = {"status": "SUCCESS", "http": {"https_status": code}, "dns": {}}
+        assert host_classification(scan) == "WORKING / REACHABLE"
+        assert "HTTP_ERROR" in host_state_line(scan)
+        assert str(code) in host_state_line(scan)
+
+
+def test_open_port_evidence_is_not_mislabelled_as_http_application_working():
+    from bot.handlers.scan_nav import host_classification, host_state_line
+    scan = {
+        "status": "SUCCESS", "http": {}, "dns": {},
+        "dns_state": {"state": "DNS_AVAILABLE", "flags": {"application_responding": True}},
+    }
+    assert host_classification(scan) == "DNS RESOLVED / HTTP UNAVAILABLE"
+    assert "LIVE" not in host_state_line(scan)
+
+
+def test_valid_redirect_is_reachable_but_labelled_redirected():
+    from bot.handlers.scan_nav import host_classification, host_state_line
+    scan = {
+        "status": "SUCCESS", "dns": {},
+        "http": {"https_status": 200, "redirects": {"https": {"redirected": True}}},
+    }
+    assert host_classification(scan) == "WORKING / REACHABLE"
+    assert "REDIRECTED" in host_state_line(scan)

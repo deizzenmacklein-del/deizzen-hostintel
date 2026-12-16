@@ -78,7 +78,13 @@ def legacy_result(result, scheme):
         "error": (
             None if result.status is not None
             else f"{scheme}: {result.reason or 'no response'}"
+                 + (f" ({result.error})" if result.error else "")
         ),
+        "diagnostic_error": result.error,
+        "scope_error": result.error if result.reason in (
+            "dns_error", "dns_timeout", "blocked_ip", "blocked_destination",
+            "port_not_allowed",
+        ) else None,
         "failure": None if result.status is not None else (result.reason or "no_response"),
         "timings": dict(result.timings or {}),
         "http_version": result.http_version,

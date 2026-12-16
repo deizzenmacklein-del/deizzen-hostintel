@@ -18,7 +18,8 @@ from intelligence.redirect_intel.redirect_intel import sanitize_url
 URL_RE = re.compile(r"""(?:(?:https?|wss?)://|//)[^\s"'<>\\]+""", re.IGNORECASE)
 HOST_RE = re.compile(
     r"(?<![\w@.-])"
-    r"((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})"
+    r"((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+    r"(?:[a-z]{2,24}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?))"
     r"(?![\w.-])",
     re.IGNORECASE,
 )

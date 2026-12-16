@@ -57,6 +57,20 @@ EXIT_REASONS = {
 }
 
 
+def _scope_failure_reason(error):
+    """Map scope-gate diagnostics without weakening the scope decision."""
+    detail = str(error or "").lower()
+    if "dns_timeout" in detail or "timed out" in detail or "timeout" in detail:
+        return "dns_timeout"
+    if "dns_error" in detail or "nxdomain" in detail or "no address" in detail or "name or service" in detail:
+        return "dns_error"
+    if "port_not_allowed" in detail or "port not allowed" in detail:
+        return "port_not_allowed"
+    if "blocked_ip" in detail or "private" in detail or "loopback" in detail or "link-local" in detail:
+        return "blocked_ip"
+    return REASON_BLOCKED
+
+
 def cookie_attributes(value):
     """Cookie attributes without the cookie value.
 
@@ -203,8 +217,10 @@ class CurlEngine:
                     limit_rate=None, max_filesize=None):
         """Probe one URL and return a :class:`ProbeResult`.
 
-        A scope rejection returns ``reason=blocked_destination`` with no status:
-        a refused request is not a negative HTTP finding.
+        A scope rejection returns a distinct reason such as ``dns_error``,
+        ``dns_timeout``, ``blocked_ip``, ``port_not_allowed`` or
+        ``blocked_destination`` with no status: a refused request is not a
+        negative HTTP finding.
         """
         started = time.perf_counter()
         if not self.available:
@@ -232,11 +248,11 @@ class CurlEngine:
                     result = ProbeResult(
                         self.name, scope.normalise_target(current), current,
                         profile=profile, engine_version=self.version,
-                        reason=REASON_BLOCKED, error=error,
+                        reason=_scope_failure_reason(error), error=error,
                     )
                     result.timings = {"total_ms": int((time.perf_counter() - started) * 1000)}
                 else:
-                    result.reason = REASON_BLOCKED
+                    result.reason = _scope_failure_reason(error)
                     result.error = "%s: %s" % (scope.sanitize_url(current), error)
                 break
             connect_ip = ip_override if (ip_override and not hops) else ips[0]

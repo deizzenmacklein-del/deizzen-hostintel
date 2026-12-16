@@ -24,6 +24,8 @@ MAX_BYTES = 512_000
 RESOURCE_TIMEOUT = 8
 MAX_REDIRECTS = 3
 DEFAULT_MAX_RESOURCES = 6
+DEFAULT_MAX_EMBEDDED_HOSTS = 20
+EMBEDDED_HOST_CONCURRENCY = 5
 
 CONTEXT_RESOURCES = (
     ("/prices.json", 200),
@@ -65,7 +67,9 @@ def _safe_headers(headers):
     """Keep only non-sensitive response headers used by the report."""
     keep = {
         "content-type", "content-length", "server", "location", "cache-control",
-        "via", "x-cache", "cf-cache-status", "age", "etag", "last-modified",
+        "via", "x-cache", "cf-ray", "cf-request-id", "cf-cache-status",
+        "x-amz-cf-id", "x-amz-cf-pop", "x-amz-cf-cache-status",
+        "age", "etag", "last-modified",
         "vary", "strict-transport-security", "content-security-policy",
         "x-frame-options", "x-content-type-options", "referrer-policy",
     }
@@ -249,10 +253,16 @@ async def _default_fetch(url, trace=None):
         chain = list(dict.fromkeys(
             list(result.requested_urls or [url]) + [result.final_url or url]
         ))
-        return _EngineResponse(result), chain, (
-            None if result.status is not None
-            else (result.reason or "no_response")
-        )
+        if result.status is None:
+            error = result.reason or "no_response"
+        elif result.reason:
+            # A rejected redirect can keep the last 3xx status.  Keep the
+            # rejection reason so the outcome is not reported as a normal
+            # response from the destination.
+            error = result.error or result.reason
+        else:
+            error = None
+        return _EngineResponse(result), chain, error
     except Exception:
         from security.ssrf import pinned_fetch
         return await pinned_fetch(
@@ -290,6 +300,131 @@ async def _fetch_one(url, fetch, expected_status=None, cancel_check=None):
     return resource
 
 
+async def _scan_embedded_hosts(hosts, fetch, cancel_check=None, resolver=None, limit=DEFAULT_MAX_EMBEDDED_HOSTS):
+    """Independently check a bounded set of hosts referenced by fetched pages.
+
+    Public destinations are resolved and checked through the same SSRF-safe
+    resolver used by the HTTP transport. Local/custom namespaces and private
+    addresses remain visible as local evidence, but are not probed from the
+    production VPS because that vantage cannot establish their reachability.
+    A response (including 4xx/5xx) proves HTTP reachability, not application
+    health. Redirects are retained and never attributed to the original host.
+    """
+    from security.ssrf import resolve_and_check_async, is_private_ip
+    from intelligence.cdn_detection.cdn import detect_cdn
+
+    if fetch is None:
+        fetch = _default_fetch
+    resolver = resolver or resolve_and_check_async
+    unique = []
+    seen = set()
+    limit = max(0, int(limit))
+    for value in hosts or []:
+        if len(unique) >= limit:
+            break
+        name = normalise_host(value)
+        if name and name not in seen:
+            seen.add(name)
+            unique.append(name)
+
+    semaphore = asyncio.Semaphore(EMBEDDED_HOST_CONCURRENCY)
+
+    async def inspect(name):
+        if cancel_check is not None and cancel_check():
+            return {"host": name, "state": "CANCELLED", "probed": False}
+        custom_namespace = namespace.is_custom_namespace(name)
+        if namespace.is_private_address(name):
+            return {
+                "host": name, "state": "PRIVATE_NETWORK_HOST", "probed": False,
+                "note": "Private address; requires an authorized local-network vantage.",
+                "addresses": [name],
+            }
+        async with semaphore:
+            if cancel_check is not None and cancel_check():
+                return {"host": name, "state": "CANCELLED", "probed": False}
+            try:
+                ok, addresses, dns_error = await resolver(name)
+            except Exception as exc:
+                ok, addresses, dns_error = False, [], str(exc)[:160]
+            addresses = [str(item) for item in (addresses or [])]
+            if any(is_private_ip(item) for item in addresses):
+                return {
+                    "host": name, "state": "PRIVATE_NETWORK_HOST", "probed": False,
+                    "addresses": addresses,
+                    "note": "DNS resolved to a private or special-use address; HTTP probe withheld.",
+                }
+            if not ok:
+                return {
+                    "host": name,
+                    "state": "LOCAL_NAMESPACE" if custom_namespace else "DNS_UNRESOLVED",
+                    "probed": False, "addresses": addresses,
+                    "error": str(dns_error or "DNS lookup failed")[:180],
+                    "note": (
+                        "Local/custom namespace; public VPS DNS cannot establish reachability."
+                        if custom_namespace else "DNS did not resolve this host from the VPS."
+                    ),
+                }
+            resource = await _fetch_one("https://" + name + "/", fetch, cancel_check=cancel_check)
+            if resource is None or resource.get("status") is None:
+                https_error = (resource or {}).get("error") or "HTTPS did not respond"
+                fallback = await _fetch_one("http://" + name + "/", fetch, cancel_check=cancel_check)
+                if fallback is not None and fallback.get("status") is not None:
+                    resource = fallback
+                else:
+                    resource = fallback or resource or {}
+                    resource["https_error"] = str(https_error)[:180]
+            status = resource.get("status")
+            headers = resource.get("headers") or {}
+            cdn = detect_cdn(headers, server_header=headers.get("server"))
+            final_host = resource.get("final_host") or name
+            redirected = bool(final_host and final_host != name)
+            error_text = str(resource.get("error") or "")
+            redirect_loop = "redirect_loop" in error_text
+            if redirect_loop:
+                state = "REDIRECT_LOOP"
+            elif redirected:
+                state = "REDIRECTED_OFF_TARGET"
+            elif status is not None and int(status) >= 400:
+                state = "HTTP_ERROR_REACHABLE"
+            elif status is not None:
+                state = "HTTP_REACHABLE"
+            else:
+                state = "HTTP_UNAVAILABLE"
+            return {
+                "host": name, "state": state, "probed": True,
+                "addresses": addresses, "status": status,
+                "final_url": resource.get("final_url"),
+                "final_host": final_host, "redirected": redirected,
+                "redirects": resource.get("redirects") or [],
+                "error": resource.get("error"),
+                "server": headers.get("server"),
+                "cloud_provider": cdn.get("provider"),
+                "cloud_classification": cdn.get("classification"),
+                "cloud_evidence": cdn.get("evidence") or [],
+                "attributed_to_target": bool(
+                    status is not None and not redirected and not redirect_loop
+                ),
+                "note": (
+                    "Redirect loop rejected; no final response was received."
+                    if redirect_loop else
+                    "HTTP response received; status does not establish application health."
+                    if status is not None else
+                    "No attributable HTTP response was received."
+                ),
+            }
+
+    results = await asyncio.gather(*(inspect(name) for name in unique), return_exceptions=True)
+    rows = []
+    for name, result in zip(unique, results):
+        if isinstance(result, asyncio.CancelledError):
+            raise result
+        if isinstance(result, Exception):
+            rows.append({"host": name, "state": "CHECK_ERROR", "probed": False, "error": str(result)[:180]})
+        else:
+            rows.append(result)
+    return rows
+
+
 def _context_paths(host, homepage):
     """Order contextual probes; prices.json is elevated for network targets."""
     body = ((homepage or {}).get("text_sample") or "") + " " + str(host or "")
@@ -311,7 +446,9 @@ def _tree_host(host, root):
 
 
 async def mine_target(domain, overview=None, fetch=None, cancel_check=None,
-                      max_resources=DEFAULT_MAX_RESOURCES):
+                      max_resources=DEFAULT_MAX_RESOURCES,
+                      max_embedded_hosts=DEFAULT_MAX_EMBEDDED_HOSTS,
+                      embedded_resolver=None):
     """Fetch and analyse a bounded response-resource set for one target.
 
     Returns real resource evidence, extracted host references, namespace and
@@ -366,11 +503,14 @@ async def mine_target(domain, overview=None, fetch=None, cancel_check=None,
             "resources_ok": 0, "resources_failed": 0,
             "bytes_downloaded": 0, "unique_urls": 0, "unique_hosts": 0,
             "subdomain_hosts": 0, "related_hosts": 0,
+            "embedded_hosts_checked": 0, "embedded_hosts_local_only": 0,
+            "embedded_hosts": 0,
             "captive_portal": False,
             "providers_reachable": (intel["provider_intel"] or {}).get("reachable", 0),
         }
         return intel
 
+    injected_fetch = fetch is not None
     fetch = fetch or _default_fetch
     homepage = _overview_homepage(host, overview)
     homepage_attempted = homepage is None
@@ -485,6 +625,33 @@ async def mine_target(domain, overview=None, fetch=None, cancel_check=None,
         },
         "namespace": namespace_value,
     })
+    # Check extracted hosts independently. This is intentionally bounded and
+    # one-hop: discovered pages are not recursively crawled. Local/private
+    # destinations remain visible but require an authorized local vantage.
+    embedded_targets = [name for name in hosts if name != host]
+    if embedded_targets and injected_fetch and embedded_resolver is None:
+        # Deterministic test/custom transports do not imply a DNS resolver.
+        # Production scans use the shared pinned resolver and transport.
+        intel["embedded_host_scans"] = [
+            {"host": name, "state": "NOT_CHECKED", "probed": False,
+             "note": "No resolver was supplied for this custom fetch adapter."}
+            for name in embedded_targets[:max(0, int(max_embedded_hosts))]
+        ]
+    elif embedded_targets:
+        try:
+            intel["embedded_host_scans"] = await _scan_embedded_hosts(
+                embedded_targets, fetch, cancel_check=cancel_check,
+                resolver=embedded_resolver, limit=max_embedded_hosts,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            intel["errors"].append(
+                "Embedded host checks: %s" % str(exc)[:180]
+            )
+            intel["embedded_host_scans"] = []
+    else:
+        intel["embedded_host_scans"] = []
     ok = [item for item in resources if item.get("status") is not None]
     failed_homepage = 1 if (homepage_attempted and homepage is None) else 0
     if hotspot.is_hotspot_target(host):
@@ -502,6 +669,9 @@ async def mine_target(domain, overview=None, fetch=None, cancel_check=None,
         "unique_hosts": len(hosts),
         "subdomain_hosts": len(subdomains),
         "related_hosts": len(related),
+        "embedded_hosts_checked": sum(1 for item in intel.get("embedded_host_scans", []) if item.get("probed")),
+        "embedded_hosts_local_only": sum(1 for item in intel.get("embedded_host_scans", []) if item.get("state") in ("LOCAL_NAMESPACE", "PRIVATE_NETWORK_HOST")),
+        "embedded_hosts": len(intel.get("embedded_host_scans", [])),
         "captive_portal": bool(portal.get("intercepted")),
         "providers_reachable": provider.get("reachable", 0),
     }

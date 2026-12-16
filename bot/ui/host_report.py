@@ -1043,10 +1043,12 @@ def http_rows(scan, include_security_headers=True, include_redirect_detail=True,
     for record in (http.get("engines") or [])[:4]:
         if not isinstance(record, dict):
             continue
-        state = (
-            f"HTTP {record.get('status')}" if record.get("status") is not None
-            else str(record.get("reason") or "no response").replace("_", " ")
-        )
+        if record.get("status") is not None:
+            state = f"HTTP {record.get('status')}"
+            if record.get("reason"):
+                state += " · " + str(record.get("reason")).replace("_", " ")
+        else:
+            state = str(record.get("reason") or "no response").replace("_", " ")
         parts = [
             str(record.get("engine") or "engine"),
             str(record.get("version") or "version unknown"),
@@ -1666,7 +1668,20 @@ def response_rows(scan):
         if portal.get("portal_host"):
             rows.append(("field", f"{G['destination']} Portal destination",
                          portal.get("portal_host")))
-    rows.append(("note", "", "References are passive observations; no discovered URL was fetched or executed."))
+    embedded = [item for item in intel.get("embedded_host_scans") or [] if isinstance(item, dict)]
+    if embedded:
+        checked = sum(1 for item in embedded if item.get("probed"))
+        rows.append(("field", f"{G['host']} Embedded hosts checked", f"{checked}/{len(embedded)}"))
+        for item in embedded[:8]:
+            host = str(item.get("host") or "")
+            state = str(item.get("state") or "UNKNOWN")
+            status = item.get("status")
+            detail = f"{host} · {state}" + (f" · HTTP {status}" if status is not None else "")
+            provider = item.get("cloud_provider")
+            if provider:
+                detail += f" · {provider} ({item.get('cloud_classification') or 'signal'})"
+            rows.append(("note", "", detail))
+    rows.append(("note", "", "Embedded public hosts are checked independently. Local/private destinations are identified but require an authorized local-network vantage; redirects are not attributed to the original host."))
     return rows, True
 
 
@@ -2037,7 +2052,16 @@ def overview_text(scan):
                 "field", f"{G['tls']} Certificate names",
                 ", ".join(response_intel["certificate_hosts"][:6]),
             ))
-        lines.extend(_overview_block(G["request"], "Response References", response_main))
+        embedded = [item for item in response_intel.get("embedded_host_scans") or [] if isinstance(item, dict)]
+        if embedded:
+            checked = sum(1 for item in embedded if item.get("probed"))
+            response_main.append(("field", f"{G['host']} Embedded hosts checked", f"{checked}/{len(embedded)}"))
+            response_main.append(("field", f"{G['status']} Embedded results", ", ".join(
+                f"{item.get('host')}: {item.get('state')}"
+                + (f" HTTP {item.get('status')}" if item.get("status") is not None else "")
+                for item in embedded[:5]
+            )))
+        lines.extend(_overview_block(G["request"], "Response References & Embedded Host Checks", response_main))
 
     ports = scan.get("ports")
     port_rows_main = []

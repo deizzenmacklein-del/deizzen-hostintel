@@ -124,8 +124,18 @@ def test_dns_only_host_is_not_marked_live_and_unknown_is_inconclusive():
     unknown = {"status": "CANCELLED", "http": {}, "dns": {}}
     assert host_classification(unknown) == "INCONCLUSIVE"
     assert host_is_dead(unknown) is False
-    dead = {"status": "SUCCESS", "http": {}, "dns": {}, "ip": None}
-    assert host_is_dead(dead) is True
+    no_evidence = {"status": "SUCCESS", "http": {}, "dns": {}, "ip": None}
+    assert host_classification(no_evidence) == "INCONCLUSIVE"
+    assert host_is_dead(no_evidence) is False
+    public_nxdomain = {
+        "status": "PARTIAL", "http": {}, "dns": {}, "ip": None,
+        "namespace": "PUBLIC DNS · NXDOMAIN",
+        "dns": {"resolver_comparison": {"results": [
+            {"resolver": "google", "error": "NXDOMAIN", "values": []},
+            {"resolver": "cloudflare", "error": "NXDOMAIN", "values": []},
+        ]}},
+    }
+    assert host_is_dead(public_nxdomain) is True
 
 
 def test_dead_host_menu_offers_only_subdomain_discovery_and_user_menu():

@@ -1181,6 +1181,18 @@ def network_intelligence_text(payload, section="overview"):
                 f"{G['host']} Embedded hosts",
                 ", ".join(portal.get("embedded_hosts")[:12]),
             ))
+        embedded_scans = intel.get("embedded_host_scans") or []
+        if embedded_scans:
+            checked = sum(1 for item in embedded_scans if item.get("probed"))
+            lines.append(design.field("Embedded hosts checked", f"{checked}/{len(embedded_scans)}"))
+            for item in embedded_scans[:15]:
+                status = f" · HTTP {item.get('status')}" if item.get("status") is not None else ""
+                provider = f" · {item.get('cloud_provider')}" if item.get("cloud_provider") else ""
+                lines.append(design.bullet(
+                    f"{item.get('host')} · {item.get('state')}{status}{provider}"
+                ))
+                if item.get("error"):
+                    lines.append(design.note(safe_text(item.get("error"))))
         lines.append(design.note(portal.get("note") or "No portal conclusion was recorded."))
         local = [
             item for item in candidates(payload)

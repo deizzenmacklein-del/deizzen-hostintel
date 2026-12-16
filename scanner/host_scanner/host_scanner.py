@@ -823,6 +823,77 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
             certificate_hosts = hosts_from_san(
                 result.get("cert_san") or (http_result or {}).get("cert_san")
             )
+            # The full Host Scanner now performs a bounded, independent check
+            # of hosts discovered in the fetched page. Each result preserves
+            # the original host, redirect destination, HTTP status and CDN
+            # evidence. Private/custom namespaces are identified but are not
+            # probed from the remote production VPS.
+            embedded_scans = []
+            if hosts:
+                try:
+                    from discovery.response_intel.miner import _scan_embedded_hosts
+                    await _emit(72, "checking embedded page hosts")
+                    embedded_stop = threading.Event()
+
+                    async def _watch_embedded_cancel():
+                        while not embedded_stop.is_set():
+                            if db is not None and job_id is not None:
+                                if await is_scan_cancelled_async(db, job_id):
+                                    cancel_event.set()
+                                    return
+                            await asyncio.sleep(0.4)
+
+                    embedded_watcher = (
+                        asyncio.create_task(_watch_embedded_cancel())
+                        if db is not None and job_id is not None else None
+                    )
+                    try:
+                        embedded_scans = await _scan_embedded_hosts(
+                            [name for name in hosts if name != host],
+                            cancel_check=cancel_event.is_set, limit=20,
+                        )
+                    finally:
+                        embedded_stop.set()
+                        if embedded_watcher is not None:
+                            embedded_watcher.cancel()
+                            try:
+                                await embedded_watcher
+                            except (asyncio.CancelledError, Exception):
+                                pass
+                    if db is not None and job_id is not None and await is_scan_cancelled_async(db, job_id):
+                        result["status"] = "CANCELLED"
+                        result["errors"].append("scan cancelled during embedded host checks")
+                        result["completed_at"] = _now()
+                        result["freshness"] = assess_freshness(result)
+                        return result
+                except Exception as exc:
+                    result["errors"].append(
+                        "Embedded host checks: %s" % str(exc)[:180]
+                    )
+            portal_resource = {
+                "url": (http_result or {}).get("tested_url") or source_url,
+                "final_url": (http_result or {}).get("final_url") or source_url,
+                "status": (http_result or {}).get("https_status")
+                    if str((http_result or {}).get("final_url") or source_url or "").lower().startswith("https:")
+                    else (http_result or {}).get("http_status"),
+                "expected_status": (
+                    204 if "generate_204" in str((http_result or {}).get("tested_url") or source_url or "").lower() else None
+                ),
+                "title": (http_result or {}).get("page_title") or "",
+                "text_sample": body_snippet or "",
+                "references": refs,
+            }
+            try:
+                from discovery.response_intel.captive import detect_captive_portal
+                portal_intel = detect_captive_portal(host, [portal_resource])
+            except Exception:
+                portal_intel = {"intercepted": False, "status": "NOT TESTED"}
+            result["coverage"]["embedded_host_checks"] = (
+                "COMPLETED" if embedded_scans and all(
+                    item.get("state") not in ("CHECK_ERROR", "CANCELLED")
+                    for item in embedded_scans
+                ) else "PARTIALLY COMPLETED" if embedded_scans else "NO HOST REFERENCES"
+            )
             result["response_intel"] = {
                 "source_url": safe_url(source_url),
                 "content_type": content_type,
@@ -830,6 +901,8 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
                 "references": refs,
                 "hosts": hosts[:50],
                 "certificate_hosts": certificate_hosts[:50],
+                "embedded_host_scans": embedded_scans,
+                "captive_portal": portal_intel,
                 "observed_at": _now(),
             }
 
