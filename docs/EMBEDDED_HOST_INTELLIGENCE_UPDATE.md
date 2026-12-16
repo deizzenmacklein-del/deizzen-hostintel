@@ -90,7 +90,7 @@ CDN evidence comes from the response headers kept for the embedded result (for e
 
 - `bot/ui/host_report.py` shows `Embedded hosts checked: <checked>/<total>` and sample rows in the response section (up to 8 rows) and overview (up to 5). Rows show host, state, HTTP status when present, and CDN provider/classification when present.
 - `bot/ui/discovery_view.py` shows the same count and up to 15 sample rows in the portal/network-intelligence section, including an error note when present.
-- The miner's `analytics` contains `embedded_hosts_checked`, `embedded_hosts_local_only` and `embedded_hosts`. The Discovery `discovery_analytics` view currently reports resource, candidate, namespace and captive-portal counts; it does not yet expose the embedded-host count fields.
+- The miner's `analytics` contains `embedded_hosts_checked`, `embedded_hosts_local_only` and `embedded_hosts`. Discovery `discovery_analytics` exposes the same three fields, and the Discovery overview and full report show the checked/total count and the local-vantage count when embedded hosts are present. Stored results without the miner analytics keys derive the counts from `embedded_host_scans` rows.
 - The Host Scanner `coverage` contains `embedded_host_checks` with `COMPLETED`, `PARTIALLY COMPLETED` or `NO HOST REFERENCES`.
 
 ## Limits and unimplemented features
@@ -106,6 +106,7 @@ CDN evidence comes from the response headers kept for the embedded result (for e
 
 - Full suite: **954 passed, 1 skipped, 4 warnings in 275.49s** (`pytest -q tests`, exit 0). The skipped test is `tests/test_image_scanner.py:288` because no text font is available for the OCR fixture.
 - Focused regression set: **188 passed, 4 warnings in 48.14s** (exit 0).
+- Follow-up Discovery analytics coverage: `pytest -q tests/test_response_intel.py` — **24 passed in 6.08s** (exit 0).
 - `compileall`: exit 0.
-- Added tests for: independent check and HTTP 404 reachability, local namespace without remote probe, off-target redirect attribution, private DNS answer withholding, `limit=0`, redirect loop with a 3xx status, and punycode TLD extraction.
+- Added tests for: independent check and HTTP 404 reachability, local namespace without remote probe, off-target redirect attribution, private DNS answer withholding, `limit=0`, redirect loop with a 3xx status, punycode TLD extraction, and Discovery embedded-host analytics counts in the overview and full report.
 - No live VPS or Android network validation was performed in this workspace. The earlier claim that automated tests could not run is out of date: the environment dependencies are available now and the tests above ran.

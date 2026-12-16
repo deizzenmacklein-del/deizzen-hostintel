@@ -113,18 +113,37 @@ def discovery_analytics(discovery, response_intel=None):
     resources = [item for item in intel.get("resources") or [] if isinstance(item, dict)]
     references = [item for item in intel.get("references") or [] if isinstance(item, dict)]
     candidates = [item for item in discovery.get("candidates") or [] if isinstance(item, dict)]
+    intel_analytics = intel.get("analytics") or {}
+    embedded_scans = [
+        item for item in intel.get("embedded_host_scans") or [] if isinstance(item, dict)
+    ]
+    embedded_hosts = intel_analytics.get("embedded_hosts")
+    if embedded_hosts is None:
+        embedded_hosts = len(embedded_scans)
+    embedded_checked = intel_analytics.get("embedded_hosts_checked")
+    if embedded_checked is None:
+        embedded_checked = sum(1 for item in embedded_scans if item.get("probed"))
+    embedded_local_only = intel_analytics.get("embedded_hosts_local_only")
+    if embedded_local_only is None:
+        embedded_local_only = sum(
+            1 for item in embedded_scans
+            if item.get("state") in ("LOCAL_NAMESPACE", "PRIVATE_NETWORK_HOST")
+        )
     namespaces = {}
     for item in candidates:
         key = item.get("namespace") or "NOT CLASSIFIED"
         namespaces[key] = namespaces.get(key, 0) + 1
     return {
-        "resources_requested": intel.get("analytics", {}).get("resources_requested", len(resources)),
+        "resources_requested": intel_analytics.get("resources_requested", len(resources)),
         "resources_fetched": len(resources),
         "resources_ok": sum(1 for item in resources if item.get("status") is not None),
         "resources_failed": sum(1 for item in resources if item.get("status") is None),
         "bytes_downloaded": sum(int(item.get("bytes") or 0) for item in resources),
         "unique_references": len(references),
         "unique_hosts": len({item.get("host") for item in references if item.get("host")}),
+        "embedded_hosts": embedded_hosts,
+        "embedded_hosts_checked": embedded_checked,
+        "embedded_hosts_local_only": embedded_local_only,
         "candidates": len(candidates),
         "verified": sum(1 for item in candidates if str(item.get("status") or "").upper() == "LIVE"),
         "limited": sum(

@@ -925,6 +925,32 @@ def _provider_intel(payload):
     return value if isinstance(value, dict) else {}
 
 
+def _embedded_counts(intel, analytics=None):
+    """Embedded-host counts from stored analytics, with a scan-row fallback."""
+    analytics = analytics if isinstance(analytics, dict) else {}
+    scans = [
+        item for item in (intel or {}).get("embedded_host_scans") or []
+        if isinstance(item, dict)
+    ]
+    total = analytics.get("embedded_hosts")
+    if total is None:
+        total = len(scans)
+    checked = analytics.get("embedded_hosts_checked")
+    if checked is None:
+        checked = sum(1 for item in scans if item.get("probed"))
+    local_only = analytics.get("embedded_hosts_local_only")
+    if local_only is None:
+        local_only = sum(
+            1 for item in scans
+            if item.get("state") in ("LOCAL_NAMESPACE", "PRIVATE_NETWORK_HOST")
+        )
+    return {
+        "embedded_hosts": total,
+        "embedded_hosts_checked": checked,
+        "embedded_hosts_local_only": local_only,
+    }
+
+
 def _provider_mark(item):
     """A green mark only for a successful provider response."""
     status = (item or {}).get("status")
@@ -1247,6 +1273,16 @@ def network_intelligence_text(payload, section="overview"):
     lines.append(design.field("Unique hosts", analytics.get("unique_hosts", 0)))
     lines.append(design.field("Subdomain references", len(intel.get("subdomain_hosts") or [])))
     lines.append(design.field("Related infrastructure", len(intel.get("related_hosts") or [])))
+    embedded_counts = _embedded_counts(intel, analytics)
+    if embedded_counts["embedded_hosts"]:
+        lines.append(design.field(
+            "Embedded hosts checked",
+            f"{embedded_counts['embedded_hosts_checked']}/{embedded_counts['embedded_hosts']}",
+        ))
+        lines.append(design.field(
+            "Embedded hosts requiring local vantage",
+            embedded_counts["embedded_hosts_local_only"],
+        ))
     lines.append(design.field("Bytes downloaded", analytics.get("bytes_downloaded", 0)))
     lines.append("")
     lines.append(design.category(G["security"], "Interception"))
@@ -1383,6 +1419,16 @@ def full_report(payload):
         lines.append(design.field("Observed at", intel.get("observed_at")))
         lines.append(design.field("Resources examined", len(resources)))
         lines.append(design.field("References extracted", len(intel.get("references") or [])))
+        embedded_counts = _embedded_counts(intel, result.get("analytics"))
+        if embedded_counts["embedded_hosts"]:
+            lines.append(design.field(
+                "Embedded hosts checked",
+                f"{embedded_counts['embedded_hosts_checked']}/{embedded_counts['embedded_hosts']}",
+            ))
+            lines.append(design.field(
+                "Embedded hosts requiring local vantage",
+                embedded_counts["embedded_hosts_local_only"],
+            ))
         if intel.get("subdomain_hosts"):
             lines.append(design.field("Subdomain references", ", ".join(intel["subdomain_hosts"][:12])))
         if intel.get("related_hosts"):

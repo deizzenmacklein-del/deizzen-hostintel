@@ -399,6 +399,42 @@ def test_report_sections_expose_network_intelligence_without_secrets():
     assert "RESPONSE EVIDENCE" in detail
 
 
+def test_discovery_analytics_includes_embedded_host_counts():
+    scans = [
+        {"host": "api.example.com", "state": "HTTP_REACHABLE", "probed": True},
+        {"host": "cdn.example.net", "state": "REDIRECTED_OFF_TARGET", "probed": True},
+        {"host": "login.wifi", "state": "LOCAL_NAMESPACE", "probed": False},
+    ]
+    intel = {
+        "resources": [], "references": [],
+        "analytics": {
+            "embedded_hosts": 3, "embedded_hosts_checked": 2,
+            "embedded_hosts_local_only": 1,
+        },
+        "embedded_host_scans": scans,
+    }
+    result = analytics.discovery_analytics({}, intel)
+    assert result["embedded_hosts"] == 3
+    assert result["embedded_hosts_checked"] == 2
+    assert result["embedded_hosts_local_only"] == 1
+
+    legacy = analytics.discovery_analytics({"response_intel": {"embedded_host_scans": scans}})
+    assert legacy["embedded_hosts"] == 3
+    assert legacy["embedded_hosts_checked"] == 2
+    assert legacy["embedded_hosts_local_only"] == 1
+
+    payload = {"domain": "example.com", "discovery": {
+        "domain": "example.com", "response_intel": intel,
+        "analytics": result,
+    }}
+    text = design.unstyle(discovery_view.network_intelligence_text(payload)).upper()
+    assert "EMBEDDED HOSTS CHECKED" in text
+    assert "2/3" in text
+    report = design.unstyle(discovery_view.full_report(payload)).upper()
+    assert "EMBEDDED HOSTS CHECKED" in report
+    assert "2/3" in report
+
+
 def test_certificate_san_extraction_ignores_wildcards():
     assert hosts_from_san(["www.example.com", "*.example.com", "api.example.net"]) == [
         "www.example.com", "api.example.net",
