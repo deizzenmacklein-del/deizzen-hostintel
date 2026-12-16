@@ -17,7 +17,9 @@ def _candidates(domain, related=()):
 
 def test_wattex_candidates_cover_the_related_patterns():
     candidates = _candidates("wattex.com", related=["ispledger.com"])
-    assert "www.wattex.com" in candidates
+    # www.<submitted-target> is not generated for .com discovery.
+    assert "www.wattex.com" not in candidates
+    assert "mail.wattex.com" in candidates
     assert "wattex.ispledger.com" in candidates
     assert "backup.ispledger.com" in candidates
     assert "ispledger.com" in candidates
@@ -97,7 +99,8 @@ async def test_candidates_stay_unverified_when_the_probe_is_not_run(monkeypatch)
     monkeypatch.setattr(sd, "dns_lookup", lambda host, types=("A", "AAAA"): (["203.0.113.5"], None))
     result = await sd.discover_subdomains("wattex.com", related_domains=["ispledger.com"])
     assert result["confirmed"] == []
-    assert "www.wattex.com" in result["unverified"]
+    assert "www.wattex.com" not in result["unverified"]
+    assert "mail.wattex.com" in result["unverified"]
 
 
 def _async_set(values=None):

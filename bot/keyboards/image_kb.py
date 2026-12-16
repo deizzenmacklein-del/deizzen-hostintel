@@ -78,20 +78,9 @@ def image_result_kb(scan):
                 (_emoji_get('reports.generate', '📄') + " Image Report"), callback_data="image:report:%s" % scan_id,
             ),
         ])
-        rows.append([
-            InlineKeyboardButton(
-                (_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data="image:export:%s:pdf" % scan_id,
-            ),
-            InlineKeyboardButton(
-                (_emoji_get('reports.txt', '📝') + " TXT"), callback_data="image:export:%s:txt" % scan_id,
-            ),
-            InlineKeyboardButton(
-                (_emoji_get('reports.csv', '📊') + " CSV"), callback_data="image:export:%s:csv" % scan_id,
-            ),
-            InlineKeyboardButton(
-                (_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data="image:export:%s:xlsx" % scan_id,
-            ),
-        ])
+        rows.append([InlineKeyboardButton(
+            (_emoji_get('reports.download', '📥') + " Download"), callback_data="image:export:%s:menu" % scan_id,
+        )])
     else:
         rows.append([InlineKeyboardButton(
             (_emoji_get('ui.upload_another_fb648a', '🖼️') + " Upload Another"), callback_data="image:upload",
@@ -226,12 +215,9 @@ def image_reports_kb(scan_id):
         [InlineKeyboardButton(
             (_emoji_get('reports.generate', '📄') + " View Image Report"), callback_data="image:report:%s" % scan_id,
         )],
-        [
-            InlineKeyboardButton((_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data="image:export:%s:pdf" % scan_id),
-            InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data="image:export:%s:txt" % scan_id),
-            InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data="image:export:%s:csv" % scan_id),
-            InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data="image:export:%s:xlsx" % scan_id),
-        ],
+        [InlineKeyboardButton(
+            (_emoji_get('reports.download', '📥') + " Download"), callback_data="image:export:%s:menu" % scan_id,
+        )],
     ] + nav_rows(
         "image:open:%s" % scan_id, BACK_SUBMENU, include_back=True,
         section_callback="user:image",

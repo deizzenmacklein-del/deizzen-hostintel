@@ -23,6 +23,7 @@ _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 
 VERIFIED = "verified"
 PRIORITY = "priority"
+UNVERIFIED = "unverified"
 LIMITED = "limited"
 REJECTED = "rejected"
 INCONCLUSIVE = "inconclusive"
@@ -30,6 +31,7 @@ INCONCLUSIVE = "inconclusive"
 CATEGORY_TITLES = {
     VERIFIED: ((_emoji_get('ui.glyph_white_medium_star_eaff63', '⭐')), "Verified Subdomains"),
     PRIORITY: ((_emoji_get('ui.glyph_fire_d8f26c', '🔥')), "Qualified Priority"),
+    UNVERIFIED: ((_emoji_get('ui.glyph_warning_b67de3', '⚠️')), "Unverified Subdomains"),
     LIMITED: ((_emoji_get('ui.glyph_large_blue_square_0da72e', '🟦')), "Working — Limited Evidence"),
     REJECTED: ((_emoji_get('ui.glyph_cross_mark_dc95ab', '❌')), "Rejected / Not Working"),
     INCONCLUSIVE: ((_emoji_get('ui.glyph_large_orange_circle_0cb1b6', '🟠')), "Inconclusive"),
@@ -38,6 +40,7 @@ CATEGORY_TITLES = {
 CATEGORY_FALLBACK = {
     "verified": "Verified working",
     "priority": "Qualified priority",
+    "unverified": "Unverified",
     "limited": "Working — limited evidence",
     "rejected": "Rejected / not working",
     "inconclusive": "Inconclusive",
@@ -312,6 +315,13 @@ def category_rows(payload, category):
         ]
     if category == PRIORITY:
         return [(n, item) for n, item in rows if is_priority(item)]
+    if category == UNVERIFIED:
+        # One selectable Unverified list includes working-with-limited-evidence
+        # and inconclusive names.  Neither is a verified or rejected host.
+        return [
+            (n, item) for n, item in rows
+            if candidate_category(item) in (LIMITED, INCONCLUSIVE)
+        ]
     return [(n, item) for n, item in rows
             if candidate_category(item) == category]
 
@@ -347,6 +357,7 @@ def _counts(payload):
         "priority_checks": len(priority_candidates(payload)),
         "priority": len(priority),
         "verified": len(verified),
+        "unverified": len(limited) + len(inconclusive),
         "limited": len(limited),
         "rejected": len(rejected),
         "inconclusive": len(inconclusive),
@@ -399,6 +410,7 @@ def dashboard(payload):
     lines.append(design.field("Candidates", counts["candidates"]))
     lines.append(design.field((_emoji_get('ui.verified_working_584c8a', '⭐') + " Verified working"), counts["verified"]))
     lines.append(design.field((_emoji_get('ui.qualified_priority_1c7541', '🔥') + " Qualified priority"), counts["priority"]))
+    lines.append(design.field((_emoji_get('ui.glyph_warning_b67de3', '⚠️') + " Unverified"), counts["unverified"]))
     lines.append(design.field((_emoji_get('ui.working_limited_evidence_49426d', '🟦') + " Working — limited evidence"), counts["limited"]))
     lines.append(design.field((_emoji_get('ui.inconclusive_d762da', '🟠') + " Inconclusive"), counts["inconclusive"]))
     lines.append(design.field(f"{G['failed']} Rejected / not working", counts["rejected"]))
@@ -494,6 +506,11 @@ def category_text(payload, category, page=1, per_page=8):
         lines.append(design.note(
             "The system could not establish whether these names work. A timeout "
             "or failed optional check is not proof that a name does not exist."
+        ))
+    if category == UNVERIFIED:
+        lines.append(design.note(
+            "Unverified names have no confirmed verification. Each row shows "
+            "the available evidence and why verification is incomplete."
         ))
     lines.append("")
     if not shown:
@@ -697,68 +714,134 @@ def candidate_detail(payload, number):
 
 
 def candidate_full_report(payload, number):
-    """The full evidence report for one discovered hostname.
+    """One complete report for a selected discovered host.
 
-    This is still a discovery report: it explains how the name was found and
-    verified, and never impersonates the Host Scanner's technical submenus.
+    All available discovery evidence is placed in one report.  It uses the
+    same canonical candidate record as the dashboard, Telegram and exports, so
+    a value is never invented when the scan did not record it.
     """
     rows = numbered_candidates(payload)
     matches = [(n, item) for n, item in rows if n == number]
     if not matches:
         return None
     _number, item = matches[0]
+    result = discovery_result(payload)
     host = item.get("host")
+    original = result.get("domain") or _payload(payload).get("domain") or "-"
+    addresses = [str(value) for value in (item.get("addresses") or [])]
+    ipv4 = [value for value in addresses if ":" not in value]
+    ipv6 = [value for value in addresses if ":" in value]
+    http = item.get("http") or {}
+    attempts = [a for a in (http.get("attempts") or []) if isinstance(a, dict)]
     lines = [
         design.BRAND,
         design.RULE,
-        f"{G['discovery']} SUBDOMAIN FULL REPORT",
+        f"{G['discovery']} SUBDOMAIN HOST REPORT",
         design.note(f"TARGET {host}"),
         "",
+        design.category(G["host"], "Host Identity"),
+        design.field("Hostname", host),
+        design.field("Original target", original),
+        design.field("Parent/root domain", result.get("registrable_domain") or host_type(item, payload)),
+        design.field("Discovery classification", candidate_label(item)),
+        design.field("Priority classification", "YES" if is_priority(item) else "NO"),
+        design.field("Verification status", f"{category_mark(item)} {category_name(item)}"),
+        "",
+        design.category(G["ip"], "IP and DNS"),
+        design.field("IPv4 addresses", ", ".join(ipv4) or "Not resolved"),
+        design.field("IPv6 addresses", ", ".join(ipv6) or "Not resolved"),
+        design.field("Resolver result", safe_text(item.get("error")).upper() if item.get("error") else "No error recorded"),
+        design.field("Reverse DNS", item.get("ptr") or "Not recorded"),
     ]
-    lines.extend(_candidate_report_lines(item, payload))
-    lines.append(design.category("ℹ️", "Classification"))
-    lines.append(design.field("Category", category_name(item)))
-    lines.append(design.field(
-        "Verification rule",
-        "A candidate is verified only by a real HTTP/HTTPS response; DNS alone "
-        "is not enough. A wildcard default stays working with limited evidence.",
-    ))
-    if is_priority(item):
-        lines.append(design.field(
-            "Priority rule",
-            "Verified and returned Host Scanner-level HTTP evidence.",
-        ))
-    elif str(item.get("status") or "").upper() == "LIVE":
-        lines.append(design.field(
-            "Priority rule",
-            "Verified, but no separate priority evidence was recorded.",
-        ))
-    else:
-        lines.append(design.field(
-            "Priority rule",
-            "Priority requires a verified live HTTP response.",
-        ))
-    attempts = ((item.get("http") or {}).get("attempts") or [])
+    for record_type in ("A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA"):
+        value = (item.get("dns") or {}).get(record_type) if isinstance(item.get("dns"), dict) else None
+        if value:
+            lines.append(design.field(f"DNS {record_type}", value))
+    lines += [
+        "",
+        design.category(G["http"], "HTTP and HTTPS"),
+        design.field("HTTP status", scheme_result(item, "http")),
+        design.field("HTTPS status", scheme_result(item, "https")),
+    ]
     if attempts:
         lines.append("")
         lines.append(design.category(G["redirect"], "HTTP Attempts"))
-        for attempt in attempts:
-            scheme = str(attempt.get("scheme") or "http").upper()
-            status = attempt.get("status")
-            lines.append(design.bullet(
-                f"{scheme} {status if status is not None else 'no status'} · "
-                f"{safe_url(attempt.get('final_url')) or safe_url(attempt.get('url')) or 'no URL'}"
-            ))
-            for hop in attempt.get("redirects") or []:
-                if not isinstance(hop, dict):
-                    continue
+    for attempt in attempts:
+        scheme = str(attempt.get("scheme") or "http").upper()
+        status = attempt.get("status")
+        if status is not None:
+            lines.append(design.field(f"{scheme} response", f"{status} {_reason(status)}".strip()))
+            if int(status) == 200:
+                lines.append(design.field(f"{scheme} result", f"{G['verified']} 200 OK"))
+        if attempt.get("final_url"):
+            lines.append(design.field(f"{G['destination']} {scheme} final URL", safe_url(attempt.get("final_url"))))
+        if attempt.get("content_type"):
+            lines.append(design.field(f"{G['info']} {scheme} content type", attempt.get("content_type")))
+        if attempt.get("title"):
+            lines.append(design.field(f"{G['info']} {scheme} page title", safe_text(attempt.get("title"))))
+        if attempt.get("server"):
+            lines.append(design.field(f"{G['server']} {scheme} server", attempt.get("server")))
+        hops = [hop for hop in (attempt.get("redirects") or []) if isinstance(hop, dict)]
+        if hops:
+            lines.append(design.field(f"{G['redirect']} {scheme} redirect count", len(hops)))
+            for hop in hops:
                 lines.append(design.bullet(
                     f"hop {hop.get('status') or '?'} -> "
                     f"{safe_url(hop.get('location')) or 'no destination'}"
                 ))
+        if attempt.get("error"):
+            lines.append(design.field(f"{G['failed']} {scheme} error", safe_text(attempt.get("error"))))
+        elapsed = attempt.get("elapsed_ms") or attempt.get("response_time_ms")
+        if elapsed is not None:
+            lines.append(design.field("Response time", f"{elapsed} ms"))
+    lines += [
+        "",
+        design.category(G["provider"], "Hosting and Infrastructure"),
+        design.field("Hosting provider", item.get("hosting") or item.get("provider") or "Not recorded"),
+        design.field("ASN", item.get("asn") or "Not recorded"),
+        design.field("Organization", item.get("org") or "Not recorded"),
+        design.field("Country", item.get("country") or "Not recorded"),
+        design.field("CDN / proxy", item.get("cdn_proxy") or item.get("cdn") or "Not recorded"),
+        design.field("Server / technology", item.get("server_tech") or item.get("server") or (http.get("server") or "Not recorded")),
+        "",
+        design.category(G["tls"], "TLS and WebSocket"),
+        design.field("SNI", item.get("sni") or "Not recorded"),
+        design.field("Certificate subject", item.get("cert_subject") or "Not recorded"),
+        design.field("Certificate issuer", item.get("cert_issuer") or "Not recorded"),
+        design.field("Certificate SAN", item.get("cert_san") or "Not recorded"),
+        design.field("Certificate expiry", item.get("cert_expiry") or "Not recorded"),
+        design.field("WebSocket", item.get("websocket") or "Not recorded"),
+        "",
+        design.category("ℹ️", "Registration and Discovery Evidence"),
+        design.field("WHOIS / RDAP", item.get("whois") or item.get("rdap") or "Not recorded"),
+        design.field("Registrar", item.get("registrar") or "Not recorded"),
+        design.field("Nameservers", item.get("nameservers") or "Not recorded"),
+        design.field("Kind", CHECK_LABELS.get(str(item.get("kind")), item.get("kind"))),
+        design.field("Source", item.get("source")),
+        design.field("Sources", item.get("sources")),
+        design.field("Discovery level", item.get("level")),
+        design.field("Discovered at", item.get("discovered_at") or "Not recorded"),
+        design.field("Verification observed at", item.get("observed_at") or "Not recorded"),
+        design.field("Verification reason", item.get("error") or (item.get("priority_evidence") or {}).get("reason") or "Verified by real HTTP/HTTPS evidence"),
+        "",
+        design.category("ℹ️", "Final Classification"),
+        design.field("Category", category_name(item)),
+        design.field(
+            "Verification rule",
+            "A candidate is verified only by a real HTTP/HTTPS response; DNS alone "
+            "is not enough. A wildcard default stays unverified.",
+        ),
+        design.field(
+            "Ownership note",
+            "A discovered hostname is not proof of ownership. Treat external or "
+            "third-party infrastructure separately.",
+        ),
+    ]
+    lines.extend(_engine_lines(item))
+    lines.extend(_response_evidence_lines(item))
     lines.append("")
     lines.append(design.note(
-        "Run Host Scan for the full technical assessment of this hostname."
+        "Run Host Scan for live port, header and service evidence on this host."
     ))
     lines.append("")
     lines.extend(design.footer())
@@ -1199,6 +1282,7 @@ def full_report(payload):
     lines.append(design.field("Candidates", counts["candidates"]))
     lines.append(design.field((_emoji_get('ui.verified_working_584c8a', '⭐') + " Verified working"), counts["verified"]))
     lines.append(design.field((_emoji_get('ui.qualified_priority_1c7541', '🔥') + " Qualified priority"), counts["priority"]))
+    lines.append(design.field((_emoji_get('ui.glyph_warning_b67de3', '⚠️') + " Unverified"), counts["unverified"]))
     lines.append(design.field((_emoji_get('ui.working_limited_evidence_49426d', '🟦') + " Working — limited evidence"), counts["limited"]))
     lines.append(design.field((_emoji_get('ui.inconclusive_d762da', '🟠') + " Inconclusive"), counts["inconclusive"]))
     lines.append(design.field((_emoji_get('ui.rejected_not_working_10d260', '❌') + " Rejected / not working"), counts["rejected"]))

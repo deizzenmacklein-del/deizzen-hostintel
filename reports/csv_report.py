@@ -147,73 +147,174 @@ def generic_scan_csv(scan, job_id=None, owner=None, scan_type="SCAN",
     )
 
 
-def discovery_table(payload):
-    """Return ``(headers, rows, meta)`` for the discovery candidate table."""
+DISCOVERY_HEADERS = [
+    "Record No",
+    "Original target",
+    "Discovered hostname",
+    "Status",
+    "Verification status",
+    "Verification reason",
+    "Priority",
+    "IPv4",
+    "IPv6",
+    "HTTP status",
+    "HTTPS status",
+    "Final URL",
+    "Redirect information",
+    "DNS information",
+    "Hosting provider",
+    "ASN",
+    "Country",
+    "Server / technology",
+    "TLS information",
+    "Discovery source",
+    "Discovery timestamp",
+    "Verification timestamp",
+    "Scan timestamp",
+]
+
+
+def discovery_record(item, payload, number, category=None, status=None, reason=None):
+    """One canonical discovery row used by CSV and Excel output."""
+    payload = payload or {}
+    result = payload.get("discovery") or {}
+    item = item if isinstance(item, dict) else {}
+    try:
+        from bot.ui import discovery_view
+    except Exception:  # pragma: no cover - import fallback
+        discovery_view = None
+    attempts = [a for a in (((item.get("http") or {}).get("attempts") or []))
+                if isinstance(a, dict)]
+
+    def scheme_status(scheme):
+        rows = [a for a in attempts if str(a.get("scheme") or "").lower() == scheme]
+        for attempt in reversed(rows):
+            if attempt.get("status") is not None:
+                return attempt.get("status")
+        return ""
+
+    final = next((a for a in reversed(attempts) if a.get("final_url")), {})
+    redirect_bits = []
+    for attempt in attempts:
+        for hop in attempt.get("redirects") or []:
+            if isinstance(hop, dict):
+                redirect_bits.append(
+                    "%s -> %s" % (hop.get("status") or "?", hop.get("location") or "")
+                )
+    redirect_info = " | ".join(redirect_bits) or (
+        "No redirect" if attempts else "Not tested"
+    )
+    addresses = [str(value) for value in (item.get("addresses") or [])]
+    ipv4 = [value for value in addresses if ":" not in value]
+    ipv6 = [value for value in addresses if ":" in value]
+    sources = item.get("sources") or [item.get("source") or ""]
+    dns_info = item.get("dns") if item.get("dns") else (
+        ", ".join(addresses) if addresses else ""
+    )
+    category_of = category
+    if category_of is None and discovery_view is not None:
+        category_of = discovery_view.candidate_category(item)
+    if category_of is None:
+        category_of = str(item.get("status") or "UNKNOWN").lower()
+    status_text = status or item.get("status") or "UNKNOWN"
+    reason_text = reason if reason is not None else (
+        item.get("error")
+        or ((item.get("priority_evidence") or {}).get("reason"))
+        or ("Verified by HTTP/HTTPS evidence" if str(status_text).upper() == "LIVE" else "Not verified")
+    )
+    tls = ", ".join(
+        str(part) for part in (
+            item.get("cert_subject"), item.get("cert_issuer"),
+            item.get("cert_expiry"), item.get("sni"),
+        ) if part
+    ) or ""
+    return (
+        number,
+        result.get("domain") or payload.get("domain") or "-",
+        item.get("host") or "-",
+        str(category_of).upper(),
+        str(status_text).upper(),
+        reason_text,
+        "YES" if item.get("priority") else "NO",
+        ", ".join(ipv4),
+        ", ".join(ipv6),
+        scheme_status("http"),
+        scheme_status("https"),
+        final.get("final_url") or "",
+        redirect_info,
+        dns_info,
+        item.get("hosting") or item.get("hosting_provider") or item.get("provider") or "",
+        item.get("asn") or "",
+        item.get("country") or "",
+        item.get("server_tech") or item.get("server") or (item.get("http") or {}).get("server") or "",
+        tls,
+        ", ".join(str(value) for value in sources if value),
+        item.get("discovered_at") or "",
+        item.get("observed_at") or "",
+        result.get("observed_at") or payload.get("timestamp") or payload.get("finished_at") or "",
+    )
+
+
+def discovery_category_items(payload, category):
+    """Rows for one category from the same classifier as the Telegram views."""
     payload = payload or {}
     result = payload.get("discovery") or {}
     try:
         from bot.ui import discovery_view
-        category_of = discovery_view.candidate_category
-    except Exception:
-        category_of = lambda item: str(item.get("status") or "UNKNOWN")
+    except Exception:  # pragma: no cover
+        discovery_view = None
     rows = []
-    candidates = list(result.get("candidates") or [])
+    candidates = [item for item in (result.get("candidates") or []) if isinstance(item, dict)]
     for index, item in enumerate(candidates, start=1):
-        if not isinstance(item, dict):
-            continue
-        attempts = ((item.get("http") or {}).get("attempts") or [])
-        final = next(
-            (row for row in reversed(attempts)
-             if isinstance(row, dict) and row.get("final_url")),
-            {},
-        )
-        first_ok = next(
-            (row for row in attempts
-             if isinstance(row, dict) and row.get("status") is not None),
-            {},
-        )
-        rows.append((
-            index,
-            item.get("host") or "-",
-            category_of(item),
-            item.get("status") or "UNKNOWN",
-            ", ".join(str(value) for value in item.get("addresses") or []),
-            ", ".join(str(value) for value in (item.get("sources") or [item.get("source") or ""]) if value),
-            item.get("kind") or "-",
-            "YES" if item.get("priority") else "NO",
-            first_ok.get("status") if first_ok else "",
-            first_ok.get("scheme") if first_ok else "",
-            final.get("final_url") or "",
-            item.get("error") or "",
-        ))
-    for item in result.get("rejected") or []:
-        if not isinstance(item, dict):
-            continue
-        rows.append((
-            len(rows) + 1, item.get("host") or "-", "rejected", "REJECTED",
-            "", item.get("source") or "", "rejected", "NO", "", "", "",
-            item.get("reason") or "",
-        ))
-    headers = [
-        "Number", "Host", "Category", "Status", "Addresses", "Sources",
-        "Kind", "Priority", "HTTP status", "Scheme", "Final URL", "Error",
-    ]
+        if discovery_view is not None:
+            actual = discovery_view.candidate_category(item)
+            if category == discovery_view.VERIFIED:
+                match = str(item.get("status") or "").upper() == "LIVE" and not item.get("captive")
+            elif category == discovery_view.PRIORITY:
+                match = discovery_view.is_priority(item)
+            elif category == discovery_view.UNVERIFIED:
+                match = actual in (discovery_view.LIMITED, discovery_view.INCONCLUSIVE)
+            else:
+                match = actual == category
+            if not match:
+                continue
+        rows.append(discovery_record(item, payload, index))
+    if category == "rejected":
+        for item in result.get("rejected") or []:
+            if isinstance(item, dict):
+                rows.append(discovery_record(
+                    {"host": item.get("host"), "status": "REJECTED",
+                     "sources": [item.get("source") or "certificate transparency"],
+                     "kind": "rejected"},
+                    payload, len(rows) + 1, category="rejected",
+                    status="REJECTED", reason=item.get("reason") or "",
+                ))
+    return rows
+
+
+def discovery_table(payload):
+    """Return ``(headers, rows, meta)`` for the discovery dataset."""
+    payload = payload or {}
+    result = payload.get("discovery") or {}
+    rows = []
+    for category in ("verified", "priority", "unverified", "rejected"):
+        rows.extend(discovery_category_items(payload, category))
     meta = [
-        ("Target domain", payload.get("domain") or result.get("domain") or "-"),
-        ("Discovery reference", payload.get("job_id") or "-"),
+        ("Original target", result.get("domain") or payload.get("domain") or "-"),
+        ("Scan ID", payload.get("job_id") or "-"),
         ("Status", payload.get("status") or "-"),
         ("Observed at", payload.get("timestamp") or result.get("observed_at") or "-"),
-        ("Candidates", len(candidates)),
+        ("Total discovered", len(result.get("candidates") or [])),
     ]
-    return headers, rows, meta
+    return list(DISCOVERY_HEADERS), rows, meta
 
 
 def discovery_csv(payload, owner=None, generated_at=None):
-    """Discovery candidate table with one row per candidate and clear columns."""
+    """One structured discovery table with a clear Status column."""
     payload = payload or {}
     headers, rows, meta = discovery_table(payload)
     return branded_csv(
-        [("🔍 DISCOVERY CANDIDATES", headers, rows)],
+        [("🌐 SUBDOMAIN DISCOVERY DATASET", headers, rows)],
         owner=owner, report_type="Subdomain Discovery Report",
         generated_at=generated_at or _now(), report_meta=meta,
     )

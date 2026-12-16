@@ -276,14 +276,12 @@ def test_handoff_menu_has_exactly_the_six_agreed_actions():
     assert calls == [
         "scanview:SCAN-handoff:rescan",
         "scanview:SCAN-handoff:full",
-        "export:SCAN-handoff:pdf",
-        "export:SCAN-handoff:txt",
-        "export:SCAN-handoff:xlsx",
+        "export:SCAN-handoff:menu",
         "dscan:SCAN-discovery:menu",
         "user:menu",
     ]
     assert labels == [
-        "🔍 Run Host Scan", "📄 Full Report", "📕 PDF", "📝 TXT", "📗 Excel",
+        "🔍 Run Host Scan", "📄 Full Report", "📥 Download",
         "↩️ Back to Section", "🏠 Back to Main Dashboard",
     ]
     for forbidden in ("dns", "ip", "tech", "http", "tls", "dnssec",
@@ -496,14 +494,12 @@ async def test_completed_handoff_scan_shows_only_the_six_actions(monkeypatch):
     messages = update.effective_message.replies
     assert any("HOST INTELLIGENCE REPORT" in visible(text) for text, _ in messages)
     calls = callbacks_in(messages[-1][1])
-    assert len(calls) == 7
+    assert len(calls) == 5
     assert calls[0].startswith("scanview:") and calls[0].endswith(":rescan")
     assert calls[1].endswith(":full")
-    assert calls[2].endswith(":pdf")
-    assert calls[3].endswith(":txt")
-    assert calls[4].endswith(":xlsx")
-    assert calls[5] == origin["back_callback"]
-    assert calls[6] == "user:menu"
+    assert calls[2].endswith(":menu")
+    assert calls[3] == origin["back_callback"]
+    assert calls[4] == "user:menu"
     assert not any(":dns" in value or ":security" in value for value in calls)
     job_id = calls[0].split(":")[1]
     cached = await load_scan(job_id)

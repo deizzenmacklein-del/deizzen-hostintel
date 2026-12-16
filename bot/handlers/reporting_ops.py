@@ -407,15 +407,13 @@ async def report_archive(q, tg_id, page=1):
         ref = item.get("reference") or ""
         if item.get("scan") and str(ref).startswith("SCAN-"):
             kb.append([
-                InlineKeyboardButton((_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data="admin:rep:reexport:pdf:%s" % ref),
-                InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data="admin:rep:reexport:txt:%s" % ref),
                 InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data="admin:rep:reexport:csv:%s" % ref),
-                InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data="admin:rep:reexport:xlsx:%s" % ref),
+                InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel XLSX"), callback_data="admin:rep:reexport:xlsx:%s" % ref),
             ])
         elif str(ref).startswith("IMG-"):
             kb.append([
-                InlineKeyboardButton((_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data="image:export:%s:pdf" % ref),
-                InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data="image:export:%s:xlsx" % ref),
+                InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data="image:export:%s:csv" % ref),
+                InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel XLSX"), callback_data="image:export:%s:xlsx" % ref),
             ])
     if not shown:
         lines.append(design.note("No archived reports yet."))
@@ -592,13 +590,11 @@ async def _wizard_format_screen(q, tg_id, state):
         design.field("Scope", state.get("scope")),
         design.field("Sections", len(_wizard_selected_sections(state))),
         design.field("Layout", str(state.get("layout") or "detailed").title()),
-        design.note("PDF, TXT, CSV and genuine XLSX are supported for every offered report type."),
+        design.note("Admin Panel exports support genuine Excel XLSX and CSV only."),
     ]
     kb = [
-        [InlineKeyboardButton((_emoji_get('reports.pdf', '📄') + " PDF"), callback_data="admin:rep:wizard:format:pdf"),
-         InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data="admin:rep:wizard:format:txt")],
         [InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data="admin:rep:wizard:format:csv"),
-         InlineKeyboardButton((_emoji_get('ui.xlsx_0ca926', '📗') + " XLSX"), callback_data="admin:rep:wizard:format:xlsx")],
+         InlineKeyboardButton((_emoji_get('ui.xlsx_0ca926', '📗') + " Excel XLSX"), callback_data="admin:rep:wizard:format:xlsx")],
         [InlineKeyboardButton(("%s Back" % _emoji_get("navigation.back", "↩️")), callback_data="admin:rep:wizard:back:layout")],
         [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="admin:rep:wizard:cancel")],
     ]
@@ -682,7 +678,7 @@ async def prefill_generation(q, tg_id, ud, report_type, scope, fmt=None):
     state.clear()
     state.update({
         "report_type": report_type, "scope": scope,
-        "format": (fmt or "pdf").lower() if (fmt or "pdf").lower() in ("pdf", "txt", "csv", "xlsx") else "pdf",
+        "format": (fmt or "xlsx").lower() if (fmt or "xlsx").lower() in ("csv", "xlsx") else "xlsx",
         "layout": template.get("layout") if template.get("layout") in ("compact", "detailed") else "detailed",
         "sections": selected, "template_id": "default",
     })
@@ -720,7 +716,7 @@ async def handle_wizard_callback(q, tg_id, ud, parts):
             "report_type": report_type, "scope": None,
             "sections": selected,
             "layout": template.get("layout") if template.get("layout") in ("compact", "detailed") else "detailed",
-            "format": "pdf", "template_id": "default",
+            "format": "xlsx", "template_id": "default",
         })
         return await _wizard_scope_screen(q, tg_id, state)
     if action == "scope":
@@ -773,7 +769,8 @@ async def handle_wizard_callback(q, tg_id, ud, parts):
         return await _wizard_format_screen(q, tg_id, state)
     if action == "format":
         fmt = (rest[0] if rest else "").lower()
-        if fmt not in FORMATS:
+        # Admin Panel data exports are CSV or genuine Excel XLSX only.
+        if fmt not in ("csv", "xlsx"):
             return await _wizard_format_screen(q, tg_id, state)
         state["format"] = fmt
         return await _wizard_preview_screen(q, tg_id, state)
@@ -880,9 +877,9 @@ async def generate_export(q, tg_id, fmt, reference, image=False):
     workflow before this function is called.
     """
     from reports.generation import generate_and_record
-    fmt = str(fmt or "pdf").lower()
-    if fmt not in ("pdf", "txt", "csv", "xlsx"):
-        fmt = "pdf"
+    fmt = str(fmt or "xlsx").lower()
+    if fmt not in ("csv", "xlsx"):
+        fmt = "xlsx"
     db = await get_db()
     if image or str(reference or "").startswith("IMG-"):
         report_type = "IMAGE_SCAN"

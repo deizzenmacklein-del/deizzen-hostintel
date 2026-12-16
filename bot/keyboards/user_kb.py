@@ -207,11 +207,7 @@ def handoff_report_kb(job_id, back_callback="user:usermenu",
     return InlineKeyboardMarkup([
         [InlineKeyboardButton((_emoji_get('ui.run_host_scan_7853b6', '🔍') + " Run Host Scan"), callback_data=f"scanview:{job_id}:rescan")],
         [InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Full Report"), callback_data=f"scanview:{job_id}:full")],
-        [
-            InlineKeyboardButton((_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data=f"export:{job_id}:pdf"),
-            InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data=f"export:{job_id}:txt"),
-            InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data=f"export:{job_id}:xlsx"),
-        ],
+        [InlineKeyboardButton((_emoji_get('reports.download', '📥') + " Download"), callback_data=f"export:{job_id}:menu")],
         [InlineKeyboardButton(back_label, callback_data=back_callback)],
         [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
     ])

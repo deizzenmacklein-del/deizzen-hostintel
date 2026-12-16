@@ -13,8 +13,11 @@ from datetime import datetime, timezone
 from xml.sax.saxutils import escape
 
 from reports.branding import branding_rows
+from reports.branding import branding_rows as _branding_rows
 from reports.csv_report import (
+    DISCOVERY_HEADERS,
     discovery_candidate_table,
+    discovery_category_items,
     discovery_inspection_table,
     discovery_table,
     host_scan_tables,
@@ -77,8 +80,8 @@ def _cell_xml(ref, value, style=0):
     )
 
 
-def _worksheet_xml(rows, bold_rows=()):
-    """Build one worksheet.  ``rows`` is a list of lists of cell values."""
+def _worksheet_xml(rows, bold_rows=(), header_row=False):
+    """Build one worksheet with frozen headers, filters and readable widths."""
     lines = [
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
         '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
@@ -90,6 +93,12 @@ def _worksheet_xml(rows, bold_rows=()):
             length = len(_clean(value))
             if length + 2 > widths[i]:
                 widths[i] = min(60, length + 2)
+    if rows:
+        lines.append(
+            '<sheetViews><sheetView workbookViewId="0">'
+            '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
+            '</sheetView></sheetViews>'
+        )
     lines.append("<cols>")
     for i, width in enumerate(widths):
         lines.append('<col min="%d" max="%d" width="%d" customWidth="1"/>' % (
@@ -98,7 +107,12 @@ def _worksheet_xml(rows, bold_rows=()):
     lines.append("</cols>")
     lines.append("<sheetData>")
     for row_index, row in enumerate(rows, start=1):
-        style = 1 if row_index in bold_rows else 0
+        if header_row and row_index == 1:
+            style = 2
+        elif row_index in bold_rows:
+            style = 1
+        else:
+            style = 0
         cells = []
         for col_index, value in enumerate(row):
             if value is None:
@@ -108,15 +122,20 @@ def _worksheet_xml(rows, bold_rows=()):
             ))
         lines.append('<row r="%d">%s</row>' % (row_index, "".join(cells)))
     lines.append("</sheetData>")
+    if header_row and rows and max_cols > 1:
+        last = "%s%d" % (_col_name(max_cols - 1), len(rows))
+        lines.append('<autoFilter ref="A1:%s"/>' % last)
     lines.append("</worksheet>")
     return "".join(lines).encode("utf-8")
 
 
 def build_workbook(sheets, owner=None, report_type=None, generated_at=None,
-                   report_meta=None):
+                   report_meta=None, document_info=True):
     """Return ``(bytes, filename_hint)`` for a branded Excel workbook.
 
-    ``sheets`` is a list of ``(title, headers, rows)`` tuples.
+    ``sheets`` is a list of ``(title, headers, rows)`` tuples.  Data sheets
+    get a frozen header row, filters and styled header cells.  Branding lives
+    on its own Metadata / Document Information sheet, never in data columns.
     """
     used = set()
     info_rows = [["📄 DOCUMENT INFORMATION"]]
@@ -133,13 +152,16 @@ def build_workbook(sheets, owner=None, report_type=None, generated_at=None,
         data = [[_clean(header) for header in (headers or [])]]
         for row in rows or []:
             data.append([cell for cell in row])
-        sheet_defs.append((name, data, {1}))
+        if not rows:
+            data.append(["No records in this view"])
+        sheet_defs.append((name, data, {1}, True))
     if not sheet_defs:
         name = _sheet_name("Report Data", used)
-        sheet_defs.append((name, [["No data was recorded."]], {1}))
-    info_name = _sheet_name("Document Information", used)
-    # Keep Document Information first so the brand is visible on open.
-    sheet_defs.insert(0, (info_name, info_rows, {1}))
+        sheet_defs.append((name, [["No data was recorded."]], {1}, False))
+    if document_info:
+        info_name = _sheet_name("Document Information", used)
+        # Document Information stays first so the brand is visible on open.
+        sheet_defs.insert(0, (info_name, info_rows, {1}, False))
 
     content_types = [
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
@@ -163,7 +185,7 @@ def build_workbook(sheets, owner=None, report_type=None, generated_at=None,
         'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">',
         "<sheets>",
     ]
-    for index, (name, _data, _bold) in enumerate(sheet_defs, start=1):
+    for index, (name, _data, _bold, _header) in enumerate(sheet_defs, start=1):
         workbook.append(
             '<sheet name="%s" sheetId="%d" r:id="rId%d"/>' % (
                 escape(name), index, index,
@@ -203,13 +225,15 @@ def build_workbook(sheets, owner=None, report_type=None, generated_at=None,
         '<font><sz val="11"/><name val="Calibri"/></font>'
         '<font><b/><sz val="11"/><name val="Calibri"/></font>'
         "</fonts>"
-        '<fills count="2"><fill><patternFill patternType="none"/></fill>'
-        '<fill><patternFill patternType="gray125"/></fill></fills>'
+        '<fills count="3"><fill><patternFill patternType="none"/></fill>'
+        '<fill><patternFill patternType="gray125"/></fill>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFDDEBF7"/></patternFill></fill></fills>'
         '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
         '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-        '<cellXfs count="2">'
+        '<cellXfs count="3">'
         '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
         '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+        '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'
         "</cellXfs>"
         '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
         "</styleSheet>"
@@ -222,19 +246,20 @@ def build_workbook(sheets, owner=None, report_type=None, generated_at=None,
         archive.writestr("xl/workbook.xml", "".join(workbook))
         archive.writestr("xl/_rels/workbook.xml.rels", "".join(wb_rels))
         archive.writestr("xl/styles.xml", styles)
-        for index, (_name, data, bold) in enumerate(sheet_defs, start=1):
+        for index, (_name, data, bold, header) in enumerate(sheet_defs, start=1):
             archive.writestr(
                 "xl/worksheets/sheet%d.xml" % index,
-                _worksheet_xml(data, bold),
+                _worksheet_xml(data, bold, header_row=header),
             )
     return buffer.getvalue()
 
 
 def branded_xlsx(sheets, owner=None, report_type=None, generated_at=None,
-                 report_meta=None):
+                 report_meta=None, document_info=True):
     return build_workbook(
         sheets, owner=owner, report_type=report_type,
         generated_at=generated_at or _now(), report_meta=report_meta,
+        document_info=document_info,
     )
 
 
@@ -265,12 +290,74 @@ def host_scan_xlsx(scan, job_id=None, owner=None, scan_type="HOST_SCAN",
     )
 
 
+def discovery_workbook_sheets(payload, owner=None, generated_at=None):
+    """The agreed six-sheet discovery dataset.  Data first, Metadata last."""
+    payload = payload or {}
+    result = payload.get("discovery") or {}
+    observed = payload.get("timestamp") or result.get("observed_at") or "-"
+    finished = payload.get("finished_at") or result.get("finished_at") or "-"
+    status = (payload.get("status") or "-")
+    candidates = result.get("candidates") or []
+    verified = discovery_category_items(payload, "verified")
+    priority = discovery_category_items(payload, "priority")
+    unverified = discovery_category_items(payload, "unverified")
+    rejected = discovery_category_items(payload, "rejected")
+    overview = [
+        ("🎯 Original target", result.get("domain") or payload.get("domain") or "-"),
+        ("🆔 Scan ID", payload.get("job_id") or "-"),
+        ("▶️ Scan start time", observed),
+        ("⏱️ Scan completion time", finished),
+        ("📋 Scan status", status),
+        ("🔎 Total discovered", len(candidates)),
+        ("✅ Verified count", len(verified)),
+        ("⭐ Priority count", len(priority)),
+        ("⚠️ Unverified count", len(unverified)),
+        ("❌ Rejected count", len(rejected)),
+        ("🧠 Scan summary",
+         "Target %s · %d candidates checked · %d verified · %d priority · %d unverified · %d rejected" % (
+             result.get("domain") or payload.get("domain") or "-",
+             len(candidates), len(verified), len(priority), len(unverified), len(rejected),
+         )),
+    ]
+    metadata = [
+        ("Brand", "DEIZZEN HOSTINTEL"),
+        ("Powered by", "DEIZZEN 001"),
+        ("Report type", "Subdomain Discovery Report"),
+        ("Prepared at", generated_at or _now()),
+    ]
+    for key, value in _branding_rows(owner, "Subdomain Discovery Report", generated_at or _now()):
+        metadata.append((key, value))
+    return [
+        ("📊 Overview", ["🏷️ Field", "Value"], overview),
+        ("✅ Verified Hosts", DISCOVERY_HEADERS, verified),
+        ("⭐ Priority Hosts", DISCOVERY_HEADERS, priority),
+        ("⚠️ Unverified Hosts", DISCOVERY_HEADERS, unverified),
+        ("❌ Rejected Hosts", DISCOVERY_HEADERS, rejected),
+        ("🏷️ Metadata", ["🏷️ Field", "Value"], metadata),
+    ]
+
+
 def discovery_xlsx(payload, owner=None, generated_at=None):
-    headers, rows, meta = discovery_table(payload)
+    """Genuine multi-worksheet discovery workbook with real scan data."""
+    sheets = discovery_workbook_sheets(payload, owner=owner, generated_at=generated_at)
     return branded_xlsx(
-        [("Discovery Candidates", headers, rows)],
-        owner=owner, report_type="Subdomain Discovery Report",
-        generated_at=generated_at or _now(), report_meta=meta,
+        sheets, owner=owner, report_type="Subdomain Discovery Report",
+        generated_at=generated_at or _now(), document_info=False,
+    )
+
+
+def admin_xlsx(sheets, title, owner=None, generated_at=None, report_meta=None):
+    """Shared Admin Panel workbook: Overview first, Metadata last, data only."""
+    prepared = list(sheets or [])
+    meta_rows = [("🏷️ Field", "Value")]
+    for key, value in _branding_rows(owner, title, generated_at or _now()):
+        meta_rows.append(("🏷️ %s" % key, value))
+    for key, value in (report_meta or []):
+        meta_rows.append(("🏷️ %s" % key, value))
+    prepared.append(("🏷️ Metadata", ["🏷️ Field", "Value"], meta_rows))
+    return branded_xlsx(
+        prepared, owner=owner, report_type=title,
+        generated_at=generated_at or _now(), document_info=False,
     )
 
 

@@ -32,13 +32,20 @@ def test_co_ke_root_target_still_gets_all_priority_hosts():
 
 def test_com_candidates_always_include_the_isp_ledger_service():
     items = sd.priority_candidates("wattex.com")
-    assert _hosts(items) == [
-        "wattex.ispledger.com",
-        "www.wattex.com",
-    ]
+    # The .com discovery rule does not generate www.<submitted-target>.
+    assert _hosts(items) == ["wattex.ispledger.com"]
     special = [item for item in items if item["special"]]
     assert [item["host"] for item in special] == ["wattex.ispledger.com"]
     assert items[0]["kind"] == "isp_ledger"
+
+
+def test_com_discovery_does_not_generate_www_submitted_target():
+    candidates = sd.candidate_hostnames("wattex.com")
+    assert "www.wattex.com" not in candidates
+    assert not any(item["host"] == "www.wattex.com"
+                   for item in sd.priority_candidates("wattex.com"))
+    # The agreed .co.ke www candidate is not affected.
+    assert "www.skytrix.co.ke" in sd.candidate_hostnames("skytrix.co.ke")
 
 
 def test_every_com_host_gets_the_candidate_without_a_known_association():
@@ -53,9 +60,7 @@ def test_isp_ledger_names_are_not_nested_into_themselves():
     for target in ("ispledger.com", "login.ispledger.com"):
         assert sd.isp_ledger_candidate(target) is None
         assert "ispledger.ispledger.com" not in _hosts(sd.priority_candidates(target))
-    assert _hosts(sd.priority_candidates("ispledger.com")) == [
-        "www.ispledger.com",
-    ]
+    assert _hosts(sd.priority_candidates("ispledger.com")) == []
 
 
 def test_priority_candidates_are_deduplicated_and_skip_the_target():
@@ -77,14 +82,13 @@ async def test_scanner_discovery_keeps_the_special_candidate_out_of_results(monk
         return True
 
     result = await sd.discover_working_subdomains(
-        "wattex.com", labels=["www"], probe=probe,
+        "wattex.com", labels=["api"], probe=probe,
     )
     hosts = _hosts(result["candidates"])
     assert "wattex.ispledger.com" not in hosts
-    assert "www.wattex.com" in hosts
+    assert "www.wattex.com" not in hosts
+    assert "api.wattex.com" in hosts
     assert result["special_candidates"] == ["wattex.ispledger.com"]
-    # Priority names come before the conventional labels within one status.
-    assert hosts[0] == "www.wattex.com"
 
 
 @pytest.mark.asyncio

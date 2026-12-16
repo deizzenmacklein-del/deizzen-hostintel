@@ -130,9 +130,7 @@ def test_dead_host_keeps_report_and_user_actions_only():
     from bot.keyboards.scan_nav_kb import scan_result_menu
     calls = _callbacks(scan_result_menu("SCAN-dead", "HOST_SCAN", dead=True))
     assert "scanview:SCAN-dead:full" in calls
-    assert "export:SCAN-dead:pdf" in calls
-    assert "export:SCAN-dead:txt" in calls
-    assert "export:SCAN-dead:csv" in calls
+    assert "export:SCAN-dead:menu" in calls
     assert "user:discovery" in calls
     assert "user:usermenu" in calls
     assert "user:menu" in calls
@@ -353,10 +351,8 @@ async def test_history_and_reports_merge_host_and_image_records_per_user():
     assert "screen.png (wattex.com)" in text
     assert "private-other.example" not in text
     calls = _callbacks(kwargs["reply_markup"])
-    assert "export:SCAN-merge1:pdf" in calls
-    assert "export:SCAN-merge1:csv" in calls
-    assert "image:export:%s:pdf" % image_id in calls
-    assert "image:export:%s:csv" % image_id in calls
+    assert "export:SCAN-merge1:menu" in calls
+    assert "image:export:%s:menu" % image_id in calls
 
 
 @pytest.mark.asyncio

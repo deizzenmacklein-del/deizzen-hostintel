@@ -679,12 +679,17 @@ async def test_report_generation_wizard_preview_cancel_and_confirm():
     assert "admin:rep:wizard:layout:compact" in _calls(_screen_markup(update.callback_query))
     update = _Update("admin:rep:wizard:layout:compact", 1001)
     await callback_router(update, ctx)
-    assert "admin:rep:wizard:format:txt" in _calls(_screen_markup(update.callback_query))
-    update = _Update("admin:rep:wizard:format:txt", 1001)
+    format_calls = _calls(_screen_markup(update.callback_query))
+    assert "admin:rep:wizard:format:csv" in format_calls
+    assert "admin:rep:wizard:format:xlsx" in format_calls
+    # Admin Panel data exports never offer PDF or TXT.
+    assert "admin:rep:wizard:format:pdf" not in format_calls
+    assert "admin:rep:wizard:format:txt" not in format_calls
+    update = _Update("admin:rep:wizard:format:csv", 1001)
     await callback_router(update, ctx)
     preview = _screen_text(update.callback_query)
     assert "REPORT PREVIEW" in preview
-    assert "SCAN-wiz" in preview and "Compact" in preview and "TXT" in preview
+    assert "SCAN-wiz" in preview and "Compact" in preview and "CSV" in preview
     assert "admin:rep:wizard:confirm" in _calls(_screen_markup(update.callback_query))
     # Preview alone must not generate or store a report.
     assert int((await db.fetchone("SELECT COUNT(*) c FROM report_records"))["c"]) == 0
@@ -694,11 +699,11 @@ async def test_report_generation_wizard_preview_cancel_and_confirm():
     assert "REPORT GENERATED" in _screen_text(update.callback_query)
     assert len(update.callback_query.message.documents) == 1
     doc, filename = update.callback_query.message.documents[0]
-    assert filename.endswith(".txt") and b"REPORT GENERATION" not in doc
-    text = doc.decode("utf-8") if isinstance(doc, bytes) else str(doc)
-    assert "SCAN-wiz" in text and "Scope: scan:SCAN-wiz" in text
+    assert filename.endswith(".csv") and b"REPORT GENERATION" not in doc
+    text = doc.decode("utf-8-sig") if isinstance(doc, bytes) else str(doc)
+    assert "SCAN-wiz" in text
     record = await db.fetchone("SELECT * FROM report_records ORDER BY id DESC LIMIT 1")
-    assert record["status"] == "READY" and record["format"] == "txt"
+    assert record["status"] == "READY" and record["format"] == "csv"
     assert record["reference"] == "SCAN-wiz"
     assert await db.fetchone("SELECT * FROM export_records WHERE status='COMPLETED'") is not None
 
@@ -713,7 +718,7 @@ async def test_report_generation_wizard_preview_cancel_and_confirm():
     await callback_router(_Update("admin:rep:wizard:scope:%d" % idx, 1001), ctx2)
     await callback_router(_Update("admin:rep:wizard:sections_done", 1001), ctx2)
     await callback_router(_Update("admin:rep:wizard:layout:detailed", 1001), ctx2)
-    await callback_router(_Update("admin:rep:wizard:format:pdf", 1001), ctx2)
+    await callback_router(_Update("admin:rep:wizard:format:xlsx", 1001), ctx2)
     update = _Update("admin:rep:wizard:cancel", 1001)
     await callback_router(update, ctx2)
     assert int((await db.fetchone("SELECT COUNT(*) c FROM report_records"))["c"]) == before

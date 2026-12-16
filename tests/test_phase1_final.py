@@ -496,6 +496,18 @@ def test_excel_workbooks_are_valid_and_branding_is_separate_from_data():
         assert "[Content_Types].xml" in names and "xl/workbook.xml" in names
         assert archive.testzip() is None
         assert "<sheet " in workbook
+        if name == "discovery":
+            # The discovery workbook uses the agreed six data worksheets.
+            for sheet_name in ("📊 Overview", "✅ Verified Hosts", "⭐ Priority Hosts",
+                               "⚠️ Unverified Hosts", "❌ Rejected Hosts", "🏷️ Metadata"):
+                assert sheet_name in workbook, sheet_name
+            assert "<autoFilter " in all_xml
+            assert "state=\"frozen\"" in all_xml
+            metadata = archive.read("xl/worksheets/sheet6.xml").decode("utf-8")
+            for expected in ("DEIZZEN HOSTINTEL", "POWERED BY DEIZZEN 001", "011 448 9522"):
+                assert expected in metadata, expected
+            assert "DEIZZEN HOSTINTEL" not in archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
+            continue
         # First worksheet is Document Information and holds all branding.
         assert "DOCUMENT INFORMATION" in first
         for expected in (

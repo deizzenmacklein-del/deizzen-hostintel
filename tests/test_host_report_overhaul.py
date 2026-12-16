@@ -486,7 +486,8 @@ def test_com_discovery_tests_www_and_isp_ledger_but_hides_the_special_host():
         "special_candidates": ["wattex.ispledger.com"],
     })
     text = design.unstyle(section_text(scan, "related"))
-    assert "www.wattex.com" in text
+    # The .com discovery rule does not generate www.<submitted-target>.
+    assert "www.wattex.com" not in text
     assert "api.wattex.com" in text
     assert "wattex.ispledger.com" not in text
     assert "INVESTIGATION FINDING" in text

@@ -5,13 +5,16 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from bot.keyboards.user_kb import back_row, handoff_report_kb, nav_row
 
 
+def download_button_row(job_id):
+    """One Download row; format choices open in their own menu."""
+    return [InlineKeyboardButton(
+        (_emoji_get('reports.download', '📥') + " Download"),
+        callback_data=f"export:{job_id}:menu",
+    )]
+
+
 def _file_rows(job_id):
-    return [
-        InlineKeyboardButton((_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data=f"export:{job_id}:pdf"),
-        InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data=f"export:{job_id}:txt"),
-        InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data=f"export:{job_id}:csv"),
-        InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data=f"export:{job_id}:xlsx"),
-    ]
+    return download_button_row(job_id)
 
 
 def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None,

@@ -21,6 +21,7 @@ carries one of four statuses:
 """
 import asyncio
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import dns.resolver
@@ -80,11 +81,17 @@ SOURCE_LEVELS = {
     SOURCE_PORTAL: 3,
 }
 
-# Priority candidates.  A ``.co.ke`` target checks its www and login hosts
-# first; every ``.com`` target checks its own ISP Ledger service first,
-# whatever the domain is associated with.
+# Priority candidates.  A ``.co.ke`` target checks its www, login and captive
+# hosts first; every ``.com`` target checks its own ISP Ledger service first,
+# whatever the domain is associated with.  A ``.spot`` hotspot target checks
+# its first-label hosts on the known WISPMAN provider domains.
 ISP_LEDGER_DOMAIN = "ispledger.com"
 CO_KE_SUFFIX = "co.ke"
+SPOT_SUFFIX = ".spot"
+WISPMAN_DOMAINS = ("wispman.net", "wispman.africa", "wispman.co.ke")
+
+# Hosts that must never be generated as candidates.
+PROHIBITED_HOSTS = {"proxybackup.ispledger.com"}
 
 # ISP Ledger service names used as discovery seeds when the submitted target is
 # the provider itself.  They are candidates, never guaranteed services.
@@ -141,7 +148,10 @@ def isp_ledger_candidate(host):
     brand = brand_label(root)
     if not brand:
         return None
-    return "%s.%s" % (brand, ISP_LEDGER_DOMAIN)
+    candidate = "%s.%s" % (brand, ISP_LEDGER_DOMAIN)
+    if candidate in PROHIBITED_HOSTS:
+        return None
+    return candidate
 
 
 def priority_candidates(host):
@@ -162,7 +172,7 @@ def priority_candidates(host):
         candidate = normalise_host(candidate)
         if not candidate or "." not in candidate or candidate == domain:
             return
-        if candidate in seen:
+        if candidate in PROHIBITED_HOSTS or candidate in seen:
             return
         seen.add(candidate)
         candidates.append({
@@ -179,11 +189,22 @@ def priority_candidates(host):
         # skipped automatically when the submitted target is already that host.
         add("login." + root, "priority", "priority login host for a .co.ke domain")
         add("captive." + root, "priority", "priority captive portal host for a .co.ke domain")
+    if domain.endswith(SPOT_SUFFIX):
+        # A .spot hotspot target is checked through its first label on the
+        # known WISPMAN provider domains.  These are candidates to verify, not
+        # guaranteed working hosts.
+        label = brand_label(domain)
+        if label:
+            for provider in WISPMAN_DOMAINS:
+                add(
+                    "%s.%s" % (label, provider), "spot_provider",
+                    "WISPMAN provider candidate for a .spot target",
+                )
     if root.endswith(".com"):
         special = isp_ledger_candidate(domain)
         if special:
             add(special, "isp_ledger", "ISP Ledger service for a .com domain", special=True)
-        add("www." + root, "priority", "priority host for a .com domain")
+        # The .com discovery rule does not generate www.<submitted-target>.
     return candidates
 
 
@@ -200,7 +221,7 @@ def _add(candidates, host, parent, kind, reason, order=0,
          source=SOURCE_PATTERN, level=None):
     """Add one candidate, keeping the first record for a host."""
     host = normalise_host(host)
-    if not host or "." not in host or "*" in host:
+    if not host or "." not in host or "*" in host or host in PROHIBITED_HOSTS:
         return
     if host in candidates:
         return
@@ -230,6 +251,10 @@ def candidate_hostnames(domain, related_domains=(), labels=None, infra_labels=No
         return candidates
 
     root = registrable_domain(domain)
+    if root.endswith(".com"):
+        # The .com discovery rule does not generate www.<submitted-target>.
+        # Real sources may still report it and that evidence is kept.
+        home_labels = [label for label in home_labels if label != "www"]
     related = []
     for hint in related_domains or []:
         hint_root = registrable_domain(hint)
@@ -238,8 +263,9 @@ def candidate_hostnames(domain, related_domains=(), labels=None, infra_labels=No
 
     # The submitted target is the subject of the discovery, not one of its own
     # findings.  It is deliberately absent from the candidate map.
-    _add(candidates, "www." + root, domain, "conventional",
-         "www host of the registrable domain")
+    if not root.endswith(".com"):
+        _add(candidates, "www." + root, domain, "conventional",
+             "www host of the registrable domain")
     for label in home_labels:
         _add(candidates, label + "." + root, domain, "conventional",
              "conventional label '%s'" % label)
@@ -671,19 +697,33 @@ async def crtsh_subdomains(domain):
 
 
 def dns_bruteforce_subdomains(domain, wordlist=None):
-    """Simple DNS-based subdomain check with a small wordlist."""
+    """Simple DNS-based subdomain check with a small wordlist.
+
+    Lookups run in a bounded thread pool so one slow label cannot serialise
+    the whole wordlist.  Each worker uses its own resolver.
+    """
     if wordlist is None:
         wordlist = list(DEFAULT_LABELS) + ["ns1", "ns2", "webmail"]
     found = set()
-    resolver = dns.resolver.Resolver()
-    resolver.timeout = Config.CONN_TIMEOUT
-    for w in wordlist:
-        candidate = w + "." + domain
+
+    def check(label):
+        resolver = dns.resolver.Resolver()
+        resolver.timeout = Config.CONN_TIMEOUT
+        candidate = label + "." + domain
         try:
             resolver.resolve(candidate, "A")
-            found.add(candidate)
+            return candidate
         except Exception:
-            pass
+            return None
+
+    try:
+        workers = max(1, min(int(Config.MAX_CONCURRENCY), 20, len(wordlist) or 1))
+    except (TypeError, ValueError):
+        workers = 5
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for result in pool.map(check, wordlist):
+            if result:
+                found.add(result)
     return found
 
 
@@ -795,9 +835,13 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
     observed_at = _now()
     root = registrable_domain(domain)
     await _emit_progress(progress, 20, "collecting discovery candidates")
-    raw_crt = await crtsh_subdomains(domain)
-    # The resolver loop is blocking; keep it off the event loop.
-    dnsbf = await asyncio.to_thread(dns_bruteforce_subdomains, domain)
+    # Sources are independent and network-bound: run them together and keep
+    # blocking DNS lookups off the event loop.
+    raw_crt, dnsbf, wildcard = await asyncio.gather(
+        crtsh_subdomains(domain),
+        asyncio.to_thread(dns_bruteforce_subdomains, domain),
+        asyncio.to_thread(wildcard_addresses, domain),
+    )
     page = {
         normalise_host(host) for host in (page_hosts or [])
         if normalise_host(host) and _in_domain(normalise_host(host), root)
@@ -814,7 +858,6 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
     all_subs = {normalise_host(s) for s in all_subs if not normalise_host(s).startswith("*")}
     all_subs = {s for s in all_subs if s and s != domain}
 
-    wildcard = await asyncio.to_thread(wildcard_addresses, domain)
     hints = list(related_domains or [])
     if include_related and not hints:
         hints = await related_domain_hints(domain, certificate_names=tuple(raw_crt))
@@ -976,10 +1019,19 @@ async def discover_working_subdomains(domain, labels=None, probe=None):
             "wildcard_state": wildcard_state,
             "wildcard_signature": wildcard_signature,
         }
-    results = await asyncio.gather(*(
-        validate_candidate(candidate["host"], probe, wildcard=wildcard, **extra)
-        for candidate in candidates.values()
-    ))
+    hosts = list(candidates)
+    try:
+        limit = int(Config.MAX_CONCURRENCY)
+    except (TypeError, ValueError):
+        limit = 5
+    limit = max(1, min(limit, 20))
+    results = []
+    for index in range(0, len(hosts), limit):
+        batch = hosts[index:index + limit]
+        results.extend(await asyncio.gather(*(
+            validate_candidate(host, probe, wildcard=wildcard, **extra)
+            for host in batch
+        )))
     for candidate in candidates.values():
         candidate.setdefault("status", UNVERIFIED)
     for item in results:

@@ -247,6 +247,9 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
             "response_time_ms": http.get("response_time_ms"),
             "server_header": http.get("server_header"),
             "ip_address": scan.get("ip"),
+            "ipv6_address": ", ".join(
+                str(value) for value in (dns.get("AAAA", {}).get("values") or [])
+            ) or scan.get("ipv6"),
             "country": ipi.get("country"),
             "isp": ipi.get("isp"),
             "asn": ipi.get("asn"),
@@ -256,6 +259,12 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
             "server_tech": str((scan.get("server_tech") or {}).get("technologies")),
             "os_indicator": scan.get("os_indicator"),
             "cdn_proxy": str((scan.get("cdn") or {}).get("provider")),
+            "tls_info": str(scan.get("tls") or {
+                key: scan.get(key) for key in (
+                    "tls_version", "cert_subject", "cert_issuer", "cert_san",
+                    "cert_not_before", "cert_not_after", "sni",
+                ) if scan.get(key) is not None
+            }),
             "errors": str(scan.get("errors", []) + (http.get("errors") or [])),
             "scanned_at": now_iso(),
         })

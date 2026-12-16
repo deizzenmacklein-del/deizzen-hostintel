@@ -124,43 +124,73 @@ DISCOVERY_INTEL_SECTIONS = (
 )
 
 
+def host_columns(hosts):
+    """Choose a readable button column count for real hostname lengths.
+
+    Hostnames are never truncated.  Short names can use three columns;
+    ordinary names use two; long names use one column.
+    """
+    lengths = [len(str(host or "")) for host in hosts]
+    longest = max(lengths) if lengths else 0
+    if longest > 20:
+        return 1
+    if longest and longest <= 12:
+        return 3
+    return 2
+
+
+def _host_buttons(job_id, shown, category, page, action="inspect"):
+    """Rows of selectable hostname buttons in an adaptive grid."""
+    hosts = [str(item.get("host") or "") for _number, item in shown]
+    columns = host_columns(hosts)
+    buttons = []
+    for i in range(0, len(shown), columns):
+        row = []
+        for number, item in shown[i:i + columns]:
+            host = str(item.get("host") or "")
+            row.append(InlineKeyboardButton(
+                f"{number}. {host}",
+                callback_data=f"dscan:{job_id}:{action}:{number}:{category}:{page}",
+            ))
+        buttons.append(row)
+    return buttons
+
+
 def _dashboard_menu(payload):
-    """Category navigation for the discovery dashboard."""
+    """Four category selectors, one Download menu and navigation."""
     job_id = (payload or {}).get("job_id") or ""
     counts = discovery_view._counts(payload)
     rows = []
     rows.append([
         InlineKeyboardButton(
-            f"{design.GLYPH['verified']} Verified ({counts['verified']})",
+            f"{_emoji_get('ui.glyph_white_medium_star_eaff63', '⭐')} Verified ({counts['verified']})",
             callback_data=f"dscan:{job_id}:cat:{discovery_view.VERIFIED}:1",
         ),
         InlineKeyboardButton(
-            f"{design.GLYPH['candidates']} Priority ({counts['priority']})",
+            f"{_emoji_get('ui.glyph_fire_d8f26c', '🔥')} Priority ({counts['priority']})",
             callback_data=f"dscan:{job_id}:cat:{discovery_view.PRIORITY}:1",
         ),
     ])
     rows.append([
         InlineKeyboardButton(
-            f"{_emoji_get('ui.working_limited_6a7cd6', '🟦')} Working · Limited ({counts['limited']})",
-            callback_data=f"dscan:{job_id}:cat:{discovery_view.LIMITED}:1",
+            f"{_emoji_get('ui.glyph_warning_b67de3', '⚠️')} Unverified ({counts['unverified']})",
+            callback_data=f"dscan:{job_id}:cat:{discovery_view.UNVERIFIED}:1",
         ),
         InlineKeyboardButton(
-            f"{_emoji_get('ui.inconclusive_affc30', '🟠')} Inconclusive ({counts['inconclusive']})",
-            callback_data=f"dscan:{job_id}:cat:{discovery_view.INCONCLUSIVE}:1",
+            f"{_emoji_get('ui.glyph_cross_mark_dc95ab', '❌')} Rejected ({counts['rejected']})",
+            callback_data=f"dscan:{job_id}:cat:{discovery_view.REJECTED}:1",
         ),
     ])
     rows.append([
         InlineKeyboardButton(
-            f"{design.GLYPH['failed']} Rejected ({counts['rejected']})",
-            callback_data=f"dscan:{job_id}:cat:{discovery_view.REJECTED}:1",
+            (_emoji_get('ui.all_candidates_0fcf1e', '📋') + " All Candidates"),
+            callback_data=f"dscan:{job_id}:list:1",
+        ),
+        InlineKeyboardButton(
+            (_emoji_get('ui.network_intelligence_0e44d2', '🧠') + " Network Intelligence"),
+            callback_data=f"dscan:{job_id}:intel:overview",
         ),
     ])
-    rows.append([InlineKeyboardButton(
-        (_emoji_get('ui.all_candidates_0fcf1e', '📋') + " All Candidates"), callback_data=f"dscan:{job_id}:list:1",
-    )])
-    rows.append([InlineKeyboardButton(
-        (_emoji_get('ui.network_intelligence_0e44d2', '🧠') + " Network Intelligence"), callback_data=f"dscan:{job_id}:intel:overview",
-    )])
     if counts["verified"]:
         rows.append([InlineKeyboardButton(
             f"{_emoji_get('ui.inspect_all_verified_max_924580', '🔎')} Inspect All Verified (max {INSPECT_ALL_LIMIT})",
@@ -168,16 +198,18 @@ def _dashboard_menu(payload):
         )])
     if (payload or {}).get("inspections"):
         rows.append([InlineKeyboardButton(
-            (_emoji_get('ui.last_inspection_report_313a00', '📑') + " Last Inspection Report"), callback_data=f"dscan:{job_id}:batch",
+            (_emoji_get('ui.last_inspection_report_313a00', '📑') + " Last Inspection Report"),
+            callback_data=f"dscan:{job_id}:batch",
         )])
     rows.append([
-        InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Report Preview"), callback_data=f"dscan:{job_id}:preview"),
-        InlineKeyboardButton((_emoji_get('ui.pdf_6a6c02', '📥') + " PDF"), callback_data=f"dscan:{job_id}:export:pdf"),
-    ])
-    rows.append([
-        InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data=f"dscan:{job_id}:export:txt"),
-        InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data=f"dscan:{job_id}:export:csv"),
-        InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data=f"dscan:{job_id}:export:xlsx"),
+        InlineKeyboardButton(
+            (_emoji_get('reports.generate', '📄') + " Report Preview"),
+            callback_data=f"dscan:{job_id}:preview",
+        ),
+        InlineKeyboardButton(
+            (_emoji_get('reports.download', '📥') + " Download"),
+            callback_data=f"dscan:{job_id}:download",
+        ),
     ])
     rows.append([InlineKeyboardButton(
         (_emoji_get('ui.new_discovery_fd7b23', '🔄') + " New Discovery"), callback_data="user:discovery",
@@ -187,7 +219,7 @@ def _dashboard_menu(payload):
 
 
 def _category_menu(payload, category, page=1):
-    """Candidate buttons for one primary category, with stable numbering."""
+    """Candidate buttons for one category, with readable hostname grids."""
     job_id = (payload or {}).get("job_id") or ""
     rows = discovery_view.category_rows(payload, category)
     total_pages = max(1, (len(rows) + CANDIDATES_PER_PAGE - 1) // CANDIDATES_PER_PAGE)
@@ -202,17 +234,12 @@ def _category_menu(payload, category, page=1):
     # Rejected names are evidence, not selectable hosts.  They remain visible
     # in the category text and never get a working-host button.
     if category != discovery_view.REJECTED:
-        for i in range(0, len(shown), 2):
-            pair = []
-            for number, item in shown[i:i + 2]:
-                host = str(item.get("host") or "")
-                pair.append(InlineKeyboardButton(
-                    f"{number}. {host[:28]}",
-                    callback_data=(
-                        f"dscan:{job_id}:inspect:{number}:{category}:{page}"
-                    ),
-                ))
-            buttons.append(pair)
+        buttons.extend(_host_buttons(job_id, shown, category, page))
+    if category in (discovery_view.VERIFIED, discovery_view.PRIORITY) and rows:
+        buttons.append([InlineKeyboardButton(
+            (_emoji_get('reports.download', '📥') + " Download All"),
+            callback_data=f"dscan:{job_id}:catdl:{category}:{page}",
+        )])
     if total_pages > 1:
         nav = []
         if page > 1:
@@ -263,28 +290,20 @@ def _detail_menu(payload, number, category=None, page=1):
         BACK_SECTION, BACK_SUBMENU, MAIN_DASHBOARD, back_row,
     )
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton(
-            (_emoji_get('ui.run_host_scan_7853b6', '🔍') + " Run Host Scan"),
-            callback_data=f"dscan:{job_id}:scan:{number}",
-        )],
-        [InlineKeyboardButton(
-            (_emoji_get('reports.generate', '📄') + " View Full Report"),
-            callback_data=f"dscan:{job_id}:inspectfull:{number}",
-        )],
         [
             InlineKeyboardButton(
-                (_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data=f"dscan:{job_id}:inspectexport:{number}:pdf",
+                (_emoji_get('ui.run_host_scan_7853b6', '🔍') + " Run Host Scan"),
+                callback_data=f"dscan:{job_id}:scan:{number}",
             ),
             InlineKeyboardButton(
-                (_emoji_get('reports.txt', '📝') + " TXT"), callback_data=f"dscan:{job_id}:inspectexport:{number}:txt",
-            ),
-            InlineKeyboardButton(
-                (_emoji_get('reports.csv', '📊') + " CSV"), callback_data=f"dscan:{job_id}:inspectexport:{number}:csv",
-            ),
-            InlineKeyboardButton(
-                (_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data=f"dscan:{job_id}:inspectexport:{number}:xlsx",
+                (_emoji_get('reports.generate', '📄') + " View Full Report"),
+                callback_data=f"dscan:{job_id}:inspectfull:{number}",
             ),
         ],
+        [InlineKeyboardButton(
+            (_emoji_get('reports.download', '📥') + " Download"),
+            callback_data=f"dscan:{job_id}:inspectdl:{number}:{category or ''}:{page}",
+        )],
         back_row(),
         [
             InlineKeyboardButton(BACK_SUBMENU, callback_data=back),
@@ -292,6 +311,52 @@ def _detail_menu(payload, number, category=None, page=1):
         ],
         [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
     ])
+
+
+def _format_menu(job_id, kind, back_callback, scope_arg=""):
+    """One Download menu: format choices appear only after Download is chosen."""
+    formats = (
+        ("pdf", _emoji_get('reports.pdf', '📄') + " PDF"),
+        ("txt", _emoji_get('reports.txt', '📝') + " TXT"),
+        ("csv", _emoji_get('reports.csv', '📊') + " CSV"),
+        ("xlsx", _emoji_get('ui.excel_11eb15', '📗') + " Excel XLSX"),
+    )
+    rows = []
+    for index in range(0, len(formats), 2):
+        row = []
+        for fmt, label in formats[index:index + 2]:
+            if kind == "category":
+                callback = f"dscan:{job_id}:catexport:{scope_arg}:{fmt}"
+            elif kind == "inspect":
+                callback = f"dscan:{job_id}:inspectexport:{scope_arg}:{fmt}"
+            elif kind == "batch":
+                callback = f"dscan:{job_id}:batchexport:{fmt}"
+            else:
+                callback = f"dscan:{job_id}:export:{fmt}"
+            row.append(InlineKeyboardButton(label, callback_data=callback))
+        rows.append(row)
+    rows.append([InlineKeyboardButton(
+        (_emoji_get('navigation.back', '↩️') + " Back"), callback_data=back_callback,
+    )])
+    return InlineKeyboardMarkup(rows)
+
+
+def _category_payload(payload, category):
+    """A payload copy holding only the selected category's candidates."""
+    payload = payload if isinstance(payload, dict) else {}
+    result = dict(payload.get("discovery") or {})
+    rows = discovery_view.category_rows(payload, category)
+    keep = {id(item) for _n, item in rows}
+    result["candidates"] = [
+        item for item in (result.get("candidates") or [])
+        if id(item) in keep
+    ]
+    if category == discovery_view.REJECTED:
+        result["rejected"] = list(result.get("rejected") or [])
+    copy = dict(payload)
+    copy["discovery"] = result
+    copy["category"] = category
+    return copy
 
 
 def _menu(job_id, rows, page=1, payload=None):
@@ -313,15 +378,7 @@ def _menu(job_id, rows, page=1, payload=None):
     page = min(max(1, page), total_pages)
     start = (page - 1) * CANDIDATES_PER_PAGE
     numbered = rows[start:start + CANDIDATES_PER_PAGE]
-    for i in range(0, len(numbered), 2):
-        pair = []
-        for number, item in numbered[i:i + 2]:
-            host = str(item.get("host") or "")
-            pair.append(InlineKeyboardButton(
-                f"{number}. {host[:28]}",
-                callback_data=f"dscan:{job_id}:inspect:{number}:list:{page}",
-            ))
-        buttons.append(pair)
+    buttons.extend(_host_buttons(job_id, numbered, "list", page))
     if total_pages > 1:
         nav = []
         if page > 1:
@@ -1052,12 +1109,10 @@ def _back_markup(job_id):
 
 def _batch_markup(job_id):
     return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton((_emoji_get('reports.pdf', '📄') + " PDF"), callback_data=f"dscan:{job_id}:batchexport:pdf"),
-            InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data=f"dscan:{job_id}:batchexport:txt"),
-            InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data=f"dscan:{job_id}:batchexport:csv"),
-            InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data=f"dscan:{job_id}:batchexport:xlsx"),
-        ],
+        [InlineKeyboardButton(
+            (_emoji_get('reports.download', '📥') + " Download"),
+            callback_data=f"dscan:{job_id}:batchdl",
+        )],
         *_submenu_nav(f"dscan:{job_id}:menu"),
     ])
 
@@ -1318,6 +1373,62 @@ async def handle_discovery_callback(q, context, tg_id, data):
         )
         return
 
+    if action == "download":
+        await _screen(q, render("\n".join([
+            design.category(_emoji_get('reports.download', '📥'), "Download Discovery Report"), "",
+            design.field("Target", payload.get("domain") or (payload.get("discovery") or {}).get("domain")),
+            design.note("Choose the format for the full discovery report."),
+        ])), _format_menu(job_id, "report", f"dscan:{job_id}:menu"))
+        return
+
+    if action == "catdl":
+        category = arg if arg in discovery_view.CATEGORY_TITLES else discovery_view.VERIFIED
+        await _screen(q, render("\n".join([
+            design.category(_emoji_get('reports.download', '📥'), "Download Category Results"), "",
+            design.field("Category", discovery_view.CATEGORY_TITLES[category][1]),
+            design.field("Hosts", len(discovery_view.category_rows(payload, category))),
+            design.note("Choose the format. The file contains every host in this category."),
+        ])), _format_menu(
+            job_id, "category", f"dscan:{job_id}:cat:{category}:{arg2 or 1}",
+            scope_arg=category,
+        ))
+        return
+
+    if action == "batchdl":
+        await _screen(q, render("\n".join([
+            design.category(_emoji_get('reports.download', '📥'), "Download Inspection Report"), "",
+            design.note("Choose the format for the last inspection report."),
+        ])), _format_menu(job_id, "batch", f"dscan:{job_id}:batch"))
+        return
+
+    if action == "catexport":
+        category = arg if arg in discovery_view.CATEGORY_TITLES else discovery_view.VERIFIED
+        fmt = arg2 if arg2 in ("pdf", "txt", "csv", "xlsx") else "txt"
+        from bot.report_export import build_discovery_export
+        from bot.user_identity import get_user_identity
+        identity = await get_user_identity(owner if owner is not None else tg_id)
+        filtered = _category_payload(payload, category)
+        doc, filename = await build_discovery_export(
+            filtered, fmt, owner=identity,
+        )
+        await q.message.reply_document(
+            document=doc, filename=f"{job_id}-{category}.{fmt}",
+        )
+        return
+
+    if action == "inspectdl":
+        try:
+            number = int(arg)
+        except (TypeError, ValueError):
+            number = 0
+        category = arg2 if arg2 in discovery_view.CATEGORY_TITLES or arg2 == "list" else None
+        back = f"dscan:{job_id}:inspect:{number}:{category or ''}:{arg3 or 1}"
+        await _screen(q, render("\n".join([
+            design.category(_emoji_get('reports.download', '📥'), "Download Host Report"), "",
+            design.note("Choose the format for this host report."),
+        ])), _format_menu(job_id, "inspect", back, scope_arg=str(number)))
+        return
+
     if action in ("inspect", "scan", "inspectfull", "inspectexport"):
         try:
             number = int(arg)
@@ -1358,9 +1469,11 @@ async def handle_discovery_callback(q, context, tg_id, data):
             ])), _back_markup(job_id))
             return
         if action == "inspect":
-            detail = discovery_view.candidate_detail(payload, number)
+            # Selecting a host opens one complete report.  No DNS/IP/TLS
+            # technical submenus are placed in the discovery flow.
+            report = discovery_view.candidate_full_report(payload, number)
             await _screen(
-                q, detail or "No evidence was recorded for this candidate.",
+                q, report or "No evidence was recorded for this candidate.",
                 _detail_menu(payload, number, category, page_number),
             )
             return
@@ -1391,20 +1504,10 @@ async def handle_discovery_callback(q, context, tg_id, data):
                 )
                 return
             markup = InlineKeyboardMarkup([
-                [
-                    InlineKeyboardButton(
-                        (_emoji_get('reports.pdf', '📄') + " PDF"), callback_data=f"dscan:{job_id}:inspectexport:{number}:pdf",
-                    ),
-                    InlineKeyboardButton(
-                        (_emoji_get('reports.txt', '📝') + " TXT"), callback_data=f"dscan:{job_id}:inspectexport:{number}:txt",
-                    ),
-                    InlineKeyboardButton(
-                        (_emoji_get('reports.csv', '📊') + " CSV"), callback_data=f"dscan:{job_id}:inspectexport:{number}:csv",
-                    ),
-                    InlineKeyboardButton(
-                        (_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data=f"dscan:{job_id}:inspectexport:{number}:xlsx",
-                    ),
-                ],
+                [InlineKeyboardButton(
+                    (_emoji_get('reports.download', '📥') + " Download"),
+                    callback_data=f"dscan:{job_id}:inspectdl:{number}:{category or ''}:{page_number}",
+                )],
                 *_submenu_nav(back, section=f"dscan:{job_id}:menu"),
             ])
             await _screen(q, report, markup)

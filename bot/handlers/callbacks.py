@@ -557,11 +557,34 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parts = data.split(":")
         job_id = parts[1] if len(parts) > 1 else ""
         fmt = parts[2] if len(parts) > 2 else "txt"
-        if fmt not in ("pdf", "txt", "csv", "xlsx"):
-            fmt = "txt"
         if not _valid_job_id(job_id):
             await _deny(q, "Invalid Request", "The report reference is invalid.")
             return
+        if fmt == "menu":
+            await page_message(
+                q, "Download Report",
+                [
+                    design.field("Report", job_id),
+                    design.note("Choose the download format for this report."),
+                ],
+                markup=InlineKeyboardMarkup([
+                    [
+                        InlineKeyboardButton((_emoji_get('reports.pdf', '📄') + " PDF"), callback_data=f"export:{job_id}:pdf"),
+                        InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data=f"export:{job_id}:txt"),
+                    ],
+                    [
+                        InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data=f"export:{job_id}:csv"),
+                        InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel XLSX"), callback_data=f"export:{job_id}:xlsx"),
+                    ],
+                    [InlineKeyboardButton(
+                        (_emoji_get('navigation.back', '↩️') + " Back"), callback_data="nav:back",
+                    )],
+                ]),
+                emoji=_emoji_get('reports.download', '📥'),
+            )
+            return
+        if fmt not in ("pdf", "txt", "csv", "xlsx"):
+            fmt = "txt"
         await send_export(q, tg_id, job_id, fmt)
         return
 
@@ -1584,10 +1607,7 @@ async def show_user_reports(q, tg_id, page=1, per_page=8):
                 "dscan:%s:menu" % ref if kind == "DISCOVERY"
                 else "scanview:%s:menu" % ref
             ),
-            "pdf_cb": "export:%s:pdf" % ref,
-            "txt_cb": "export:%s:txt" % ref,
-            "csv_cb": "export:%s:csv" % ref,
-            "xlsx_cb": "export:%s:xlsx" % ref,
+            "download_cb": "export:%s:menu" % ref,
         })
     for row in image_rows:
         ref = row.get("image_scan_id")
@@ -1597,10 +1617,7 @@ async def show_user_reports(q, tg_id, page=1, per_page=8):
             "status": row.get("status") or "UNKNOWN",
             "created_at": row.get("created_at") or "",
             "open_cb": "image:open:%s" % ref,
-            "pdf_cb": "image:export:%s:pdf" % ref,
-            "txt_cb": "image:export:%s:txt" % ref,
-            "csv_cb": "image:export:%s:csv" % ref,
-            "xlsx_cb": "image:export:%s:xlsx" % ref,
+            "download_cb": "image:export:%s:menu" % ref,
         })
     items.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
     total = len(items)
@@ -1635,12 +1652,10 @@ async def show_user_reports(q, tg_id, page=1, per_page=8):
             ("%s " + _emoji_get('ui.glyph_open_file_folder_ccb8de', '📂') + " %s") % (glyph, str(item["target"])[:28]),
             callback_data=item["open_cb"],
         )])
-        buttons.append([
-            InlineKeyboardButton((_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data=item["pdf_cb"]),
-            InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data=item["txt_cb"]),
-            InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data=item["csv_cb"]),
-            InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data=item["xlsx_cb"]),
-        ])
+        buttons.append([InlineKeyboardButton(
+            (_emoji_get('reports.download', '📥') + " Download"),
+            callback_data=item["download_cb"],
+        )])
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(

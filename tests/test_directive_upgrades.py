@@ -96,7 +96,7 @@ class FakeUpdate:
 def test_com_priority_starts_with_ispledger_and_never_uses_proxybackup():
     items = sd.priority_candidates("wattex.com")
     assert [item["host"] for item in items] == [
-        "wattex.ispledger.com", "www.wattex.com",
+        "wattex.ispledger.com",
     ]
     assert items[0]["special"] is True
     assert not hasattr(sd, "PROXYBACKUP_HOST")
@@ -134,10 +134,7 @@ def test_dead_host_menu_offers_only_subdomain_discovery_and_user_menu():
     calls = callbacks_in(markup)
     assert calls == [
         "scanview:SCAN-dead:full",
-        "export:SCAN-dead:pdf",
-        "export:SCAN-dead:txt",
-        "export:SCAN-dead:csv",
-        "export:SCAN-dead:xlsx",
+        "export:SCAN-dead:menu",
         "user:discovery",
         "user:usermenu",
         "nav:back",
@@ -265,7 +262,7 @@ async def test_reports_and_results_callbacks_show_distinct_screens():
     report_text = visible("\n".join(item[0] for item in q.message.edits))
     calls = callbacks_in(q.message.edits[-1][1])
     assert "IMAGE REPORTS" in report_text
-    assert "image:export:%s:pdf" % scan_id in calls
+    assert "image:export:%s:menu" % scan_id in calls
     assert "image:scanselected:%s" % scan_id not in calls
 
     q = FakeQuery()

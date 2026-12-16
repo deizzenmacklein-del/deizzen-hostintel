@@ -139,6 +139,13 @@ DEFAULT_MAPPINGS = {
     "reports.csv": ("Reports and Exports", "CSV", "📊", "CSV export"),
     "reports.excel": ("Reports and Exports", "Excel", "📊", "Excel export"),
     "reports.generate": ("Reports and Exports", "Generate Report", "📄", "Generate report"),
+    "reports.download": ("Reports and Exports", "Download", "📥", "Open the download format menu"),
+    "navigation.download": ("Navigation and Back Buttons", "Download", "📥", "Download report action"),
+    "admin.export": ("Admin Panel", "Export Data", "📤", "Admin Panel CSV or Excel data export"),
+    "discovery.verified": ("Subdomain Discovery", "Verified", "✅", "Verified hosts category"),
+    "discovery.priority": ("Subdomain Discovery", "Priority", "⭐", "Priority hosts category"),
+    "discovery.unverified": ("Subdomain Discovery", "Unverified", "⚠️", "Unverified hosts category"),
+    "discovery.rejected": ("Subdomain Discovery", "Rejected", "❌", "Rejected hosts category"),
     # Security
     "security.management": ("Security", "Security & Access", "🔐", "Security management"),
     "security.denied": ("Security", "Denied", "⛔", "Access denied"),

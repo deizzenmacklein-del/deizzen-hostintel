@@ -245,7 +245,7 @@ async def test_opening_a_candidate_does_not_start_the_host_scanner(monkeypatch):
         button.callback_data
         for row in kwargs["reply_markup"].inline_keyboard for button in row
     ]
-    assert "SUBDOMAIN RESULT" in design.unstyle(text)
+    assert "SUBDOMAIN HOST REPORT" in design.unstyle(text)
     assert "dscan:SCAN-boundary:scan:1" in callbacks
     assert "dscan:SCAN-boundary:cat:verified:1" in callbacks
 
@@ -264,7 +264,7 @@ def test_dashboard_keeps_three_primary_categories():
     assert any(":cat:verified:" in value for value in callbacks)
     assert any(":cat:priority:" in value for value in callbacks)
     assert any(":cat:rejected:" in value for value in callbacks)
-    assert any(":cat:inconclusive:" in value for value in callbacks)
+    assert any(":cat:unverified:" in value for value in callbacks)
 
 
 @pytest.mark.asyncio
@@ -392,13 +392,12 @@ def test_candidate_actions_include_full_report_pdf_txt_and_two_navs():
     callbacks = [button.callback_data for row in markup.inline_keyboard for button in row]
     assert "🔍 Run Host Scan" in labels
     assert "📄 View Full Report" in labels
-    assert "📕 PDF" in labels
-    assert "📝 TXT" in labels
+    assert "📥 Download" in labels
     assert "↩️ Back to Section" in labels
     assert "🏠 Back to Main Dashboard" in labels
     assert "dscan:SCAN-boundary:inspectfull:1" in callbacks
-    assert "dscan:SCAN-boundary:inspectexport:1:pdf" in callbacks
-    assert "dscan:SCAN-boundary:inspectexport:1:txt" in callbacks
+    assert "dscan:SCAN-boundary:inspectdl:1:verified:1" in callbacks
+    assert not any(":inspectexport:" in value for value in callbacks)
 
 
 @pytest.mark.asyncio
@@ -452,7 +451,7 @@ def test_candidate_full_report_has_classification_and_http_attempts():
         }),
     ])
     text = design.unstyle(discovery_view.candidate_full_report(payload, 1))
-    assert "SUBDOMAIN FULL REPORT" in text
+    assert "SUBDOMAIN HOST REPORT" in text
     assert "Qualified priority" in text
     assert "HTTP ATTEMPTS" in text
     assert "SECRET" not in text
@@ -522,14 +521,14 @@ async def test_candidate_full_report_and_txt_export_are_wired(monkeypatch):
     )
     text, kwargs = q.message.sent[-1]
     visible = design.unstyle(text)
-    assert "SUBDOMAIN FULL REPORT" in visible
+    assert "SUBDOMAIN HOST REPORT" in visible
     assert "www.wattex.com" in visible
     callbacks = [
         button.callback_data
         for row in kwargs["reply_markup"].inline_keyboard for button in row
     ]
-    assert "dscan:SCAN-boundary:inspectexport:1:pdf" in callbacks
-    assert "dscan:SCAN-boundary:inspectexport:1:txt" in callbacks
+    assert "dscan:SCAN-boundary:inspectdl:1::1" in callbacks
+    assert not any(":inspectexport:" in value for value in callbacks)
     assert any(value.startswith("dscan:SCAN-boundary:inspect:1") for value in callbacks)
     assert "user:menu" in callbacks
 

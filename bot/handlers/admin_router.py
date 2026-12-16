@@ -59,6 +59,52 @@ async def route_admin(q, context, tg_id, data):
         return False
     ud = context.user_data if context is not None and getattr(context, "user_data", None) is not None else {}
 
+    # ---- Shared Admin Panel data exports: CSV and Excel XLSX only ----
+    if data.startswith("admin:export:"):
+        parts = data.split(":")
+        section = parts[2] if len(parts) > 2 else ""
+        view = parts[3] if len(parts) > 3 else "overview"
+        fmt = parts[4] if len(parts) > 4 else "xlsx"
+        permission_map = {
+            "users": (PERM_USER_MGMT, PERM_ADMIN_MGMT, PERM_REQUEST_APPROVAL),
+            "sources": (PERM_SOURCE_MGMT, PERM_SCAN_MGMT),
+            "scans": (PERM_SCAN_MGMT,),
+            "reports": (PERM_REPORTS,),
+            "invoices": (PERM_INVOICE_MGMT,),
+            "system": (PERM_SYSTEM, PERM_SYSTEM_SETTINGS),
+            "audit": (PERM_AUDIT_LOGS, PERM_SYSTEM),
+        }
+        required = permission_map.get(section)
+        if not required:
+            await _denied(q, "Unsupported administrative export section.")
+            return True
+        if not await _allow(q, tg_id, *required):
+            return True
+        if fmt not in ("xlsx", "csv"):
+            await _screen(q, "\n".join([
+                design.category(design.GLYPH["warning"], "Unsupported Export Format"), "",
+                design.warning("Admin Panel exports support only Excel XLSX and CSV."),
+            ]), back_to_admin_menu())
+            return True
+        from reports.admin_export import build_admin_export
+        from bot.user_identity import get_user_identity
+        try:
+            owner = await get_user_identity(tg_id)
+            doc, filename = await build_admin_export(section, view, fmt, owner=owner)
+        except Exception as exc:
+            await _screen(q, "\n".join([
+                design.category(design.GLYPH["bad"], "Export Not Available"), "",
+                design.warning(str(exc)[:300]),
+            ]), back_to_admin_menu())
+            return True
+        try:
+            await log_audit(tg_id, "admin_export_generated", "export", filename,
+                            "section=%s view=%s format=%s" % (section, view, fmt))
+        except Exception:
+            pass
+        await q.message.reply_document(document=doc, filename=filename)
+        return True
+
     # ---- Features menu & six sections ----
     if data == "admin:features":
         lines = [

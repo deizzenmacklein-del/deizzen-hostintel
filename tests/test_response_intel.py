@@ -420,7 +420,8 @@ async def test_isp_ledger_provider_target_adds_service_seed_candidates(monkeypat
     )
     hosts = {item["host"] for item in result["candidates"]}
     assert {"register.ispledger.com", "vpn.ispledger.com", "sms.ispledger.com"} <= hosts
-    assert "www.ispledger.com" in hosts
+    # The .com discovery rule does not generate www.<submitted-target>.
+    assert "www.ispledger.com" not in hosts
 
 
 def test_host_report_includes_response_section_when_present():

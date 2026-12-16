@@ -1214,6 +1214,25 @@ async def handle_image_callback(q, context, tg_id, data):
 
     if action == "export":
         fmt = parts[3] if len(parts) > 3 else "txt"
+        if fmt == "menu":
+            await _screen(q, "\n".join([
+                design.category(_emoji_get('reports.download', '📥'), "Download Image Report"), "",
+                design.field("Image scan", scan_id),
+                design.note("Choose the export format."),
+            ]), markup=InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton((_emoji_get('reports.pdf', '📄') + " PDF"), callback_data="image:export:%s:pdf" % scan_id),
+                    InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data="image:export:%s:txt" % scan_id),
+                ],
+                [
+                    InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data="image:export:%s:csv" % scan_id),
+                    InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel XLSX"), callback_data="image:export:%s:xlsx" % scan_id),
+                ],
+                [InlineKeyboardButton(
+                    (_emoji_get('navigation.back', '↩️') + " Back"), callback_data="image:open:%s" % scan_id,
+                )],
+            ]))
+            return
         await _export(q, tg_id, scan_id, fmt)
         return
 

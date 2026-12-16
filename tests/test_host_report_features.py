@@ -89,10 +89,10 @@ def _scan(**extra):
         ],
         "subdomains": {
             "candidates": [
-                {"host": "www.example.com", "status": "LIVE"},
+                {"host": "app.example.com", "status": "LIVE"},
                 {"host": "api.example.com", "status": "UNVERIFIED"},
             ],
-            "confirmed": ["www.example.com"],
+            "confirmed": ["app.example.com"],
         },
         "coverage": {"dns": "COMPLETED", "http": "COMPLETED"},
         "errors": [],
@@ -124,7 +124,7 @@ def test_host_report_lists_ports_and_only_verified_subdomains():
     text = design.unstyle(exec_summary(_scan()))
     assert "OPEN: 80, 443" in text
     assert "FILTERED: 22" in text
-    assert "VERIFIED: www.example.com" in text
+    assert "VERIFIED: app.example.com" in text
     assert "api.example.com" not in text
     assert "UNSIGNED" in text
     assert "no DNSKEY and no DS" in text
@@ -136,7 +136,7 @@ def test_detailed_report_uses_the_same_honest_fields():
     assert "SNI: example.com" in report
     assert "EXPIRES ON: 2027-02-22T23:53:08+00:00" in report
     assert "https://example.com/" in report
-    assert "WWW.EXAMPLE.COM: LIVE" in report
+    assert "WORKING SUBDOMAINS: app.example.com" in report
     assert "api.example.com" not in report
     assert "PORTS & SERVICES" in report
     assert "Security headers" not in report
@@ -229,25 +229,25 @@ async def test_working_subdomain_discovery_marks_only_answered_names_live(monkey
     import discovery.subdomain_discovery.subdomain_discovery as sd
 
     def fake_dns(host, types=("A", "AAAA")):
-        if host == "www.example.com":
+        if host == "www.example.co.ke":
             return ["203.0.113.10"], None
-        if host == "api.example.com":
+        if host == "api.example.co.ke":
             return ["203.0.113.11"], None
         return [], "nxdomain"
 
     async def fake_probe(host):
-        return host == "www.example.com"
+        return host == "www.example.co.ke"
 
     monkeypatch.setattr(sd, "dns_lookup", fake_dns)
     result = await sd.discover_working_subdomains(
-        "example.com", labels=["www", "api", "mail"], probe=fake_probe,
+        "example.co.ke", labels=["www", "api", "mail"], probe=fake_probe,
     )
-    assert result["confirmed"] == ["www.example.com"]
-    assert "api.example.com" in result["unverified"]
+    assert result["confirmed"] == ["www.example.co.ke"]
+    assert "api.example.co.ke" in result["unverified"]
     statuses = {row["host"]: row["status"] for row in result["candidates"]}
-    assert statuses["www.example.com"] == "LIVE"
-    assert statuses["api.example.com"] == "UNVERIFIED"
-    assert statuses["mail.example.com"] == "UNRESOLVED"
+    assert statuses["www.example.co.ke"] == "LIVE"
+    assert statuses["api.example.co.ke"] == "UNVERIFIED"
+    assert statuses["mail.example.co.ke"] == "UNRESOLVED"
 
 
 def test_tls_section_shows_the_host_scan_handshake():
