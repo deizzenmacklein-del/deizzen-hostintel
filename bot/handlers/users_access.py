@@ -5,6 +5,7 @@ suspended users, administrator roles and permissions, search, selection and
 confirmed bulk approval/rejection, and account activity.
 """
 import logging
+from datetime import datetime, timedelta, timezone
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -23,7 +24,8 @@ from notifications.notification_queue import enqueue_notification
 from security.audit import log_audit
 from security.auth import (
     ALL_PERMS, PERM_ADMIN_MGMT, PERM_BLOCK_SUSPEND, PERM_REQUEST_APPROVAL,
-    PERM_USER_MGMT, appoint_admin, assign_admin_role, get_user, get_user_state,
+    PERM_USER_MGMT, appoint_admin, assign_admin_role, extend_suspension,
+    get_user, get_user_state,
     has_permission, is_admin, is_primary_owner, log_user_activity, remove_admin,
     set_user_state, update_admin_permissions,
 )
@@ -270,6 +272,11 @@ async def show_user_profile(q, tg_id, target_id, context=None):
     admin_row = await db.fetchone(
         "SELECT * FROM administrators WHERE telegram_id=?", (target_id,),
     )
+    state = str(user.get("state") or "").upper()
+    suspended_since = next((
+        str(item.get("created_at") or "")[:19] for item in history
+        if str(item.get("new_state") or "").upper() == "SUSPENDED"
+    ), None)
     lines = [
         design.admin_signature("User Profile")[0], design.ADMIN_RULE,
         design.display("USER PROFILE"), "",
@@ -302,6 +309,13 @@ async def show_user_profile(q, tg_id, target_id, context=None):
         lines.append(design.field("Blocking reason", user.get("blocked_reason")))
     if user.get("suspended_reason"):
         lines.append(design.field("Suspension reason", user.get("suspended_reason")))
+    if state == "SUSPENDED" or user.get("suspended_until"):
+        lines.append(design.field("Suspension start", suspended_since or "-"))
+        lines.append(design.field(
+            "Suspension expiry",
+            str(user.get("suspended_until"))[:19] if user.get("suspended_until")
+            else "INDEFINITE",
+        ))
     lines.append(design.category("🗂️", "Status History"))
     if history:
         for item in history:
@@ -315,16 +329,19 @@ async def show_user_profile(q, tg_id, target_id, context=None):
         lines.append(design.note("No status changes recorded yet."))
 
     rows = []
-    state = str(user.get("state") or "").upper()
     if state == "PENDING":
         rows.append([
             InlineKeyboardButton("✅ Approve", callback_data="admin:ua:act:approve:%s" % target_id),
             InlineKeyboardButton("❌ Reject", callback_data="admin:ua:act:reject:%s" % target_id),
         ])
+        rows.append([InlineKeyboardButton(
+            "❌ Reject with Reason",
+            callback_data="admin:ua:act:reject_reason:%s" % target_id,
+        )])
     if state == "APPROVED":
         rows.append([
-            InlineKeyboardButton("⏸️ Suspend", callback_data="admin:ua:act:suspend:%s" % target_id),
-            InlineKeyboardButton("🚫 Block", callback_data="admin:ua:act:block:%s" % target_id),
+            InlineKeyboardButton("⏸️ Suspend", callback_data="admin:ua:act:suspend_reason:%s" % target_id),
+            InlineKeyboardButton("🚫 Block", callback_data="admin:ua:act:block_reason:%s" % target_id),
         ])
     if state == "REJECTED":
         rows.append([
@@ -334,7 +351,10 @@ async def show_user_profile(q, tg_id, target_id, context=None):
     if state == "BLOCKED":
         rows.append([InlineKeyboardButton("🔓 Unblock", callback_data="admin:ua:act:unblock:%s" % target_id)])
     if state == "SUSPENDED":
-        rows.append([InlineKeyboardButton("▶️ End Suspension", callback_data="admin:ua:act:unsuspend:%s" % target_id)])
+        rows.append([
+            InlineKeyboardButton("📅 Extend Suspension", callback_data="admin:ua:act:extend_suspension:%s" % target_id),
+            InlineKeyboardButton("▶️ End Suspension", callback_data="admin:ua:act:unsuspend:%s" % target_id),
+        ])
     rows.append([
         InlineKeyboardButton("✉️ Message User", callback_data="admin:msg:user:%s" % target_id),
         InlineKeyboardButton("🗂️ Activity", callback_data="admin:ua:activity:%s" % target_id),
@@ -687,6 +707,12 @@ async def show_admins(q, tg_id):
                 InlineKeyboardButton("👤 Delegated", callback_data="admin:ua:admins:role:%s:delegated" % row["telegram_id"]),
                 InlineKeyboardButton("🛑 Revoke", callback_data="admin:ua:admins:revoke:%s" % row["telegram_id"]),
             ])
+            if active:
+                kb.append([InlineKeyboardButton(
+                    "🔐 Change Permissions · %s" % row["telegram_id"],
+                    callback_data="admin:ua:admins:perms:%s" % row["telegram_id"],
+                )])
+    kb.append([InlineKeyboardButton("➕ Add Administrator", callback_data="admin:ua:admins:add")])
     lines += ["", design.note("Commands: /appoint_admin <telegram_id> <permissions> and /remove_admin <telegram_id>.")]
     kb.append([InlineKeyboardButton("📜 Administrator History", callback_data="admin:ua:admins:history")])
     kb.append([InlineKeyboardButton("🔐 Access & Permissions", callback_data="admin:ua:perms")])
@@ -787,9 +813,134 @@ async def show_activity(q, tg_id, target_id=None):
     ]))
 
 
+ACTION_PROMPTS = {
+    "reject_reason": ("reject", "Reject with Reason",
+                     "Send the rejection reason. It is stored with the administrator identity and time."),
+    "block_reason": ("block", "Block with Reason",
+                     "Send the reason for blocking this account. The user is notified."),
+    "suspend_reason": ("suspend", "Suspend with Reason",
+                       "Send the reason for suspending this account. The user is notified."),
+    "extend_suspension": ("extend", "Extend Suspension",
+                          "Send a number of days (for example 7) or a future end date (YYYY-MM-DD)."),
+}
+
+
+def _parse_extension(text):
+    raw = str(text or "").strip()
+    now = datetime.now(timezone.utc)
+    try:
+        days = int(raw)
+        if 0 < days <= 3650:
+            return (now + timedelta(days=days)).isoformat(timespec="seconds")
+    except (TypeError, ValueError):
+        pass
+    try:
+        day = datetime.strptime(raw[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        if day.date() <= now.date():
+            return None
+        return day.replace(hour=23, minute=59, second=59).isoformat(timespec="seconds")
+    except ValueError:
+        return None
+
+
+async def prompt_action(q, context, tg_id, action, target_id):
+    spec = ACTION_PROMPTS.get(action)
+    if not spec:
+        await perform_individual(q, tg_id, action, target_id)
+        return
+    base_action = spec[0]
+    if base_action == "reject":
+        permitted = (await has_permission(tg_id, PERM_REQUEST_APPROVAL)
+                     or await has_permission(tg_id, PERM_USER_MGMT))
+    elif base_action in ("block", "suspend", "extend"):
+        permitted = (await has_permission(tg_id, PERM_BLOCK_SUSPEND)
+                     or await has_permission(tg_id, PERM_USER_MGMT))
+    else:
+        permitted = await has_permission(tg_id, PERM_USER_MGMT)
+    if not permitted:
+        await _screen(q, "\n".join([
+            design.category(design.GLYPH["denied"], "Insufficient Permissions"), "",
+            design.warning("This account lacks the required permission."),
+        ]), back_to_admin_menu())
+        return
+    user = await get_user(target_id)
+    if not user:
+        await _screen(q, "\n".join([
+            design.category(design.GLYPH["denied"], "User Not Found"), "",
+            design.warning("No registered account with that Telegram ID."),
+        ]), back_to_admin_menu())
+        return
+    if context is not None and getattr(context, "user_data", None) is not None:
+        context.user_data["admin_ua_mode"] = "%s:%s" % (action, target_id)
+    await _screen(q, "\n".join([
+        design.admin_signature(spec[1])[0], design.ADMIN_RULE,
+        design.display(spec[1].upper()), "",
+        design.field("Telegram ID", target_id),
+        design.field("Account status", user.get("state") or "-"),
+        design.note(spec[2]),
+        design.note("Send /cancel to stop."),
+    ]), InlineKeyboardMarkup([[InlineKeyboardButton(
+        "❌ Cancel", callback_data="admin:ua:user:%s" % target_id,
+    )]]))
+
+
+async def prompt_admin_add(q, context, tg_id):
+    if not is_primary_owner(tg_id):
+        await _screen(q, "\n".join([
+            design.category(design.GLYPH["denied"], "Insufficient Permissions"), "",
+            design.warning("Only the primary owner can add administrators."),
+        ]), back_to_admin_menu())
+        return
+    if context is not None and getattr(context, "user_data", None) is not None:
+        context.user_data["admin_ua_mode"] = "add_admin"
+    await _screen(q, "\n".join([
+        design.admin_signature("Add Administrator")[0], design.ADMIN_RULE,
+        design.display("ADD ADMINISTRATOR"), "",
+        design.field("Format", "telegram_id | permissions | role"),
+        design.note("Permissions: all, or a comma-separated list of permission names below."),
+        design.note("Role is optional: delegated (default) or backup_owner."),
+        design.note("Example: 123456789 | user_management,reports_analytics | delegated"),
+        "",
+        design.note("Available permissions: " + ", ".join(ALL_PERMS)),
+        design.note("Send /cancel to stop."),
+    ]), InlineKeyboardMarkup([[InlineKeyboardButton(
+        "❌ Cancel", callback_data="admin:ua:admins",
+    )]]))
+
+
+async def prompt_admin_perms(q, context, tg_id, target_id):
+    if not is_primary_owner(tg_id):
+        await _screen(q, "\n".join([
+            design.category(design.GLYPH["denied"], "Insufficient Permissions"), "",
+            design.warning("Only the primary owner can change administrator permissions."),
+        ]), back_to_admin_menu())
+        return
+    db = await get_db()
+    row = await db.fetchone(
+        "SELECT * FROM administrators WHERE telegram_id=?", (target_id,),
+    )
+    if not row:
+        await show_admins(q, tg_id)
+        return
+    if context is not None and getattr(context, "user_data", None) is not None:
+        context.user_data["admin_ua_mode"] = "admin_perms:%s" % target_id
+    await _screen(q, "\n".join([
+        design.admin_signature("Change Administrator Permissions")[0], design.ADMIN_RULE,
+        design.display("CHANGE ADMINISTRATOR PERMISSIONS"), "",
+        design.field("Administrator", target_id),
+        design.field("Current permissions", row.get("permissions") or "-"),
+        design.note("Send all, or a comma-separated list of permission names below."),
+        "",
+        design.note("Available permissions: " + ", ".join(ALL_PERMS)),
+        design.note("Send /cancel to stop."),
+    ]), InlineKeyboardMarkup([[InlineKeyboardButton(
+        "❌ Cancel", callback_data="admin:ua:admins",
+    )]]))
+
+
 # Text prompts handled by text_router.
 async def handle_text(update, context, text):
-    """Handle administrator search or role/reject-reason text input."""
+    """Handle administrator search, reason, suspension and admin text input."""
     data = getattr(context, "user_data", None) or {}
     mode = data.get("admin_ua_mode")
     tg_id = update.effective_user.id
@@ -810,25 +961,132 @@ async def handle_text(update, context, text):
         data["admin_ua_page"] = 1
         await show_search_results(q, tg_id, text.strip())
         return True
-    if mode.startswith("reject_reason:"):
-        target = int(mode.split(":", 1)[1])
-        await perform_individual(q, tg_id, "reject_with_reason", target) if False else None
-        if not (await has_permission(tg_id, PERM_REQUEST_APPROVAL)
-                or await has_permission(tg_id, PERM_USER_MGMT)):
-            await update.message.reply_text("⛔ Insufficient permissions.")
-            return True
-        ok, msg = await apply_action(target, "reject", tg_id, reason=text.strip()[:500])
-        await update.message.reply_text(
-            render("\n".join([
-                design.category(design.GLYPH["done"] if ok else design.GLYPH["warning"],
-                                "User Rejected" if ok else "Action Not Applied"), "",
-                design.field("Telegram ID", target),
-                design.field("Reason", text.strip()[:500]) if ok else design.warning(msg),
-            ])), parse_mode="HTML",
-        )
-        return True
     if mode == "searchpage":
         page = data.get("admin_ua_page", 1)
         await show_search_results(q, tg_id, data.get("admin_ua_query") or "", page)
+        return True
+    reason_map = {
+        "reject_reason": ("reject", "User Rejected"),
+        "block_reason": ("block", "User Blocked"),
+        "suspend_reason": ("suspend", "User Suspended"),
+    }
+    if mode.split(":", 1)[0] in reason_map:
+        action_key, raw_id = mode.split(":", 1)
+        target = int(raw_id)
+        action, title = reason_map[action_key]
+        if action == "reject":
+            permitted = (await has_permission(tg_id, PERM_REQUEST_APPROVAL)
+                         or await has_permission(tg_id, PERM_USER_MGMT))
+        else:
+            permitted = (await has_permission(tg_id, PERM_BLOCK_SUSPEND)
+                         or await has_permission(tg_id, PERM_USER_MGMT))
+        if not permitted:
+            await update.message.reply_text("⛔ Insufficient permissions.")
+            return True
+        reason = text.strip()[:500] or "No reason provided."
+        ok, msg = await apply_action(target, action, tg_id, reason=reason)
+        await log_audit(tg_id, "user_action_%s" % action, "user", target,
+                        reason, severity="INFO" if ok else "WARNING")
+        await update.message.reply_text(
+            render("\n".join([
+                design.category(design.GLYPH["done"] if ok else design.GLYPH["warning"],
+                                title if ok else "Action Not Applied"), "",
+                design.field("Telegram ID", target),
+                design.field("Reason", reason) if ok else design.warning(msg),
+            ])), parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(
+                "👤 View Profile", callback_data="admin:ua:user:%s" % target,
+            )]]),
+        )
+        return True
+    if mode.startswith("extend_suspension:"):
+        target = int(mode.split(":", 1)[1])
+        if not (await has_permission(tg_id, PERM_BLOCK_SUSPEND)
+                or await has_permission(tg_id, PERM_USER_MGMT)):
+            await update.message.reply_text("⛔ Insufficient permissions.")
+            return True
+        until = _parse_extension(text)
+        if not until:
+            data["admin_ua_mode"] = mode
+            await update.message.reply_text(
+                "⚠️ Send a number of days (for example 7) or a future date as YYYY-MM-DD."
+            )
+            return True
+        ok, msg = await extend_suspension(
+            target, until, tg_id, reason="suspension extended to %s" % until[:10],
+        )
+        await update.message.reply_text(
+            render("\n".join([
+                design.category(design.GLYPH["done"] if ok else design.GLYPH["warning"],
+                                "Suspension Extended" if ok else "Action Not Applied"), "",
+                design.field("Telegram ID", target),
+                design.field("New expiry", until[:19]) if ok else design.warning(msg),
+            ])), parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(
+                "👤 View Profile", callback_data="admin:ua:user:%s" % target,
+            )]]),
+        )
+        return True
+    if mode == "add_admin":
+        if not is_primary_owner(tg_id):
+            await update.message.reply_text("⛔ Only the primary owner can add administrators.")
+            return True
+        parts = [p.strip() for p in text.split("|")]
+        try:
+            target = int(parts[0])
+        except (IndexError, ValueError):
+            await update.message.reply_text("⚠️ Send: telegram_id | permissions | role")
+            data["admin_ua_mode"] = "add_admin"
+            return True
+        raw_perms = parts[1].lower() if len(parts) > 1 else ""
+        if raw_perms in ("all", "*"):
+            perms = list(ALL_PERMS)
+        else:
+            perms = [p.strip() for p in raw_perms.split(",") if p.strip()]
+        role = parts[2].strip().lower() if len(parts) > 2 and parts[2].strip() else None
+        if role and role not in ("delegated", "backup_owner"):
+            await update.message.reply_text("⚠️ Role must be delegated or backup_owner.")
+            data["admin_ua_mode"] = "add_admin"
+            return True
+        ok, msg = await appoint_admin(target, perms, tg_id, role=role)
+        await update.message.reply_text(
+            render("\n".join([
+                design.category(design.GLYPH["done"] if ok else design.GLYPH["warning"],
+                                "Administrator Added" if ok else "Administrator Not Added"), "",
+                design.field("Telegram ID", target),
+                design.field("Role", role or "delegated"),
+                design.field("Permissions", ", ".join(perms) if ok else msg),
+            ])), parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(
+                "👑 Administrators", callback_data="admin:ua:admins",
+            )]]),
+        )
+        return True
+    if mode.startswith("admin_perms:"):
+        if not is_primary_owner(tg_id):
+            await update.message.reply_text("⛔ Only the primary owner can change permissions.")
+            return True
+        target = int(mode.split(":", 1)[1])
+        raw_perms = text.strip().lower()
+        if raw_perms in ("all", "*"):
+            perms = list(ALL_PERMS)
+        else:
+            perms = [p.strip() for p in raw_perms.split(",") if p.strip()]
+        if not perms:
+            await update.message.reply_text("⚠️ Send all or a comma-separated list of permissions.")
+            data["admin_ua_mode"] = mode
+            return True
+        ok, msg = await update_admin_permissions(target, perms, tg_id)
+        await update.message.reply_text(
+            render("\n".join([
+                design.category(design.GLYPH["done"] if ok else design.GLYPH["warning"],
+                                "Permissions Updated" if ok else "Permissions Not Changed"), "",
+                design.field("Administrator", target),
+                design.field("Permissions", ", ".join(perms) if ok else msg),
+            ])), parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(
+                "👑 Administrators", callback_data="admin:ua:admins",
+            )]]),
+        )
         return True
     return False

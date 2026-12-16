@@ -449,9 +449,13 @@ async def broadcast_prompt(q, context, tg_id, scope):
         context.user_data["admin_broadcast_scope"] = scope
         context.user_data["admin_msg_mode"] = "broadcast"
         context.user_data.pop("admin_broadcast_text", None)
-    await _screen(q, "\n".join(lines), msg_nav([[InlineKeyboardButton(
-        "❌ Cancel", callback_data="admin:message",
-    )]]))
+    await _screen(q, "\n".join(lines), msg_nav([
+        [
+            InlineKeyboardButton("📎 Attach Photo", callback_data="admin:msg:bcast_media:photo"),
+            InlineKeyboardButton("📎 Attach Document", callback_data="admin:msg:bcast_media:document"),
+        ],
+        [InlineKeyboardButton("❌ Cancel", callback_data="admin:message")],
+    ]))
 
 
 async def resolve_scope(scope):
@@ -541,9 +545,183 @@ async def preview_broadcast(q, context, tg_id, text):
             "✅ Confirm & Send to %d Recipients" % len(ids),
             callback_data="admin:msg:bcast_send",
         )])
+    kb.append([
+        InlineKeyboardButton("📎 Attach Photo", callback_data="admin:msg:bcast_media:photo"),
+        InlineKeyboardButton("📎 Attach Document", callback_data="admin:msg:bcast_media:document"),
+    ])
     kb.append([InlineKeyboardButton("✏️ Edit Message", callback_data="admin:msg:bcast:%s" % scope)])
     kb.append([InlineKeyboardButton("❌ Cancel", callback_data="admin:message")])
     await _screen(q, "\n".join(lines), msg_nav(kb))
+
+
+async def preview_broadcast_media(update, context, tg_id):
+    """Preview an uploaded photo/document before it is broadcast."""
+    data = context.user_data if context is not None and getattr(context, "user_data", None) is not None else {}
+    kind = data.pop("admin_broadcast_media", None) or "document"
+    message = update.effective_message
+    document = getattr(message, "document", None)
+    photo = (getattr(message, "photo", None) or [None])[-1]
+    is_photo = photo is not None and (kind == "photo" or document is None)
+    media = photo if is_photo else (document or photo)
+    if media is None or not getattr(media, "file_id", None):
+        await message.reply_text(
+            render("\n".join([
+                design.category("📎", "Broadcast Attachment"), "",
+                design.warning("Send a photo or document, or send /cancel."),
+            ])), parse_mode="HTML",
+        )
+        data["admin_broadcast_media"] = kind
+        return False
+    filename = "photo.jpg" if is_photo else (getattr(media, "file_name", None) or "document")
+    caption = str(getattr(message, "caption", None) or "").strip()[:1000]
+    scope = data.get("admin_broadcast_scope") or "all"
+    if scope == "selected":
+        ids, reasons = await _selected_eligible(tg_id)
+        excluded = len(reasons)
+        label = "Selected users"
+    else:
+        ids, excluded, reasons, label = await resolve_scope(scope)
+    data["admin_broadcast_media_payload"] = {
+        "kind": "photo" if is_photo else "document",
+        "file_id": str(media.file_id),
+        "filename": str(filename)[:240],
+        "caption": caption,
+    }
+    lines = [
+        design.admin_signature("Broadcast Attachment Preview")[0], design.ADMIN_RULE,
+        design.display("BROADCAST ATTACHMENT PREVIEW"), "",
+        design.field("Target", label),
+        design.field("Intended recipients", len(ids)),
+        design.field("Excluded recipients", excluded),
+        design.field("Message type", "PHOTO" if is_photo else "DOCUMENT"),
+        design.field("File name", filename),
+        design.field("Caption", caption or "(no caption)"),
+        "",
+        design.note("Confirm to send. Every recipient delivery result is recorded."),
+    ]
+    kb = []
+    if ids:
+        kb.append([InlineKeyboardButton(
+            "✅ Confirm & Send to %d Recipients" % len(ids),
+            callback_data="admin:msg:bcast_media_send",
+        )])
+    kb.append([
+        InlineKeyboardButton("📎 Replace Photo", callback_data="admin:msg:bcast_media:photo"),
+        InlineKeyboardButton("📎 Replace Document", callback_data="admin:msg:bcast_media:document"),
+    ])
+    kb.append([InlineKeyboardButton("❌ Cancel", callback_data="admin:message")])
+    await message.reply_text(
+        render("\n".join(lines)), parse_mode="HTML",
+        reply_markup=msg_nav(kb, "admin:message"),
+    )
+    return True
+
+
+async def send_broadcast_media(q, context, tg_id):
+    """Send the confirmed photo/document broadcast to every eligible recipient."""
+    if not await _permitted(tg_id):
+        return
+    data = (context.user_data or {}) if context is not None else {}
+    payload = data.get("admin_broadcast_media_payload")
+    scope = data.get("admin_broadcast_scope") or "all"
+    if not payload or not payload.get("file_id"):
+        await _screen(q, "\n".join([
+            design.category(design.GLYPH["warning"], "No Attachment Prepared"), "",
+            design.note("Attach a photo or document before sending."),
+        ]), msg_nav([[InlineKeyboardButton("❌ Message Users", callback_data="admin:message")]]))
+        return
+    if scope == "selected":
+        ids, reasons = await _selected_eligible(tg_id)
+        excluded = len(reasons)
+        label = "Selected users"
+    else:
+        ids, excluded, reasons, label = await resolve_scope(scope)
+    db = await get_db()
+    broadcast_id = new_id("BC")
+    now = now_iso()
+    is_photo = payload.get("kind") == "photo"
+    msg_type = "PHOTO" if is_photo else "DOCUMENT"
+    filename = str(payload.get("filename") or ("photo.jpg" if is_photo else "document"))
+    caption = str(payload.get("caption") or "")
+    await db.insert("admin_message_batches", {
+        "broadcast_id": broadcast_id, "admin_telegram_id": tg_id, "scope": scope,
+        "subject": None, "message_text": (caption or filename)[:3500],
+        "message_type": msg_type,
+        "intended": len(ids), "excluded": excluded,
+        "excluded_reasons": "; ".join(reasons or [])[:2000],
+        "delivered": 0, "failed": 0, "pending": len(ids), "created_at": now,
+    })
+    bot = getattr(context, "bot", None) if context is not None else None
+    delivered = failed = 0
+    final_caption = (
+        (caption + "\n\n" if caption else "")
+        + "⚡ DEIZZEN HOSTINTEL · POWERED BY DEIZZEN 001"
+    )[:1024]
+    for recipient in ids:
+        row = await record_delivery(
+            tg_id, recipient, message_text=caption or filename,
+            document_name=filename, document_type=msg_type,
+            document_file_id=payload.get("file_id"), attempts=1,
+        )
+        delivery_id = row["delivery_id"]
+        await db.update("admin_messages", {"broadcast_id": broadcast_id},
+                        "delivery_id=?", (delivery_id,))
+        if bot is None:
+            await update_delivery(delivery_id, "FAILED", error="Telegram bot is not available.")
+            failed += 1
+            continue
+        try:
+            if is_photo:
+                sent = await bot.send_photo(
+                    chat_id=recipient, photo=payload["file_id"], caption=final_caption,
+                )
+            else:
+                sent = await bot.send_document(
+                    chat_id=recipient, document=payload["file_id"], caption=final_caption,
+                )
+            await update_delivery(delivery_id, "DELIVERED",
+                                  telegram_message_id=getattr(sent, "message_id", None))
+            try:
+                from notifications.centre import SYSTEM, add
+                await add(recipient, SYSTEM, "admin_message",
+                          subject="Attachment from the administrator",
+                          detail=(caption or filename)[:240],
+                          dedupe_key="admin_message:%s" % delivery_id)
+            except Exception:
+                pass
+            delivered += 1
+        except Exception as e:
+            await update_delivery(delivery_id, "FAILED", error=str(e)[:300])
+            failed += 1
+    await db.update("admin_message_batches", {
+        "delivered": delivered, "failed": failed, "pending": 0, "finished_at": now_iso(),
+    }, "broadcast_id=?", (broadcast_id,))
+    await log_audit(tg_id, "message_broadcast", "broadcast", broadcast_id,
+                    "scope=%s type=%s intended=%d excluded=%d delivered=%d failed=%d" % (
+                        label, msg_type, len(ids), excluded, delivered, failed,
+                    ))
+    if context is not None and getattr(context, "user_data", None) is not None:
+        context.user_data.pop("admin_broadcast_media_payload", None)
+        context.user_data.pop("admin_broadcast_media", None)
+        context.user_data.pop("admin_broadcast_scope", None)
+        context.user_data.pop("admin_broadcast_text", None)
+    lines = [
+        design.admin_signature("Broadcast Complete")[0], design.ADMIN_RULE,
+        design.display("BROADCAST RESULT"), "",
+        design.field("Broadcast reference", broadcast_id),
+        design.field("Message type", msg_type),
+        design.field("Target", label),
+        design.field("Intended recipients", len(ids)),
+        design.field("Excluded recipients", excluded),
+        design.field("Delivered", delivered),
+        design.field("Failed", failed),
+        "",
+        design.note("DELIVERED means Telegram accepted the message. Inspect failed deliveries in Message History."),
+    ]
+    await _screen(q, "\n".join(lines), msg_nav([
+        [InlineKeyboardButton("📜 Message History", callback_data="admin:msg:batches")],
+        [InlineKeyboardButton("⚠️ Failed Deliveries", callback_data="admin:msg:history:failed")],
+    ], "admin:message"))
 
 
 async def send_broadcast(q, context, tg_id):

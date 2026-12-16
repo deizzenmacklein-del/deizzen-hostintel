@@ -310,6 +310,38 @@ async def show_detail(q, tg_id, number):
         "WHERE normalized_value LIKE ? ORDER BY id DESC LIMIT 10",
         ("%" + str(row.get("host")) + "%",),
     )
+    reports = await db.fetchall(
+        "SELECT report_id, format, status, created_at FROM report_records "
+        "WHERE reference IN (SELECT job_id FROM scan_jobs WHERE target LIKE ?) "
+        "ORDER BY id DESC LIMIT 10", ("%" + str(row.get("host")) + "%",),
+    )
+    base_host = normalize_source_target(row.get("host") or "")
+    if base_host.startswith(("http://", "https://")):
+        base_host = base_host.split("://", 1)[1].split("/", 1)[0]
+    base_host = base_host.strip(".")
+    sub_rows = []
+    if base_host:
+        sub_rows = await db.fetchall(
+            "SELECT source_ref, host, verification_status FROM registry_entries "
+            "WHERE host LIKE ? AND registry_number<>? ORDER BY registry_number DESC LIMIT 10",
+            ("%." + base_host, int(number)),
+        )
+    tls_lines = []
+    latest_scan = await db.fetchone(
+        "SELECT result_json FROM scan_jobs WHERE target LIKE ? AND result_json IS NOT NULL "
+        "ORDER BY id DESC LIMIT 1", ("%" + str(row.get("host")) + "%",),
+    )
+    if latest_scan and latest_scan.get("result_json"):
+        try:
+            parsed_scan = json.loads(latest_scan.get("result_json") or "{}")
+        except Exception:
+            parsed_scan = {}
+        for label, key in (("TLS version", "tls_version"), ("SNI", "sni"),
+                           ("Certificate validity", "tls_valid"),
+                           ("Certificate state", "cert_state"),
+                           ("Certificate issuer", "cert_issuer")):
+            if parsed_scan.get(key) not in (None, ""):
+                tls_lines.append(design.bullet("%s: %s" % (label, parsed_scan.get(key))))
     lines = [
         design.admin_signature("Source Detail")[0], design.ADMIN_RULE,
         design.display("SOURCE DETAIL"), "",
@@ -371,6 +403,29 @@ async def show_detail(q, tg_id, number):
             )))
     if not discovered and not imports:
         lines.append(design.note("No discovery or import history found."))
+    lines += ["", design.category("🔒", "TLS Findings")]
+    if tls_lines:
+        lines += tls_lines
+    else:
+        lines.append(design.note("No TLS findings were stored for related scans."))
+    lines += ["", design.category("🧬", "Associated Subdomains")]
+    if sub_rows:
+        for sub in sub_rows:
+            lines.append(design.bullet("%s · %s · %s" % (
+                sub.get("source_ref") or "-", sub.get("host"),
+                sub.get("verification_status") or "-",
+            )))
+    else:
+        lines.append(design.note("No associated subdomain records found."))
+    lines += ["", design.category("📄", "Related Reports")]
+    if reports:
+        for rep in reports:
+            lines.append(design.bullet("%s · %s · %s · %s" % (
+                rep.get("report_id"), rep.get("format") or "-",
+                rep.get("status") or "-", str(rep.get("created_at") or "")[:19],
+            )))
+    else:
+        lines.append(design.note("No related reports found."))
     kb = [[
         InlineKeyboardButton("🔍 Search", callback_data="admin:src:search"),
         InlineKeyboardButton("↻ Re-verify", callback_data="admin:src:verify:%s" % number),

@@ -761,6 +761,15 @@ async def _entry(update, context):
 
 async def _receive_text(update, context):
     tg_id = update.effective_user.id
+    if context.user_data.get("admin_broadcast_media"):
+        kind = context.user_data.get("admin_broadcast_media")
+        await update.message.reply_text(
+            render("\n".join([
+                design.category("📎", "Broadcast Attachment"), "",
+                design.warning("Send a %s now, or send /cancel." % kind),
+            ])), parse_mode="HTML",
+        )
+        return WAIT_DOCUMENT
     target_id = context.user_data.get(TARGET_KEY)
     if not await can_message_users(tg_id) or not target_id:
         return ConversationHandler.END
@@ -774,6 +783,13 @@ async def _receive_text(update, context):
 
 async def _receive_document(update, context):
     tg_id = update.effective_user.id
+    if context.user_data.get("admin_broadcast_media"):
+        from bot.handlers import message_users
+        if not await can_message_users(tg_id):
+            context.user_data.pop("admin_broadcast_media", None)
+            return ConversationHandler.END
+        done = await message_users.preview_broadcast_media(update, context, tg_id)
+        return ConversationHandler.END if done else WAIT_DOCUMENT
     target_id = context.user_data.get(TARGET_KEY)
     if not await can_message_users(tg_id) or not target_id:
         return ConversationHandler.END
@@ -865,6 +881,8 @@ async def _send_delivery_feedback(update, target_id, result, label):
 async def cancel_message(update, context):
     context.user_data.pop(TARGET_KEY, None)
     context.user_data.pop(REF_KEY, None)
+    context.user_data.pop("admin_broadcast_media", None)
+    context.user_data.pop("admin_broadcast_media_payload", None)
     await update.message.reply_text(
         render("\n".join([
             design.category(design.GLYPH["cancel"], "Message Cancelled"), "",
@@ -882,6 +900,8 @@ async def cancel_callback(update, context):
         pass
     context.user_data.pop(TARGET_KEY, None)
     context.user_data.pop(REF_KEY, None)
+    context.user_data.pop("admin_broadcast_media", None)
+    context.user_data.pop("admin_broadcast_media_payload", None)
     text = render("\n".join([
         design.category(design.GLYPH["cancel"], "Message Cancelled"), "",
         design.note("Nothing was sent."),
@@ -897,17 +917,64 @@ async def cancel_callback(update, context):
     return ConversationHandler.END
 
 
+async def _entry_broadcast_media(update, context):
+    """Collect a photo or document for a multi-recipient broadcast."""
+    from telegram import InlineKeyboardButton as _Btn, InlineKeyboardMarkup as _Markup
+    q = update.callback_query
+    tg_id = q.from_user.id
+    if not await can_message_users(tg_id):
+        try:
+            await q.answer("Administrator permission required.", show_alert=True)
+        except Exception:
+            pass
+        return ConversationHandler.END
+    try:
+        await q.answer()
+    except Exception:
+        pass
+    data = context.user_data
+    if data.get("admin_broadcast_scope"):
+        kind = "photo" if str(q.data or "").endswith(":photo") else "document"
+        data["admin_broadcast_media"] = kind
+        await q.message.reply_text(
+            render("\n".join([
+                design.category("📎", "Broadcast Attachment"), "",
+                design.field("Target", data.get("admin_broadcast_scope")),
+                design.note("Send the %s now. Its caption becomes the message text." % kind),
+                design.note("The attachment is previewed before it is sent."),
+                design.note("Send /cancel to stop."),
+            ])), parse_mode="HTML",
+            reply_markup=_Markup([[InlineKeyboardButton(
+                "❌ Cancel", callback_data="admin:msg:cancel",
+            )]]),
+        )
+        return WAIT_DOCUMENT
+    await q.message.reply_text(
+        render("\n".join([
+            design.category("📎", "Broadcast Attachment"), "",
+            design.note("Choose a recipient scope and compose a broadcast first."),
+        ])), parse_mode="HTML", reply_markup=back_to_admin_menu(),
+    )
+    return ConversationHandler.END
+
+
 async def _navigation_escape(update, context):
     """Leave a message form without sending anything."""
     from bot.handlers.callbacks import callback_router
     context.user_data.pop(TARGET_KEY, None)
     context.user_data.pop(REF_KEY, None)
+    context.user_data.pop("admin_broadcast_media", None)
+    context.user_data.pop("admin_broadcast_media_payload", None)
     await callback_router(update, context)
     return ConversationHandler.END
 
 
 admin_message_conversation = ConversationHandler(
     entry_points=[
+        CallbackQueryHandler(
+            _entry_broadcast_media,
+            pattern=r"^admin:msg:bcast_media:(photo|document)$",
+        ),
         CallbackQueryHandler(_entry_search, pattern=r"^admin:msg:search$"),
         CallbackQueryHandler(_entry, pattern=r"^admin:msg:compose:\d+$"),
         CallbackQueryHandler(_entry, pattern=r"^admin:msg:document:\d+$"),

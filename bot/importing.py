@@ -159,6 +159,79 @@ def _validate_domain(raw):
     return host, None
 
 
+async def preview_import(tg_id, module_key, filename, raw):
+    """Validate an import and return a preview without storing anything."""
+    key = key_for_module(module_key)
+    definition = module_definition(key)
+    if not definition:
+        raise ImportValidationError("This import type is not supported.")
+    module = definition["module"]
+    text = _decode(raw)
+    values = _rows_from_text(text)
+    if not values:
+        raise ImportValidationError("No usable values were found in the import.")
+    if len(values) > MAX_ITEMS:
+        raise ImportValidationError(
+            "The import has %d rows. Maximum is %d." % (len(values), MAX_ITEMS)
+        )
+    content_hash = hashlib.sha256(raw).hexdigest()
+    db = await get_db()
+    existing = await db.fetchone(
+        "SELECT import_id FROM import_records WHERE user_telegram_id=? AND module=? "
+        "AND content_hash=?", (tg_id, module, content_hash),
+    )
+    validate = _validate_host if module == MODULE_HOSTS else _validate_domain
+    seen = set()
+    items = []
+    accepted = rejected = duplicates = 0
+    now = now_iso()
+    for number, raw_value in enumerate(values, start=1):
+        normalized, error = validate(raw_value)
+        duplicate = False
+        if error is None and normalized.lower() in seen:
+            duplicate = True
+            duplicates += 1
+            status = "DUPLICATE"
+            message = "Duplicate value already appears in this import."
+        elif error is not None:
+            rejected += 1
+            status = "REJECTED"
+            message = error
+            normalized = None
+        else:
+            accepted += 1
+            seen.add(normalized.lower())
+            status = "VALID"
+            message = "Accepted"
+            try:
+                ipaddress.ip_address(str(normalized).strip("[]"))
+                if module == MODULE_DISCOVERY:
+                    message = (
+                        "Accepted IP address. Routed to the IP/host intelligence "
+                        "scanner; DNS subdomain enumeration is not applicable."
+                    )
+                else:
+                    message = "Accepted IP address for Host Scanner."
+            except ValueError:
+                pass
+        items.append({
+            "item_number": number,
+            "raw_value": str(raw_value)[:MAX_FIELD_LENGTH],
+            "normalized_value": normalized,
+            "validation_status": status,
+            "validation_message": message,
+            "duplicate": 1 if duplicate else 0,
+            "created_at": now,
+        })
+    return {
+        "key": key, "module": module, "filename": filename,
+        "total_rows": len(items), "accepted_rows": accepted,
+        "rejected_rows": rejected, "duplicate_rows": duplicates,
+        "items": items, "reused": bool(existing),
+        "existing_import_id": (existing or {}).get("import_id"),
+    }
+
+
 async def run_import(tg_id, module_key, filename, raw):
     """Validate and persist one imported file or pasted list.
 

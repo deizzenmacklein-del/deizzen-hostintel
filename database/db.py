@@ -66,6 +66,7 @@ class Database:
             "ALTER TABLE audit_logs ADD COLUMN new_value TEXT",
             "ALTER TABLE audit_logs ADD COLUMN result TEXT",
             "ALTER TABLE invoices ADD COLUMN payment_instructions TEXT",
+            "ALTER TABLE users ADD COLUMN suspended_until TEXT",
         ):
             try:
                 await self.conn.execute(stmt)

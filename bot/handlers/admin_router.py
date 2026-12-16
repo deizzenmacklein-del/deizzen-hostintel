@@ -484,11 +484,19 @@ async def route_admin(q, context, tg_id, data):
         elif action == "act":
             action_name = parts[3] if len(parts) > 3 else ""
             target = _int(parts[4], 0) if len(parts) > 4 else 0
-            await users_access.perform_individual(q, tg_id, action_name, target)
+            if action_name in ("reject_reason", "block_reason",
+                               "suspend_reason", "extend_suspension"):
+                await users_access.prompt_action(q, context, tg_id, action_name, target)
+            else:
+                await users_access.perform_individual(q, tg_id, action_name, target)
         elif action == "activity":
             await users_access.show_activity(q, tg_id, _int(parts[3], 0) if len(parts) > 3 else None)
         elif action == "admins":
-            if len(parts) > 3 and parts[3] == "role":
+            if len(parts) > 3 and parts[3] == "add":
+                await users_access.prompt_admin_add(q, context, tg_id)
+            elif len(parts) > 3 and parts[3] == "perms":
+                await users_access.prompt_admin_perms(q, context, tg_id, _int(parts[4], 0))
+            elif len(parts) > 3 and parts[3] == "role":
                 await users_access.change_role(q, tg_id, _int(parts[4], 0), parts[5] if len(parts) > 5 else "delegated")
             elif len(parts) > 3 and parts[3] == "revoke":
                 await users_access.revoke_admin(q, tg_id, _int(parts[4], 0))
@@ -555,6 +563,8 @@ async def route_admin(q, context, tg_id, data):
             await invoice_admin.invoice_history(q, tg_id, _int(parts[3], 1) if len(parts) > 3 else 1)
         elif action == "edit":
             await invoice_admin.edit_prompt(q, context, tg_id, parts[3] if len(parts) > 3 else "")
+        elif action == "send":
+            await invoice_admin.send_to_customer(q, context, tg_id, parts[3] if len(parts) > 3 else "")
         else:
             await invoice_admin.dashboard(q, tg_id)
         return True
@@ -623,6 +633,8 @@ async def route_admin(q, context, tg_id, data):
             await message_users.broadcast_prompt(q, context, tg_id, scope)
         elif action == "bcast_send":
             await message_users.send_broadcast(q, context, tg_id)
+        elif action == "bcast_media_send":
+            await message_users.send_broadcast_media(q, context, tg_id)
         elif action == "batches":
             await message_users.batches_screen(q, tg_id)
         elif action == "batch":

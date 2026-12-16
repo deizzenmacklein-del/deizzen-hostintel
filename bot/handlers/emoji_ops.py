@@ -352,6 +352,11 @@ async def handle_text(update, context, text):
                 raise ValueError("Send: key | category | label | emoji | description")
             key, category, label, mark = parts[0], parts[1], parts[2], parts[3]
             description = parts[4] if len(parts) > 4 else ""
+            existing = await emoji_registry.search_mappings(query=key)
+            if any(str(r.get("key")) == key for r in existing):
+                raise ValueError(
+                    "Mapping key already exists. Open the mapping to edit its value."
+                )
             await emoji_registry.set_mapping(
                 key, emoji_value=mark, label=label, description=description,
                 category=category, admin_id=tg_id,

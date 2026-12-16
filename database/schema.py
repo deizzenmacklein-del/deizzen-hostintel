@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS users (
     approved_at TEXT,
     rejected_reason TEXT,
     suspended_reason TEXT,
+    suspended_until TEXT,
     blocked_reason TEXT,
     notes TEXT
 );

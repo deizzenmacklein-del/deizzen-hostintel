@@ -237,7 +237,42 @@ async def handle_import_callback(q, context, tg_id, data):
     parts = str(data or "").split(":")
     action = parts[1] if len(parts) > 1 else "menu"
     if action == "menu":
+        if context is not None and getattr(context, "user_data", None) is not None:
+            context.user_data.pop("import_pending", None)
         await show_import_menu(q, context)
+        return
+    if action == "confirm":
+        pending = ((context.user_data or {}) if context is not None else {}).get("import_pending")
+        if not pending:
+            await page_message(
+                q, "No Import Pending",
+                [design.warning("Submit an import file or pasted list first.")],
+                markup=_import_nav(), emoji=design.GLYPH["warning"],
+            )
+            return
+        from security.auth import check_scan_access
+        allowed, reason = await check_scan_access(tg_id)
+        if not allowed:
+            await page_message(
+                q, "Access Not Allowed",
+                [design.warning("Access not allowed: %s" % reason)],
+                markup=_import_nav(), emoji=design.GLYPH["denied"],
+            )
+            return
+        context.user_data.pop("import_pending", None)
+        try:
+            record = await importing.run_import(
+                tg_id, pending["module_key"], pending["filename"], pending["raw"],
+            )
+        except importing.ImportValidationError as e:
+            await page_message(
+                q, "Import Failed", [design.warning(str(e))],
+                markup=_import_nav(), emoji=design.GLYPH["bad"],
+            )
+            return
+        await replace_screen(
+            q, render(import_result_text(record)), markup=import_result_kb(record),
+        )
         return
     if action == "module":
         module_key = importing.key_for_module(parts[2] if len(parts) > 2 else "")
@@ -251,6 +286,7 @@ async def handle_import_callback(q, context, tg_id, data):
         if context is not None and getattr(context, "user_data", None) is not None:
             for key in ("scan_mode", "scan_cats", "discovery_mode", "image_mode"):
                 context.user_data.pop(key, None)
+            context.user_data.pop("import_pending", None)
             context.user_data[IMPORT_MODE] = module_key
         await replace_screen(
             q, render(import_prompt_text(module_key)),
@@ -350,46 +386,92 @@ async def handle_import_callback(q, context, tg_id, data):
     await show_import_record(q, record)
 
 
+def import_preview_text(preview):
+    lines = [
+        design.category("📥", "Import Preview"), "",
+        design.field("Import type", preview.get("module") or "-"),
+        design.field("Source", preview.get("filename") or "pasted text"),
+        design.field("Total submitted", preview.get("total_rows", 0)),
+        design.field("Accepted", preview.get("accepted_rows", 0)),
+        design.field("Rejected", preview.get("rejected_rows", 0)),
+        design.field("Invalid entries", preview.get("rejected_rows", 0)),
+        design.field("Duplicates", preview.get("duplicate_rows", 0)),
+        "",
+    ]
+    if preview.get("reused"):
+        lines.append(design.note(
+            "This exact file was already imported for this account. "
+            "Confirming reuses the existing import record."
+        ))
+        lines.append("")
+    items = preview.get("items") or []
+    rejected = [i for i in items if i.get("validation_status") == "REJECTED"]
+    duplicates = [i for i in items if i.get("validation_status") == "DUPLICATE"]
+    accepted = [i for i in items if i.get("validation_status") == "VALID"]
+    if accepted:
+        lines.append(design.category("✅", "Accepted Sample"))
+        for item in accepted[:8]:
+            lines.append(design.bullet(item.get("normalized_value") or item.get("raw_value")))
+        if len(accepted) > 8:
+            lines.append(design.note("Showing 8 of %d accepted values." % len(accepted)))
+        lines.append("")
+    if rejected:
+        lines.append(design.category("❌", "Rejected Values"))
+        for item in rejected[:8]:
+            lines.append(design.bullet("%s — %s" % (
+                item.get("raw_value") or "-",
+                item.get("validation_message") or "invalid",
+            )))
+        if len(rejected) > 8:
+            lines.append(design.note("Showing 8 of %d rejected values." % len(rejected)))
+        lines.append("")
+    if duplicates:
+        lines.append(design.category("🟡", "Duplicate Values"))
+        for item in duplicates[:8]:
+            lines.append(design.bullet(item.get("normalized_value") or item.get("raw_value")))
+        lines.append("")
+    lines.append(design.note("Nothing is stored until you confirm this import."))
+    return "\n".join(lines)
+
+
 async def _finish_import(update, context, tg_id, module_key, filename, raw):
     from bot.ui.formatting import render
     from bot.handlers.callbacks import replace_screen
     try:
-        record = await importing.run_import(tg_id, module_key, filename, raw)
-        markup = import_result_kb(record)
-        fake_q = type("ImportQuery", (), {
-            "from_user": update.effective_user,
-            "message": update.effective_message,
-            "data": "",
-        })()
-        try:
-            await replace_screen(
-                fake_q, render(import_result_text(record)), markup=markup,
-            )
-        except Exception:
-            await update.effective_message.reply_text(
-                render(import_result_text(record)), parse_mode="HTML",
-                reply_markup=markup,
-            )
-    except importing.ImportValidationError as e:
-        from bot.ui import design
+        preview = await importing.preview_import(tg_id, module_key, filename, raw)
+        if context is not None and getattr(context, "user_data", None) is not None:
+            context.user_data["import_pending"] = {
+                "module_key": module_key, "filename": filename, "raw": raw,
+            }
+        markup = InlineKeyboardMarkup([
+            [InlineKeyboardButton(
+                "✅ Confirm Import (%d total · %d accepted)" % (
+                    preview.get("total_rows", 0), preview.get("accepted_rows", 0),
+                ), callback_data="import:confirm",
+            )],
+            [InlineKeyboardButton("❌ Cancel", callback_data="import:menu")],
+            nav_row("import:menu", include_back=True),
+        ])
         await update.effective_message.reply_text(
-            render("\n".join([
-                design.category(design.GLYPH["bad"], "Import Failed"), "",
-                design.warning(str(e)[:300]),
-                "",
-                design.note("Nothing was stored. Fix the file and send it again."),
-            ])),
-            parse_mode="HTML", reply_markup=import_menu_kb(),
+            render(import_preview_text(preview)), parse_mode="HTML", reply_markup=markup,
         )
-    except Exception as e:
-        logger.exception("import failed: %s", e)
-        from bot.ui import design
+        return
+    except importing.ImportValidationError as e:
         await update.effective_message.reply_text(
             render("\n".join([
                 design.category(design.GLYPH["bad"], "Import Failed"), "",
-                design.warning("The import could not be completed."),
-            ])),
-            parse_mode="HTML", reply_markup=import_menu_kb(),
+                design.warning(str(e)),
+            ])), parse_mode="HTML", reply_markup=import_menu_kb(),
+        )
+        return
+    except Exception as e:
+        logger.exception("import preview failed: %s", e)
+        await update.effective_message.reply_text(
+            render("\n".join([
+                design.category(design.GLYPH["bad"], "Import Failed"), "",
+                design.warning("The import preview could not be completed."), "",
+                design.note("Nothing was stored. Try again."),
+            ])), parse_mode="HTML", reply_markup=import_menu_kb(),
         )
 
 

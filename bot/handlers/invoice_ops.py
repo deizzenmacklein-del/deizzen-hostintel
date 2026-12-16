@@ -185,6 +185,10 @@ async def show_invoice_view(q, invoice, admin=False):
             InlineKeyboardButton("📕 PDF", callback_data="admin:inv:pdf:%s" % invoice_id),
             InlineKeyboardButton("📜 Audit Trail", callback_data="admin:inv:audit:%s" % invoice_id),
         ])
+        if status != inv.CANCELLED and status != inv.DRAFT:
+            rows.append([InlineKeyboardButton(
+                "📤 Send to Customer", callback_data="admin:invx:send:%s" % invoice_id,
+            )])
         if status != inv.CANCELLED and status != inv.DRAFT and float(invoice.get("balance") or 0) > 0.004:
             rows.append([InlineKeyboardButton(
                 "💳 Record Payment", callback_data="admin:inv:pay:%s" % invoice_id,

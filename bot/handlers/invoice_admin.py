@@ -1,5 +1,6 @@
 """Invoice Management dashboard extensions: filters, payment records, history
 and draft editing."""
+import io
 import logging
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -30,6 +31,92 @@ async def _screen(q, text, markup=None):
 
 def _nav(rows):
     return submenu_kb("admin:menu", rows, section_callback="admin:features")
+
+
+async def send_to_customer(q, context, tg_id, invoice_id):
+    """Send the branded invoice PDF and a notification to the customer."""
+    if not (await is_admin(tg_id) and await has_permission(tg_id, PERM_INVOICE_MGMT)):
+        await _screen(q, "\n".join([
+            design.category(design.GLYPH["denied"], "Insufficient Permissions"), "",
+            design.warning("Invoice management permission is required."),
+        ]), _nav([]))
+        return
+    invoice = await inv.load_invoice(invoice_id)
+    if not invoice:
+        await _screen(q, "\n".join([
+            design.category(design.GLYPH["denied"], "Invoice Not Found"), "",
+            design.warning("No invoice has that reference."),
+        ]), _nav([[InlineKeyboardButton("🧾 Invoice Management", callback_data="admin:invoices")]]))
+        return
+    status = str(invoice.get("status") or "").upper()
+    number = invoice.get("invoice_number") or invoice.get("invoice_id")
+    if status in (inv.DRAFT, inv.CANCELLED):
+        await _screen(q, "\n".join([
+            design.admin_signature("Send Invoice to Customer")[0], design.ADMIN_RULE,
+            design.display("INVOICE NOT SENT"), "",
+            design.field("Invoice", number),
+            design.warning("Issue the invoice before sending it. Cancelled invoices cannot be sent."),
+        ]), _nav([[InlineKeyboardButton("🧾 View Invoice", callback_data="admin:inv:view:%s" % invoice_id)]]))
+        return
+    customer = invoice.get("customer_telegram_id")
+    bot = getattr(context, "bot", None) if context is not None else None
+    ok = False
+    error = None
+    if not customer:
+        error = "The invoice has no linked customer."
+    elif bot is None:
+        error = "Telegram bot is not available."
+    else:
+        try:
+            pdf = await inv.build_invoice_pdf(invoice)
+            caption = (
+                "⚡ DEIZZEN HOSTINTEL · Invoice %s\nTotal: %s %s · Paid: %s · Balance: %s %s\nDue: %s" % (
+                    number, invoice.get("currency") or "", _amt(invoice.get("total")),
+                    _amt(invoice.get("amount_paid")), invoice.get("currency") or "",
+                    _amt(invoice.get("balance")), invoice.get("due_date") or "-",
+                )
+            )[:1024]
+            sent = await bot.send_document(
+                chat_id=int(customer), document=io.BytesIO(pdf),
+                filename="invoice-%s.pdf" % number, caption=caption,
+            )
+            ok = True
+            try:
+                from notifications.centre import SYSTEM, add
+                await add(
+                    customer, SYSTEM, "invoice_sent",
+                    subject="Invoice %s" % number,
+                    detail="Invoice total %s %s · balance %s %s · due %s" % (
+                        invoice.get("currency") or "", _amt(invoice.get("total")),
+                        invoice.get("currency") or "", _amt(invoice.get("balance")),
+                        invoice.get("due_date") or "-",
+                    ),
+                    ref_type="invoice", ref_id=invoice_id,
+                    dedupe_key="invoice_sent:%s:%s" % (invoice_id, now_iso()[:10]),
+                )
+            except Exception as e:
+                logger.debug("invoice notification skipped: %s", e)
+            await log_audit(tg_id, "invoice_sent_to_customer", "invoice", invoice_id,
+                            "invoice=%s customer=%s message_id=%s" % (
+                                number, customer, getattr(sent, "message_id", None),
+                            ))
+        except Exception as e:
+            error = str(e)[:300]
+    lines = [
+        design.admin_signature("Send Invoice to Customer")[0], design.ADMIN_RULE,
+        design.display("INVOICE DELIVERY"), "",
+        design.field("Invoice", number),
+        design.field("Customer", customer or "-"),
+    ]
+    if ok:
+        lines += [design.field("Delivery status", "DELIVERED"), design.note("Telegram accepted the invoice PDF for delivery.")]
+    else:
+        lines += [design.field("Delivery status", "FAILED"), design.warning(error or "Delivery failed.")]
+        await log_audit(tg_id, "invoice_send_failed", "invoice", invoice_id, error or "failed", severity="WARNING")
+    await _screen(q, "\n".join(lines), _nav([
+        [InlineKeyboardButton("🧾 View Invoice", callback_data="admin:inv:view:%s" % invoice_id)],
+        [InlineKeyboardButton("🧾 Invoice Management", callback_data="admin:invoices")],
+    ]))
 
 
 async def _derived_all():

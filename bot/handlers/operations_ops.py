@@ -431,6 +431,10 @@ async def show_scan_detail(q, tg_id, job_id):
             elapsed = _duration((end - start).total_seconds())
     except Exception:
         pass
+    report_row = await db.fetchone(
+        "SELECT report_id, format, status FROM report_records WHERE reference=? "
+        "ORDER BY id DESC LIMIT 1", (row.get("job_id"),),
+    )
     lines = [
         design.admin_signature("Scan Detail")[0], design.ADMIN_RULE,
         design.display("SCAN DETAIL"), "",
@@ -443,6 +447,8 @@ async def show_scan_detail(q, tg_id, job_id):
         design.field("Start time", str(row.get("started_at") or "-")[:19]),
         design.field("Completion time", str(row.get("finished_at") or "-")[:19]),
         design.field("Duration", elapsed),
+        design.field("Worker reference", row.get("worker_id") or "-"),
+        design.field("Report reference", (report_row or {}).get("report_id") or "-"),
         design.field("Mode", row.get("mode") or "-"),
         design.field("Current stage", result.get("stage") or row.get("status")),
         design.field("Error", row.get("error") or "-"),

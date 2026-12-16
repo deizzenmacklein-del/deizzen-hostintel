@@ -17,23 +17,26 @@
   Reporting & Analytics, System Administration.
 - **Message Users**: individual picker, selected-recipient picker/search, all eligible,
   by account status, by user group, confirmation with intended/excluded counts and
-  reasons, message preview, broadcast batches, recipient delivery results, failed
-  delivery inspection/retry, and saved templates. Blocked/suspended users are excluded.
-  `DELIVERED` means Telegram accepted the message.
+  reasons, message preview, text and photo/document broadcast batches with preview,
+  recipient delivery results, failed delivery inspection/retry, and saved templates.
+  Blocked/suspended users are excluded. `DELIVERED` means Telegram accepted the message.
 - **Invoice Management**: real dashboard metrics, status filters (draft, unpaid,
   partially paid, paid, overdue, cancelled), payment records, invoice history, draft-only
-  editing with audit events, payment instructions on invoice documents, and existing
-  PDF/payment/proof workflows. Issued invoices keep their history.
+  editing with audit events, payment instructions on invoice documents, send to customer
+  (branded PDF plus notification), and existing PDF/payment/proof workflows. Issued
+  invoices keep their history.
 - **System Overview**: real runtime/host/git/database metrics, CPU/memory/storage/network
   with honest `UNAVAILABLE` states, service health, events, alerts (resolve action), and
   activity summary.
 - **Users & Access**: pending, approved, rejected, blocked, suspended and all users;
-  profile view; individual approve/reject/block/suspend/unblock/unsuspend/restore;
+  profile view; individual approve/reject/block/suspend with stored reasons, reject with
+  reason, unblock/unsuspend/restore, suspension start and expiry with extend suspension;
   multi-select, select current page, select all matching, clear selection, bulk
-  confirm/execute; administrators roles, access permissions view, user activity; audit
-  records for changes.
+  confirm/execute; administrators add, role change, change permissions, revoke, access
+  permissions view, user activity; audit records for changes.
 - **Source Registry**: central registry views (domains, hostnames/URLs, subdomains,
-  IPv4/IPv6, imported, discovered, verified, unverified, rejected), detail screen,
+  IPv4/IPv6, imported, discovered, verified, unverified, rejected), detail screen with
+  stored TLS findings, associated subdomains, related scans and related reports,
   search, sort, duplicate detection with merge/dismiss, and verification refresh.
 - **Scan & Operations**: scan dashboards and lists by status, detail, admin cancel/retry,
   bulk operation parent/items, worker status, and operation failures. Existing scan
@@ -57,6 +60,11 @@
   records and scanner functionality preserved.
 - **Image evidence**: private local storage for uploaded images with metadata linking,
   size limit, 0600/0700 permissions, listing/stats/cleanup helpers.
+- **Import**: preview shows total submitted, accepted, rejected, invalid and duplicate
+  counts with sample values and rejection reasons; nothing is stored until the user
+  confirms. Confirm stores the import record and item-level results.
+- **Emoji registry**: adding a mapping rejects an existing key instead of silently
+  overwriting it; edits use the mapping detail screen.
 - **Security**: server-side admin identity/status/role/permission checks for new
   callbacks and text prompts, primary-owner protection, protected backup restore,
   audit logging, and no secrets in messages/logs.
@@ -115,9 +123,12 @@ All existing variables remain valid. New/updated optional variables:
   authorization checks were tested.
 - Report generation scheduling stores and toggles schedules; no separate external cron
   worker was live-tested.
-- Message attachments (photos/documents/report files) in the new broadcast batch flow
-  use text broadcasts; single-recipient attachments continue through the existing
-  admin message flow.
+- Multi-recipient broadcast batches support text, photo and document messages. Stored
+  report files are sent to one user through the existing single-recipient message flow,
+  not as a multi-recipient batch attachment.
 - Report generation workflow selects stored scans/images and exports supported formats;
   a separate interactive section-order editor is not implemented beyond the report
-  template options (layout, tables, references, captions, timestamps, evidence images).
+  template options (layout, tables, references, captions, timestamps, evidence images)
+  and the pre-generation options are scan selection plus format, not a multi-step preview.
+- Source Registry TLS findings come from stored scan result fields; when a scan did not
+  store TLS fields the screen says so instead of showing an inferred value.

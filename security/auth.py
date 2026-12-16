@@ -201,7 +201,8 @@ async def restore_admin_on_approval(telegram_id, actor_id=None):
     return True
 
 
-async def set_user_state(telegram_id, state, actor_id=None, reason=None):
+async def set_user_state(telegram_id, state, actor_id=None, reason=None,
+                         suspended_until=None):
     db = await get_db()
     data = {"state": state, "updated_at": now_iso()}
     if state == "APPROVED":
@@ -211,6 +212,9 @@ async def set_user_state(telegram_id, state, actor_id=None, reason=None):
         data["rejected_reason"] = reason
     if state == "SUSPENDED":
         data["suspended_reason"] = reason
+        data["suspended_until"] = suspended_until
+    else:
+        data["suspended_until"] = None
     if state == "BLOCKED":
         data["blocked_reason"] = reason
     previous = await get_user_state(telegram_id)
@@ -248,6 +252,44 @@ async def set_user_state(telegram_id, state, actor_id=None, reason=None):
         await restore_admin_on_approval(telegram_id, actor_id)
     from security.audit import log_audit
     await log_audit(actor_id, f"user_state_changed:{state}", "user", telegram_id, reason)
+
+
+async def extend_suspension(telegram_id, until_iso, actor_id, reason=None):
+    """Extend an existing suspension to a new expiry timestamp."""
+    if telegram_id == Config.PRIMARY_OWNER_ID:
+        return False, "The primary owner account is protected."
+    db = await get_db()
+    user = await db.fetchone(
+        "SELECT state FROM users WHERE telegram_id=?", (telegram_id,),
+    )
+    if not user:
+        return False, "User not found."
+    if str(user.get("state") or "").upper() != "SUSPENDED":
+        return False, "This account is not suspended."
+    now = now_iso()
+    await db.update("users", {
+        "suspended_until": until_iso, "updated_at": now,
+    }, "telegram_id=?", (telegram_id,))
+    note = reason or ("Suspension extended to %s" % str(until_iso)[:19])
+    try:
+        await db.insert("account_status_history", {
+            "user_telegram_id": telegram_id,
+            "previous_state": "SUSPENDED",
+            "new_state": "SUSPENDED",
+            "actor_telegram_id": actor_id,
+            "reason": note,
+            "created_at": now,
+        })
+        await log_user_activity(
+            telegram_id, "account_status_changed",
+            detail="SUSPENDED extended · %s" % note, reference="SUSPENDED",
+        )
+    except Exception as e:
+        logger.debug("suspension history skipped: %s", e)
+    from security.audit import log_audit
+    await log_audit(actor_id, "suspension_extended", "user", telegram_id,
+                    "until=%s" % until_iso)
+    return True, "Suspension extended to %s." % str(until_iso)[:19]
 
 
 async def can_access_user_features(telegram_id):
