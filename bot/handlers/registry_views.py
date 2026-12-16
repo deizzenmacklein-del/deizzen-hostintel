@@ -16,6 +16,7 @@ from database.db import get_db
 from registry.registry import get_registry_entry, get_registry_page
 from security.auth import has_permission, is_admin
 
+from bot.ui.emoji import get as _emoji_get
 logger = logging.getLogger(__name__)
 
 PER_PAGE = 8
@@ -116,9 +117,9 @@ async def registry_list_page(q, page=1, per_page=PER_PAGE):
     ]
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"{PREFIX}:page:{page-1}"))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data=f"{PREFIX}:page:{page-1}"))
     if page * per_page < total:
-        nav.append(InlineKeyboardButton("➡️ Next", callback_data=f"{PREFIX}:page:{page+1}"))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data=f"{PREFIX}:page:{page+1}"))
     keyboard = [host_row] + ([nav] if nav else [])
     keyboard.extend(back_to_admin_menu().inline_keyboard)
     await say(q, admin_page("Registry", lines), markup=InlineKeyboardMarkup(keyboard))

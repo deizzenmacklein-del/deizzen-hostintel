@@ -1,4 +1,5 @@
 """Callback query router."""
+from bot.ui.emoji import get as _emoji_get
 import logging
 import re
 from telegram import Update
@@ -1106,7 +1107,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     design.note("Telegram accepted the delivery on retry."),
                 ],
                 markup=_IKM([[ _IKB("📜 Delivery History", callback_data="admin:msg:history") ],
-                             *_IKM([[_IKB("👑 Admin Panel", callback_data="admin:menu")]]).inline_keyboard,
+                             *_IKM([[_IKB(("%s Admin Panel" % _emoji_get("brand.admin", "👑")), callback_data="admin:menu")]]).inline_keyboard,
                              *[list(row) for row in back_to_admin_menu().inline_keyboard]]),
                 emoji=design.GLYPH["ok"],
             )
@@ -1115,7 +1116,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 q, "Retry Not Completed",
                 [design.warning(str(result.get("error") or "Telegram rejected the delivery.")[:300])],
                 markup=_IKM([[ _IKB("📜 Delivery History", callback_data="admin:msg:history") ],
-                             *_IKM([[_IKB("👑 Admin Panel", callback_data="admin:menu")]]).inline_keyboard,
+                             *_IKM([[_IKB(("%s Admin Panel" % _emoji_get("brand.admin", "👑")), callback_data="admin:menu")]]).inline_keyboard,
                              *[list(row) for row in back_to_admin_menu().inline_keyboard]]),
                 emoji=design.GLYPH["bad"],
             )
@@ -1533,11 +1534,11 @@ async def show_user_history(q, tg_id, page=1, per_page=8):
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(
-            "⬅️ Prev", callback_data="user:history:page:%d" % (page - 1),
+            ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="user:history:page:%d" % (page - 1),
         ))
     if page < pages:
         nav.append(InlineKeyboardButton(
-            "➡️ Next", callback_data="user:history:page:%d" % (page + 1),
+            ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="user:history:page:%d" % (page + 1),
         ))
     if nav:
         rows_kb.append(nav)
@@ -1546,8 +1547,8 @@ async def show_user_history(q, tg_id, page=1, per_page=8):
     )])
     rows_kb.append(back_row())
     rows_kb.append([
-        InlineKeyboardButton("↩️ Back to Section", callback_data="user:usermenu"),
-        InlineKeyboardButton("🏠 Back to Main Dashboard", callback_data="user:menu"),
+        InlineKeyboardButton(("%s Back to Section" % _emoji_get("navigation.back_section", "↩️")), callback_data="user:usermenu"),
+        InlineKeyboardButton(("%s Back to Main Dashboard" % _emoji_get("navigation.dashboard", "🏠")), callback_data="user:menu"),
     ])
     await replace_screen(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(rows_kb))
 
@@ -1643,18 +1644,18 @@ async def show_user_reports(q, tg_id, page=1, per_page=8):
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(
-            "⬅️ Prev", callback_data="user:reports:page:%d" % (page - 1),
+            ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="user:reports:page:%d" % (page - 1),
         ))
     if page < pages:
         nav.append(InlineKeyboardButton(
-            "➡️ Next", callback_data="user:reports:page:%d" % (page + 1),
+            ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="user:reports:page:%d" % (page + 1),
         ))
     if nav:
         buttons.append(nav)
     buttons.append(back_row())
     buttons.append([
-        InlineKeyboardButton("↩️ Back to Section", callback_data="user:usermenu"),
-        InlineKeyboardButton("🏠 Back to Main Dashboard", callback_data="user:menu"),
+        InlineKeyboardButton(("%s Back to Section" % _emoji_get("navigation.back_section", "↩️")), callback_data="user:usermenu"),
+        InlineKeyboardButton(("%s Back to Main Dashboard" % _emoji_get("navigation.dashboard", "🏠")), callback_data="user:menu"),
     ])
     await replace_screen(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(buttons))
 
@@ -1735,8 +1736,8 @@ async def show_account(q, tg_id):
         [InlineKeyboardButton("❓ Help & Contact", callback_data="user:help")],
         back_row(),
         [
-            InlineKeyboardButton("↩️ Back to Section", callback_data="user:usermenu"),
-            InlineKeyboardButton("🏠 Back to Main Dashboard", callback_data="user:menu"),
+            InlineKeyboardButton(("%s Back to Section" % _emoji_get("navigation.back_section", "↩️")), callback_data="user:usermenu"),
+            InlineKeyboardButton(("%s Back to Main Dashboard" % _emoji_get("navigation.dashboard", "🏠")), callback_data="user:menu"),
         ],
     ])
     await replace_screen(q, render("\n".join(lines)), markup=markup)
@@ -1922,9 +1923,9 @@ async def admin_registry_page(q, page=1):
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
     btns = []
     if page > 1:
-        btns.append(InlineKeyboardButton("⬅️ Prev", callback_data=f"admin:registry:page:{page-1}"))
+        btns.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data=f"admin:registry:page:{page-1}"))
     if page * 8 < total:
-        btns.append(InlineKeyboardButton("➡️ Next", callback_data=f"admin:registry:page:{page+1}"))
+        btns.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data=f"admin:registry:page:{page+1}"))
     rows_kb = [btns] if btns else []
     rows_kb.extend(back_to_admin_menu().inline_keyboard)
     text = admin_page("Registry", lines)

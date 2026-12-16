@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
+from bot.ui.emoji import get as _emoji_get
 from bot.middleware.auth_middleware import check_user_access, rate_limit_check
 from security.auth import check_scan_access, is_admin
 from security.lockdown import is_lockdown_active
@@ -216,14 +217,14 @@ def _category_menu(payload, category, page=1):
         nav = []
         if page > 1:
             nav.append(InlineKeyboardButton(
-                "⬅️ Prev", callback_data=f"dscan:{job_id}:cat:{category}:{page - 1}",
+                ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data=f"dscan:{job_id}:cat:{category}:{page - 1}",
             ))
         nav.append(InlineKeyboardButton(
             f"{page}/{total_pages}", callback_data=f"dscan:{job_id}:cat:{category}:{page}",
         ))
         if page < total_pages:
             nav.append(InlineKeyboardButton(
-                "➡️ Next", callback_data=f"dscan:{job_id}:cat:{category}:{page + 1}",
+                ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data=f"dscan:{job_id}:cat:{category}:{page + 1}",
             ))
         buttons.append(nav)
     buttons.extend(_submenu_nav(f"dscan:{job_id}:menu"))
@@ -325,14 +326,14 @@ def _menu(job_id, rows, page=1, payload=None):
         nav = []
         if page > 1:
             nav.append(InlineKeyboardButton(
-                "⬅️ Prev", callback_data=f"dscan:{job_id}:list:{page - 1}"
+                ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data=f"dscan:{job_id}:list:{page - 1}"
             ))
         nav.append(InlineKeyboardButton(
             f"{page}/{total_pages}", callback_data=f"dscan:{job_id}:list:{page}"
         ))
         if page < total_pages:
             nav.append(InlineKeyboardButton(
-                "➡️ Next", callback_data=f"dscan:{job_id}:list:{page + 1}"
+                ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data=f"dscan:{job_id}:list:{page + 1}"
             ))
         buttons.append(nav)
     buttons.extend(_submenu_nav(f"dscan:{job_id}:menu"))

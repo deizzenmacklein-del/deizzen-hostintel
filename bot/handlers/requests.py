@@ -6,6 +6,7 @@ and username.  The user is told the truth about what happened.
 """
 import logging
 
+from bot.ui.emoji import get as _emoji_get
 from telegram import Update
 from telegram.ext import (
     CallbackQueryHandler,
@@ -189,9 +190,9 @@ async def show_my_requests(q, tg_id, page=1):
         lines.append(design.note("You have not submitted any requests yet."))
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data="request:mine:%d" % (page - 1)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="request:mine:%d" % (page - 1)))
     if page < pages:
-        nav.append(InlineKeyboardButton("➡️ Next", callback_data="request:mine:%d" % (page + 1)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="request:mine:%d" % (page + 1)))
     if nav:
         kb.append(nav)
     kb.append([InlineKeyboardButton("📝 Send Request", callback_data="request:send")])

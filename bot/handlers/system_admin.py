@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot.ui.emoji import get as _emoji_get
 from bot import app_info
 from bot.keyboards.admin_kb import feature_section_menu, submenu_kb
 from bot.operations import new_id
@@ -284,7 +285,7 @@ async def setting_prompt(q, key):
         design.note("Send the new value as your next message. Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), _settings_nav([[InlineKeyboardButton(
-        "❌ Cancel", callback_data="admin:sys:settings",
+        ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:sys:settings",
     )]]))
 
 
@@ -632,7 +633,7 @@ async def announcement_prompt(q):
         design.note("Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:notifications", [[
-        InlineKeyboardButton("❌ Cancel", callback_data="admin:sys:ann"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:sys:ann"),
     ]]))
 
 
@@ -863,9 +864,9 @@ async def delivery_history(q, tg_id, page=1):
             )])
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data="admin:sys:nd:%d" % (page - 1)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:sys:nd:%d" % (page - 1)))
     if page < pages:
-        nav.append(InlineKeyboardButton("➡️ Next", callback_data="admin:sys:nd:%d" % (page + 1)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:sys:nd:%d" % (page + 1)))
     if nav:
         kb.append(nav)
     kb.append([InlineKeyboardButton("↻ Refresh", callback_data="admin:sys:nd:%d" % page)])
@@ -1048,9 +1049,9 @@ async def audit_logs(q, tg_id, filter_key="all", page=1, query=None, range_key="
     ])
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data="admin:sys:audit:%s:%d:%s" % (filter_key, page - 1, range_key)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:sys:audit:%s:%d:%s" % (filter_key, page - 1, range_key)))
     if page < pages:
-        nav.append(InlineKeyboardButton("➡️ Next", callback_data="admin:sys:audit:%s:%d:%s" % (filter_key, page + 1, range_key)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:sys:audit:%s:%d:%s" % (filter_key, page + 1, range_key)))
     if nav:
         kb.append(nav)
     kb.append([
@@ -1227,7 +1228,7 @@ async def restore_confirm(q, tg_id, backup_id):
         [InlineKeyboardButton(
             "✅ Confirm Restore", callback_data="admin:sys:backups:restore:confirm:%s" % backup_id,
         )],
-        [InlineKeyboardButton("❌ Cancel", callback_data="admin:sys:backups")],
+        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:sys:backups")],
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sys:maintenance", kb))
 

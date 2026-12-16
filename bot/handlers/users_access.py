@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot.ui.emoji import get as _emoji_get
 from bot.keyboards.admin_kb import (
     back_to_features, back_to_admin_menu, feature_section_menu, submenu_kb,
 )
@@ -194,11 +195,11 @@ async def show_user_list(q, tg_id, status="PENDING", page=1, query=None,
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(
-            "⬅️ Prev", callback_data="admin:ua:list:%s:%d" % (status, page - 1),
+            ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:ua:list:%s:%d" % (status, page - 1),
         ))
     if page < pages:
         nav.append(InlineKeyboardButton(
-            "➡️ Next", callback_data="admin:ua:list:%s:%d" % (status, page + 1),
+            ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:ua:list:%s:%d" % (status, page + 1),
         ))
     if nav:
         keyboard.append(nav)
@@ -215,7 +216,7 @@ async def show_user_list(q, tg_id, status="PENDING", page=1, query=None,
     ])
     if active:
         keyboard.append([
-            InlineKeyboardButton("❌ Clear Selection", callback_data="admin:ua:clear"),
+            InlineKeyboardButton(("%s Clear Selection" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:ua:clear"),
             InlineKeyboardButton(
                 "✅ Approve Selected (%d)" % len(active),
                 callback_data="admin:ua:bulk:approve",
@@ -332,8 +333,8 @@ async def show_user_profile(q, tg_id, target_id, context=None):
     rows = []
     if state == "PENDING":
         rows.append([
-            InlineKeyboardButton("✅ Approve", callback_data="admin:ua:act:approve:%s" % target_id),
-            InlineKeyboardButton("❌ Reject", callback_data="admin:ua:act:reject:%s" % target_id),
+            InlineKeyboardButton(("%s Approve" % _emoji_get("status.approved", "✅")), callback_data="admin:ua:act:approve:%s" % target_id),
+            InlineKeyboardButton(("%s Reject" % _emoji_get("status.rejected", "❌")), callback_data="admin:ua:act:reject:%s" % target_id),
         ])
         rows.append([InlineKeyboardButton(
             "❌ Reject with Reason",
@@ -341,8 +342,8 @@ async def show_user_profile(q, tg_id, target_id, context=None):
         )])
     if state == "APPROVED":
         rows.append([
-            InlineKeyboardButton("⏸️ Suspend", callback_data="admin:ua:act:suspend_reason:%s" % target_id),
-            InlineKeyboardButton("🚫 Block", callback_data="admin:ua:act:block_reason:%s" % target_id),
+            InlineKeyboardButton(("%s Suspend" % _emoji_get("status.suspended", "⏸️")), callback_data="admin:ua:act:suspend_reason:%s" % target_id),
+            InlineKeyboardButton(("%s Block" % _emoji_get("status.blocked", "🚫")), callback_data="admin:ua:act:block_reason:%s" % target_id),
         ])
     if state == "REJECTED":
         rows.append([
@@ -376,7 +377,7 @@ async def show_search_prompt(q):
         design.note("Send /cancel to stop."),
     ]
     markup = submenu_kb("admin:sec:users", [[
-        InlineKeyboardButton("❌ Cancel", callback_data="admin:ua:pending"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:ua:pending"),
     ]])
     await _screen(q, "\n".join(lines), markup)
 
@@ -405,9 +406,9 @@ async def show_search_results(q, tg_id, query, page=1, context=None):
     if pages > 1:
         nav = []
         if page > 1:
-            nav.append(InlineKeyboardButton("⬅️ Prev", callback_data="admin:ua:searchpage:%d" % (page - 1)))
+            nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:ua:searchpage:%d" % (page - 1)))
         if page < pages:
-            nav.append(InlineKeyboardButton("➡️ Next", callback_data="admin:ua:searchpage:%d" % (page + 1)))
+            nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:ua:searchpage:%d" % (page + 1)))
         kb.append(nav)
     kb.append([
         InlineKeyboardButton("🔍 Search Again", callback_data="admin:ua:search"),
@@ -520,7 +521,7 @@ async def perform_individual(q, tg_id, action, target_id):
         msg if not ok else design.note("The account status was saved and the user was notified."),
     ]
     await _screen(q, "\n".join(lines), InlineKeyboardMarkup([
-        [InlineKeyboardButton("👤 View Profile", callback_data="admin:ua:user:%s" % target_id)],
+        [InlineKeyboardButton(("%s View Profile" % _emoji_get("user.account", "👤")), callback_data="admin:ua:user:%s" % target_id)],
         [InlineKeyboardButton("🕒 Pending Requests", callback_data="admin:ua:pending")],
         *[list(r) for r in back_to_features("admin:sec:users").inline_keyboard],
     ]))
@@ -578,7 +579,7 @@ async def select_all_matching(q, tg_id, status, context=None):
     await _screen(q, "\n".join(lines), InlineKeyboardMarkup([
         [InlineKeyboardButton("✅ Approve Selected", callback_data="admin:ua:bulk:approve")],
         [InlineKeyboardButton("❌ Reject Selected", callback_data="admin:ua:bulk:reject")],
-        [InlineKeyboardButton("❌ Clear Selection", callback_data="admin:ua:clear")],
+        [InlineKeyboardButton(("%s Clear Selection" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:ua:clear")],
         [InlineKeyboardButton("👥 View Records", callback_data="admin:ua:list:%s:1" % status)],
         *[list(r) for r in back_to_features("admin:sec:users").inline_keyboard],
     ]))
@@ -628,7 +629,7 @@ async def bulk_confirm(q, tg_id, decision, context=None):
             "✅ Confirm %s %d" % (ACTION_LABELS.get(decision, decision), len(eligible)),
             callback_data="admin:ua:bulk:confirm:%s" % decision,
         )],
-        [InlineKeyboardButton("❌ Cancel", callback_data="admin:ua:bulk:cancel")],
+        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:ua:bulk:cancel")],
     ]))
 
 
@@ -881,7 +882,7 @@ async def prompt_action(q, context, tg_id, action, target_id):
         design.note(spec[2]),
         design.note("Send /cancel to stop."),
     ]), InlineKeyboardMarkup([[InlineKeyboardButton(
-        "❌ Cancel", callback_data="admin:ua:user:%s" % target_id,
+        ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:ua:user:%s" % target_id,
     )]]))
 
 
@@ -905,7 +906,7 @@ async def prompt_admin_add(q, context, tg_id):
         design.note("Available permissions: " + ", ".join(ALL_PERMS)),
         design.note("Send /cancel to stop."),
     ]), InlineKeyboardMarkup([[InlineKeyboardButton(
-        "❌ Cancel", callback_data="admin:ua:admins",
+        ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:ua:admins",
     )]]))
 
 
@@ -935,7 +936,7 @@ async def prompt_admin_perms(q, context, tg_id, target_id):
         design.note("Available permissions: " + ", ".join(ALL_PERMS)),
         design.note("Send /cancel to stop."),
     ]), InlineKeyboardMarkup([[InlineKeyboardButton(
-        "❌ Cancel", callback_data="admin:ua:admins",
+        ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:ua:admins",
     )]]))
 
 
@@ -996,7 +997,7 @@ async def handle_text(update, context, text):
                 design.field("Reason", reason) if ok else design.warning(msg),
             ])), parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(
-                "👤 View Profile", callback_data="admin:ua:user:%s" % target,
+                ("%s View Profile" % _emoji_get("user.account", "👤")), callback_data="admin:ua:user:%s" % target,
             )]]),
         )
         return True
@@ -1024,7 +1025,7 @@ async def handle_text(update, context, text):
                 design.field("New expiry", until[:19]) if ok else design.warning(msg),
             ])), parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(
-                "👤 View Profile", callback_data="admin:ua:user:%s" % target,
+                ("%s View Profile" % _emoji_get("user.account", "👤")), callback_data="admin:ua:user:%s" % target,
             )]]),
         )
         return True

@@ -8,6 +8,7 @@ administrator approves it.
 import logging
 from datetime import datetime
 
+from bot.ui.emoji import get as _emoji_get
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
     CallbackQueryHandler,
@@ -75,7 +76,7 @@ def _user_nav(parent="user:usermenu"):
         return InlineKeyboardMarkup([
             back_row(),
             [
-                InlineKeyboardButton("↩️ Back to Submenu", callback_data=parent),
+                InlineKeyboardButton(("%s Back to Submenu" % _emoji_get("navigation.back_submenu", "↩️")), callback_data=parent),
                 InlineKeyboardButton(BACK_SECTION, callback_data="user:usermenu"),
             ],
             [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
@@ -128,11 +129,11 @@ async def show_user_invoices(q, tg_id, page=1, history=False):
         nav = []
         if page > 1:
             nav.append(InlineKeyboardButton(
-                "⬅️ Prev", callback_data="user:invoices:page:%d" % (page - 1),
+                ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="user:invoices:page:%d" % (page - 1),
             ))
         if page < pages:
             nav.append(InlineKeyboardButton(
-                "➡️ Next", callback_data="user:invoices:page:%d" % (page + 1),
+                ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="user:invoices:page:%d" % (page + 1),
             ))
         if nav:
             buttons.append(nav)
@@ -160,8 +161,8 @@ def _user_invoice_markup(invoice):
     )])
     rows.append(back_row())
     rows.append([
-        InlineKeyboardButton("↩️ Back to Submenu", callback_data="user:invoices"),
-        InlineKeyboardButton("↩️ Back to Section", callback_data="user:usermenu"),
+        InlineKeyboardButton(("%s Back to Submenu" % _emoji_get("navigation.back_submenu", "↩️")), callback_data="user:invoices"),
+        InlineKeyboardButton(("%s Back to Section" % _emoji_get("navigation.back_section", "↩️")), callback_data="user:usermenu"),
     ])
     rows.append([InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")])
     return InlineKeyboardMarkup(rows)
@@ -245,7 +246,7 @@ async def show_invoice_payinfo(q, invoice):
         )])
     rows.append([
         InlineKeyboardButton("🧾 View Invoice", callback_data="invoice:view:%s" % invoice.get("invoice_id")),
-        InlineKeyboardButton("↩️ Back to Submenu", callback_data="user:invoices"),
+        InlineKeyboardButton(("%s Back to Submenu" % _emoji_get("navigation.back_submenu", "↩️")), callback_data="user:invoices"),
     ])
     rows.append(back_row())
     rows.append([
@@ -282,7 +283,7 @@ async def show_invoice_payments(q, invoice):
             "🧾 View Invoice", callback_data="invoice:view:%s" % invoice.get("invoice_id"),
         )],
         [InlineKeyboardButton(
-            "↩️ Back to Submenu", callback_data="invoice:view:%s" % invoice.get("invoice_id"),
+            ("%s Back to Submenu" % _emoji_get("navigation.back_submenu", "↩️")), callback_data="invoice:view:%s" % invoice.get("invoice_id"),
         )],
         back_row(),
         [
@@ -363,11 +364,11 @@ async def show_admin_invoice_list(q, page=1):
         nav = []
         if page > 1:
             nav.append(InlineKeyboardButton(
-                "⬅️ Prev", callback_data="admin:inv:list:page:%d" % (page - 1),
+                ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:inv:list:page:%d" % (page - 1),
             ))
         if page < pages:
             nav.append(InlineKeyboardButton(
-                "➡️ Next", callback_data="admin:inv:list:page:%d" % (page + 1),
+                ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:inv:list:page:%d" % (page + 1),
             ))
         if nav:
             buttons.append(nav)
@@ -421,11 +422,11 @@ async def show_admin_customer_picker(q, page=1, per_page=10):
         nav = []
         if page > 1:
             nav.append(InlineKeyboardButton(
-                "⬅️ Prev", callback_data="admin:inv:new:page:%d" % (page - 1),
+                ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:inv:new:page:%d" % (page - 1),
             ))
         if page < pages:
             nav.append(InlineKeyboardButton(
-                "➡️ Next", callback_data="admin:inv:new:page:%d" % (page + 1),
+                ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:inv:new:page:%d" % (page + 1),
             ))
         if nav:
             buttons.append(nav)
@@ -512,7 +513,7 @@ async def show_admin_invoice_audit(q, invoice):
 
 def _cancel_markup(callback="admin:inv:cancelinput"):
     return InlineKeyboardMarkup([[
-        InlineKeyboardButton("❌ Cancel", callback_data=callback),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data=callback),
     ]])
 
 
@@ -918,7 +919,7 @@ async def _proof_entry(update, context):
         design.note("Send the amount you paid as your next message."),
         design.note("Send /cancel to stop."),
     ]), InlineKeyboardMarkup([[
-        InlineKeyboardButton("❌ Cancel", callback_data="invoice:proof:cancel"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="invoice:proof:cancel"),
     ]]))
     return WAIT_PROOF_AMOUNT
 
@@ -938,7 +939,7 @@ async def _receive_proof_amount(update, context):
             design.category("⚠️", "Invalid Amount"), "",
             design.warning(str(e) if str(e) else "Enter a valid amount."),
         ]), InlineKeyboardMarkup([[
-            InlineKeyboardButton("❌ Cancel", callback_data="invoice:proof:cancel"),
+            InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="invoice:proof:cancel"),
         ]]))
         return WAIT_PROOF_AMOUNT
     state["amount"] = amount
@@ -948,7 +949,7 @@ async def _receive_proof_amount(update, context):
         design.note("Send a transaction reference or note, or send a photo/document of the proof."),
         design.note("Send /skip to submit without evidence. Send /cancel to stop."),
     ]), InlineKeyboardMarkup([[
-        InlineKeyboardButton("❌ Cancel", callback_data="invoice:proof:cancel"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="invoice:proof:cancel"),
     ]]))
     return WAIT_PROOF_EVIDENCE
 
@@ -985,8 +986,8 @@ async def _finish_proof(update, context, reference=None, note=None,
             "🧾 View Invoice", callback_data="invoice:view:%s" % invoice.get("invoice_id"),
         )],
         [
-            InlineKeyboardButton("↩️ Back", callback_data="invoice:view:%s" % invoice.get("invoice_id")),
-            InlineKeyboardButton("↩️ Back to Submenu", callback_data="user:invoices"),
+            InlineKeyboardButton(("%s Back" % _emoji_get("navigation.back", "↩️")), callback_data="invoice:view:%s" % invoice.get("invoice_id")),
+            InlineKeyboardButton(("%s Back to Submenu" % _emoji_get("navigation.back_submenu", "↩️")), callback_data="user:invoices"),
         ],
         [
             InlineKeyboardButton(BACK_SECTION, callback_data="user:usermenu"),

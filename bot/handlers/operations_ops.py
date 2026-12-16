@@ -4,6 +4,7 @@ import logging
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot.ui.emoji import get as _emoji_get
 from bot.app_info import (
     database_info, git_info, runtime_info, service_health, system_metrics,
 )
@@ -400,9 +401,9 @@ async def show_scan_list(q, tg_id, view="all", page=1):
         lines.append(design.note("No scans match this view."))
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data="admin:ops:list:%s:%d" % (view, page - 1)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:ops:list:%s:%d" % (view, page - 1)))
     if page < pages:
-        nav.append(InlineKeyboardButton("➡️ Next", callback_data="admin:ops:list:%s:%d" % (view, page + 1)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:ops:list:%s:%d" % (view, page + 1)))
     if nav:
         kb.append(nav)
     kb.append([InlineKeyboardButton("↻ Refresh", callback_data="admin:ops:list:%s:%d" % (view, page))])
@@ -474,7 +475,7 @@ async def show_scan_detail(q, tg_id, job_id):
             InlineKeyboardButton("📗 Excel", callback_data="export:%s:xlsx" % row.get("job_id")),
         ])
     kb.append([
-        InlineKeyboardButton("🔄 Refresh", callback_data="admin:ops:detail:%s" % row.get("job_id")),
+        InlineKeyboardButton(("%s Refresh" % _emoji_get("navigation.refresh", "🔄")), callback_data="admin:ops:detail:%s" % row.get("job_id")),
         InlineKeyboardButton("📋 Scan List", callback_data="admin:ops:list:all:1"),
     ])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:scans", kb))

@@ -4,6 +4,7 @@ import logging
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
+from bot.ui.emoji import get as _emoji_get
 from bot import importing
 from bot.ui import design
 from bot.ui.formatting import render
@@ -207,11 +208,11 @@ async def show_import_history(q, tg_id, page=1):
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(
-            "⬅️ Prev", callback_data="import:history:%d" % (page - 1),
+            ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="import:history:%d" % (page - 1),
         ))
     if page < pages:
         nav.append(InlineKeyboardButton(
-            "➡️ Next", callback_data="import:history:%d" % (page + 1),
+            ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="import:history:%d" % (page + 1),
         ))
     if nav:
         markup_rows.append(nav)
@@ -320,11 +321,11 @@ async def handle_import_callback(q, context, tg_id, data):
             nav = []
             if page > 1:
                 nav.append(InlineKeyboardButton(
-                    "⬅️ Prev", callback_data="import:view:%s:%d" % (import_id, page - 1),
+                    ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="import:view:%s:%d" % (import_id, page - 1),
                 ))
             if page < pages:
                 nav.append(InlineKeyboardButton(
-                    "➡️ Next", callback_data="import:view:%s:%d" % (import_id, page + 1),
+                    ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="import:view:%s:%d" % (import_id, page + 1),
                 ))
             rows.append(nav)
         rows.extend(nav_rows(
@@ -449,7 +450,7 @@ async def _finish_import(update, context, tg_id, module_key, filename, raw):
                     preview.get("total_rows", 0), preview.get("accepted_rows", 0),
                 ), callback_data="import:confirm",
             )],
-            [InlineKeyboardButton("❌ Cancel", callback_data="import:menu")],
+            [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="import:menu")],
             nav_row("import:menu", include_back=True),
         ])
         await update.effective_message.reply_text(

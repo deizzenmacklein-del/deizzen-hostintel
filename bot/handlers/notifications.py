@@ -11,6 +11,7 @@ from bot.ui.notifications_view import centre_lines, category_lines, category_but
 from bot.ui.replies import denied
 from notifications import centre
 
+from bot.ui.emoji import get as _emoji_get
 logger = logging.getLogger(__name__)
 
 PER_PAGE = 8
@@ -85,7 +86,7 @@ async def _detail_markup(row):
         )])
     rows.append([
         InlineKeyboardButton("🔔 Notifications", callback_data="notif:MENU"),
-        InlineKeyboardButton("🏠 Main Dashboard", callback_data="user:menu"),
+        InlineKeyboardButton(("%s Main Dashboard" % _emoji_get("navigation.dashboard", "🏠")), callback_data="user:menu"),
     ])
     return InlineKeyboardMarkup(rows)
 
@@ -131,9 +132,9 @@ async def _list_text_and_kb(tg_id, category, page=1, unread_only=False):
     prefix = "notif:p:%s" % (category or "ALL")
     flag = "1" if unread_only else "0"
     if page > 1:
-        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data="%s:%d:%s" % (prefix, page - 1, flag)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="%s:%d:%s" % (prefix, page - 1, flag)))
     if page < pages:
-        nav.append(InlineKeyboardButton("➡️ Next", callback_data="%s:%d:%s" % (prefix, page + 1, flag)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="%s:%d:%s" % (prefix, page + 1, flag)))
     if nav:
         kb.append(nav)
     kb.append([
@@ -155,10 +156,10 @@ async def _list_text_and_kb(tg_id, category, page=1, unread_only=False):
         for i in range(0, len(rows_btn), 2):
             kb.append(rows_btn[i:i + 2])
     kb.append([
-        InlineKeyboardButton("↩️ Back", callback_data="nav:back"),
+        InlineKeyboardButton(("%s Back" % _emoji_get("navigation.back", "↩️")), callback_data="nav:back"),
         InlineKeyboardButton("👤 Back to Section", callback_data="user:usermenu"),
     ])
-    kb.append([InlineKeyboardButton("🏠 Back to Main Dashboard", callback_data="user:menu")])
+    kb.append([InlineKeyboardButton(("%s Back to Main Dashboard" % _emoji_get("navigation.dashboard", "🏠")), callback_data="user:menu")])
     return "\n".join(lines), InlineKeyboardMarkup(kb)
 
 

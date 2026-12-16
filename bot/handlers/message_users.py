@@ -6,6 +6,7 @@ import uuid
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot.ui.emoji import get as _emoji_get
 from bot.handlers.admin_messages import (
     deliver_text, delivery_history, record_delivery, search_users, update_delivery,
 )
@@ -188,9 +189,9 @@ async def picker(q, tg_id, page=1):
         lines.append(design.note("No registered users."))
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data="admin:msg:one:%d" % (page - 1)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:msg:one:%d" % (page - 1)))
     if page < pages:
-        nav.append(InlineKeyboardButton("➡️ Next", callback_data="admin:msg:one:%d" % (page + 1)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:msg:one:%d" % (page + 1)))
     if nav:
         kb.append(nav)
     kb.append([InlineKeyboardButton("🔍 Search Users", callback_data="admin:msg:search")])
@@ -247,7 +248,7 @@ async def select_search_prompt(q):
         design.note("Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), msg_nav([[InlineKeyboardButton(
-        "❌ Cancel", callback_data="admin:msg:selected",
+        ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:msg:selected",
     )]]))
 
 
@@ -311,7 +312,7 @@ async def confirmation_screen(q, tg_id, scope, ids, excluded, reasons, label):
             "✉️ Compose Message (%d recipients)" % len(ids),
             callback_data="admin:msg:bcast:%s" % scope,
         )])
-    kb.append([InlineKeyboardButton("❌ Cancel", callback_data="admin:message")])
+    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:message")])
     await _screen(q, "\n".join(lines), msg_nav(kb))
 
 
@@ -462,7 +463,7 @@ async def broadcast_prompt(q, context, tg_id, scope):
             InlineKeyboardButton("📎 Attach Photo", callback_data="admin:msg:bcast_media:photo"),
             InlineKeyboardButton("📎 Attach Document", callback_data="admin:msg:bcast_media:document"),
         ],
-        [InlineKeyboardButton("❌ Cancel", callback_data="admin:message")],
+        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:message")],
     ]))
 
 
@@ -558,7 +559,7 @@ async def preview_broadcast(q, context, tg_id, text):
         InlineKeyboardButton("📎 Attach Document", callback_data="admin:msg:bcast_media:document"),
     ])
     kb.append([InlineKeyboardButton("✏️ Edit Message", callback_data="admin:msg:bcast:%s" % scope)])
-    kb.append([InlineKeyboardButton("❌ Cancel", callback_data="admin:message")])
+    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:message")])
     await _screen(q, "\n".join(lines), msg_nav(kb))
 
 
@@ -617,7 +618,7 @@ async def preview_broadcast_media(update, context, tg_id):
         InlineKeyboardButton("📎 Replace Photo", callback_data="admin:msg:bcast_media:photo"),
         InlineKeyboardButton("📎 Replace Document", callback_data="admin:msg:bcast_media:document"),
     ])
-    kb.append([InlineKeyboardButton("❌ Cancel", callback_data="admin:message")])
+    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:message")])
     await message.reply_text(
         render("\n".join(lines)), parse_mode="HTML",
         reply_markup=msg_nav(kb, "admin:message"),
@@ -932,7 +933,7 @@ async def template_add_prompt(q):
         design.note("Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), msg_nav([[InlineKeyboardButton(
-        "❌ Cancel", callback_data="admin:msg:templates",
+        ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:msg:templates",
     )]]))
 
 
@@ -1007,7 +1008,7 @@ async def template_use(q, context, tg_id, template_id):
             callback_data="admin:msg:bcast_send",
         )])
     kb.append([InlineKeyboardButton("✏️ Edit Message", callback_data="admin:msg:bcast:all")])
-    kb.append([InlineKeyboardButton("❌ Cancel", callback_data="admin:msg:templates")])
+    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:msg:templates")])
     await _screen(q, "\n".join(lines), msg_nav(kb, "admin:message"))
 
 
@@ -1064,7 +1065,7 @@ async def report_picker(q, tg_id, page=1):
         )])
     if not accessible:
         lines.append(design.note("No stored reports are available for broadcast."))
-    kb.append([InlineKeyboardButton("❌ Cancel", callback_data="admin:message")])
+    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:message")])
     await _screen(q, "\n".join(lines), msg_nav(kb))
 
 
@@ -1153,7 +1154,7 @@ async def report_scope_menu(q, context, tg_id, note=None):
         )])
     kb.append([
         InlineKeyboardButton("↩️ Change Report", callback_data="admin:msg:report"),
-        InlineKeyboardButton("❌ Cancel", callback_data="admin:message"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:message"),
     ])
     await _screen(q, "\n".join(lines), msg_nav(kb))
 
@@ -1246,7 +1247,7 @@ async def preview_broadcast_report(q, context, tg_id, scope):
             design.note("Send /cancel to stop."),
         ]
         await _screen(q, "\n".join(lines), msg_nav([[InlineKeyboardButton(
-            "❌ Cancel", callback_data="admin:msg:report_scope_menu",
+            ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:msg:report_scope_menu",
         )]]))
         return
     ids, excluded, reasons, label = await _report_scope_recipients(scope, tg_id)
@@ -1287,7 +1288,7 @@ async def preview_broadcast_report(q, context, tg_id, scope):
         )])
     kb.append([
         InlineKeyboardButton("↩️ Change Scope", callback_data="admin:msg:report_scope_menu"),
-        InlineKeyboardButton("❌ Cancel", callback_data="admin:message"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:message"),
     ])
     await _screen(q, "\n".join(lines), msg_nav(kb))
 

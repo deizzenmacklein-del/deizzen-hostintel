@@ -9,6 +9,7 @@ import logging
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot.ui.emoji import get as _emoji_get
 from bot.keyboards.admin_kb import (
     feature_section_menu, submenu_kb, back_to_admin_menu,
 )
@@ -262,11 +263,11 @@ async def show_view(q, tg_id, view="all", page=1, context=None, query=None,
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(
-            "⬅️ Prev", callback_data="admin:src:view:%s:%d" % (view, page - 1),
+            ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:src:view:%s:%d" % (view, page - 1),
         ))
     if page < pages:
         nav.append(InlineKeyboardButton(
-            "➡️ Next", callback_data="admin:src:view:%s:%d" % (view, page + 1),
+            ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:src:view:%s:%d" % (view, page + 1),
         ))
     if nav:
         kb.append(nav)
@@ -533,7 +534,7 @@ async def search_prompt(q):
         design.note("Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:sources", [[
-        InlineKeyboardButton("❌ Cancel", callback_data="admin:src:home"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:src:home"),
     ]]))
 
 

@@ -7,6 +7,7 @@ recorded with the real administrator, recipient and Telegram result.
 import logging
 import uuid
 
+from bot.ui.emoji import get as _emoji_get
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
     CallbackQueryHandler,
@@ -331,11 +332,11 @@ async def show_admin_message_home(q, tg_id, page=1):
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(
-            "⬅️ Prev", callback_data="admin:message:page:%d" % (page - 1),
+            ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:message:page:%d" % (page - 1),
         ))
     if page < pages:
         nav.append(InlineKeyboardButton(
-            "➡️ Next", callback_data="admin:message:page:%d" % (page + 1),
+            ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:message:page:%d" % (page + 1),
         ))
     if nav:
         buttons.append(nav)
@@ -479,7 +480,7 @@ async def show_admin_search_prompt(q):
     await replace_screen(
         q, render("\n".join(lines)),
         markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("❌ Cancel", callback_data="admin:msg:cancel")],
+            [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:msg:cancel")],
             *nav_rows(
                 "admin:message", BACK_SUBMENU, include_back=True,
                 dashboard="admin:menu", section_callback="admin:menu",
@@ -566,11 +567,11 @@ async def show_admin_delivery_history(q, page=1, status=None):
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(
-            "⬅️ Prev", callback_data="admin:msg:history:page:%d" % (page - 1),
+            ("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:msg:history:page:%d" % (page - 1),
         ))
     if page < pages:
         nav.append(InlineKeyboardButton(
-            "➡️ Next", callback_data="admin:msg:history:page:%d" % (page + 1),
+            ("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:msg:history:page:%d" % (page + 1),
         ))
     if nav:
         buttons.append(nav)
@@ -684,7 +685,7 @@ async def _adjust_batch_counts(broadcast_id, success):
     }, "broadcast_id=?", (broadcast_id,))
 
 
-def _target_prompt_markup(target_id, label="❌ Cancel"):
+def _target_prompt_markup(target_id, label=("%s Cancel" % _emoji_get("navigation.cancel", "❌"))):
     return InlineKeyboardMarkup([[
         InlineKeyboardButton(label, callback_data="admin:msg:cancel"),
     ]])
@@ -974,7 +975,7 @@ async def _entry_broadcast_media(update, context):
                 design.note("Send /cancel to stop."),
             ])), parse_mode="HTML",
             reply_markup=_Markup([[InlineKeyboardButton(
-                "❌ Cancel", callback_data="admin:msg:cancel",
+                ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:msg:cancel",
             )]]),
         )
         return WAIT_DOCUMENT

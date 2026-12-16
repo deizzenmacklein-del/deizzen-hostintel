@@ -9,6 +9,7 @@ from bot.ui.formatting import render
 from security.audit import log_audit
 from security.auth import PERM_SYSTEM_SETTINGS, has_permission, is_primary_owner
 
+from bot.ui.emoji import get as _emoji_get
 logger = logging.getLogger(__name__)
 
 
@@ -104,9 +105,9 @@ async def list_mappings(q, tg_id, page=1, query=None, category=None, status=None
         lines.append(design.note("No emoji mapping matches this view."))
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data="admin:sys:emoji:list:%d" % (page - 1)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:sys:emoji:list:%d" % (page - 1)))
     if page < pages:
-        nav.append(InlineKeyboardButton("➡️ Next", callback_data="admin:sys:emoji:list:%d" % (page + 1)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:sys:emoji:list:%d" % (page + 1)))
     if nav:
         kb.append(nav)
     kb.append([
@@ -150,7 +151,7 @@ async def search_prompt(q):
         design.note("Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), _nav([[InlineKeyboardButton(
-        "❌ Cancel", callback_data="admin:sys:config:emoji",
+        ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:sys:config:emoji",
     )]]))
 
 
@@ -164,7 +165,7 @@ async def show_add_prompt(q):
         design.note("Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), _nav([[InlineKeyboardButton(
-        "❌ Cancel", callback_data="admin:sys:config:emoji",
+        ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:sys:config:emoji",
     )]]))
 
 
@@ -324,7 +325,7 @@ async def edit_prompt(q, key, field):
         design.field("Mapping", key),
         design.note("Send the new %s as your next message." % labels[field].lower()),
         design.note("Send /cancel to stop."),
-    ]), _nav([[InlineKeyboardButton("❌ Cancel", callback_data="admin:sys:emoji:view:%s" % key)]]))
+    ]), _nav([[InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:sys:emoji:view:%s" % key)]]))
 
 
 async def handle_text(update, context, text):

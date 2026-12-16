@@ -13,6 +13,7 @@ from PIL import Image
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
+from bot.ui.emoji import get as _emoji_get
 from bot.middleware.auth_middleware import rate_limit_check
 from bot.handlers.scan_ref import new_scan_ref
 from database.db import get_db, now_iso
@@ -597,7 +598,7 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
             InlineKeyboardButton(
                 "❌ Cancel Image Scan", callback_data="image:cancel:%s" % scan.get("image_scan_id"),
             ),
-        ], _nav("image:open:%s" % scan.get("image_scan_id"), label="↩️ Back to Submenu")]))
+        ], _nav("image:open:%s" % scan.get("image_scan_id"), label=("%s Back to Submenu" % _emoji_get("navigation.back_submenu", "↩️")))]))
         return
     requested = list(targets or [])
     targets = requested[:BATCH_HOST_LIMIT]
@@ -711,7 +712,7 @@ async def _discover_roots(q, context, tg_id, scan, roots):
             InlineKeyboardButton(
                 "❌ Cancel Image Scan", callback_data="image:cancel:%s" % scan.get("image_scan_id"),
             ),
-        ], _nav("image:open:%s" % scan.get("image_scan_id"), label="↩️ Back to Submenu")]))
+        ], _nav("image:open:%s" % scan.get("image_scan_id"), label=("%s Back to Submenu" % _emoji_get("navigation.back_submenu", "↩️")))]))
         return
     requested = list(roots or [])
     roots = requested[:BATCH_DISCOVERY_LIMIT]
@@ -1205,7 +1206,7 @@ async def handle_image_callback(q, context, tg_id, data):
         await _report(
             q, view.summary_report(scan),
             markup=InlineKeyboardMarkup(nav_rows(
-                "image:open:%s" % scan_id, parent_label="↩️ Back to Submenu",
+                "image:open:%s" % scan_id, parent_label=("%s Back to Submenu" % _emoji_get("navigation.back_submenu", "↩️")),
                 include_back=True, section_callback="user:image",
             )),
         )

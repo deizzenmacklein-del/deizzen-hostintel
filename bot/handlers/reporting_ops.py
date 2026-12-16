@@ -18,6 +18,7 @@ from database.db import get_db, now_iso
 from security.audit import log_audit
 from security.auth import PERM_REPORTS, has_permission, is_admin, is_primary_owner
 
+from bot.ui.emoji import get as _emoji_get
 logger = logging.getLogger(__name__)
 
 RANGES = {"all": ("All time", None), "today": ("Today", 1),
@@ -420,9 +421,9 @@ async def report_archive(q, tg_id, page=1):
         lines.append(design.note("No archived reports yet."))
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data="admin:rep:archive:%d" % (page - 1)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:rep:archive:%d" % (page - 1)))
     if page < pages:
-        nav.append(InlineKeyboardButton("➡️ Next", callback_data="admin:rep:archive:%d" % (page + 1)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:rep:archive:%d" % (page + 1)))
     if nav:
         kb.append(nav)
     kb.append([InlineKeyboardButton("📄 Generate Report", callback_data="admin:rep:generate")])
@@ -463,7 +464,7 @@ async def _wizard_type_screen(q, tg_id, state, note=None):
         kb.append([InlineKeyboardButton(
             info["label"], callback_data="admin:rep:wizard:type:%s" % key,
         )])
-    kb.append([InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:home:all")])
+    kb.append([InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:home:all")])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
 
@@ -516,8 +517,8 @@ async def _wizard_scope_screen(q, tg_id, state, note=None):
         lines.append(design.bullet(label))
         kb.append([InlineKeyboardButton(label[:60], callback_data="admin:rep:wizard:scope:%d" % index)])
     kb.append([
-        InlineKeyboardButton("↩️ Back", callback_data="admin:rep:wizard:back:type"),
-        InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:wizard:cancel"),
+        InlineKeyboardButton(("%s Back" % _emoji_get("navigation.back", "↩️")), callback_data="admin:rep:wizard:back:type"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:wizard:cancel"),
     ])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
@@ -553,8 +554,8 @@ async def _wizard_sections_screen(q, tg_id, state, note=None):
         InlineKeyboardButton("➡️ Continue to Layout", callback_data="admin:rep:wizard:sections_done"),
     ])
     kb.append([
-        InlineKeyboardButton("↩️ Back", callback_data="admin:rep:wizard:back:scope"),
-        InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:wizard:cancel"),
+        InlineKeyboardButton(("%s Back" % _emoji_get("navigation.back", "↩️")), callback_data="admin:rep:wizard:back:scope"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:wizard:cancel"),
     ])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
@@ -576,8 +577,8 @@ async def _wizard_layout_screen(q, tg_id, state):
     kb = [
         [InlineKeyboardButton("▫️ Compact", callback_data="admin:rep:wizard:layout:compact"),
          InlineKeyboardButton("🔹 Detailed", callback_data="admin:rep:wizard:layout:detailed")],
-        [InlineKeyboardButton("↩️ Back", callback_data="admin:rep:wizard:back:sections")],
-        [InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:wizard:cancel")],
+        [InlineKeyboardButton(("%s Back" % _emoji_get("navigation.back", "↩️")), callback_data="admin:rep:wizard:back:sections")],
+        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:wizard:cancel")],
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
@@ -598,8 +599,8 @@ async def _wizard_format_screen(q, tg_id, state):
          InlineKeyboardButton("📝 TXT", callback_data="admin:rep:wizard:format:txt")],
         [InlineKeyboardButton("📊 CSV", callback_data="admin:rep:wizard:format:csv"),
          InlineKeyboardButton("📗 XLSX", callback_data="admin:rep:wizard:format:xlsx")],
-        [InlineKeyboardButton("↩️ Back", callback_data="admin:rep:wizard:back:layout")],
-        [InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:wizard:cancel")],
+        [InlineKeyboardButton(("%s Back" % _emoji_get("navigation.back", "↩️")), callback_data="admin:rep:wizard:back:layout")],
+        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:wizard:cancel")],
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
@@ -623,7 +624,7 @@ async def _wizard_preview_screen(q, tg_id, state, note=None):
         ]
         await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [
             [InlineKeyboardButton("↩️ Choose Scope", callback_data="admin:rep:wizard:back:scope")],
-            [InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:wizard:cancel")],
+            [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:wizard:cancel")],
         ]))
         return None
     template = prepared["template"]
@@ -662,7 +663,7 @@ async def _wizard_preview_screen(q, tg_id, state, note=None):
     lines += ["", design.note("No final file has been generated yet. Confirm to generate and receive it.")]
     kb = [
         [InlineKeyboardButton("✅ Generate Report", callback_data="admin:rep:wizard:confirm")],
-        [InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:wizard:cancel")],
+        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:wizard:cancel")],
         [InlineKeyboardButton("↩️ Change Sections", callback_data="admin:rep:wizard:back:sections"),
          InlineKeyboardButton("↩️ Change Format", callback_data="admin:rep:wizard:back:format")],
     ]
@@ -948,9 +949,9 @@ async def evidence_gallery(q, tg_id, page=1, query=None, category=None):
         lines.append(design.note("No image evidence records found."))
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data="admin:rep:evidence:%d" % (page - 1)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:rep:evidence:%d" % (page - 1)))
     if page < pages:
-        nav.append(InlineKeyboardButton("➡️ Next", callback_data="admin:rep:evidence:%d" % (page + 1)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:rep:evidence:%d" % (page + 1)))
     if nav:
         kb.append(nav)
     kb.append([
@@ -1178,9 +1179,9 @@ async def show_exports(q, tg_id, page=1):
         )))
     kb = []
     if page > 1:
-        kb.append([InlineKeyboardButton("⬅️ Prev", callback_data="admin:rep:exports:%d" % (page - 1))])
+        kb.append([InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:rep:exports:%d" % (page - 1))])
     if page < pages:
-        kb.append([InlineKeyboardButton("➡️ Next", callback_data="admin:rep:exports:%d" % (page + 1))])
+        kb.append([InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:rep:exports:%d" % (page + 1))])
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", kb))
 
 
@@ -1239,7 +1240,7 @@ async def schedule_add_prompt(q):
         design.note("Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [[
-        InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:schedules"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:schedules"),
     ]]))
 
 
@@ -1394,7 +1395,7 @@ async def edit_schedule_prompt(q, tg_id, schedule_id):
         design.note("Format: name | report_type | scope | recipients | frequency | format | timezone | time | sections | layout"),
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [[
-        InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:schedules"),
+        InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:schedules"),
     ]]))
 
 
@@ -1481,7 +1482,7 @@ async def schedule_delete_confirm(q, tg_id, schedule_id):
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [
         [InlineKeyboardButton("🗑️ Confirm Delete", callback_data="admin:rep:schedule:delete_confirm:%s" % schedule_id)],
-        [InlineKeyboardButton("❌ Cancel", callback_data="admin:rep:schedules")],
+        [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:rep:schedules")],
     ]))
 
 

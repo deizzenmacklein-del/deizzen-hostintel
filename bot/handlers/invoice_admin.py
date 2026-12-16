@@ -5,6 +5,7 @@ import logging
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot.ui.emoji import get as _emoji_get
 from billing import invoices as inv
 from bot.handlers.invoice_ops import (
     _amt, status_glyph, status_label, show_invoice_view,
@@ -227,9 +228,9 @@ async def status_list(q, tg_id, key, page=1):
         lines.append(design.note("No invoices in this status."))
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data="admin:invx:status:%s:%d" % (key, page - 1)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:invx:status:%s:%d" % (key, page - 1)))
     if page < pages:
-        nav.append(InlineKeyboardButton("➡️ Next", callback_data="admin:invx:status:%s:%d" % (key, page + 1)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:invx:status:%s:%d" % (key, page + 1)))
     if nav:
         kb.append(nav)
     kb.append([InlineKeyboardButton("🧾 Invoice Management", callback_data="admin:invoices")])
@@ -278,9 +279,9 @@ async def payment_records(q, tg_id, page=1):
         )])
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data="admin:invx:payments:%d" % (page - 1)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:invx:payments:%d" % (page - 1)))
     if page < pages:
-        nav.append(InlineKeyboardButton("➡️ Next", callback_data="admin:invx:payments:%d" % (page + 1)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:invx:payments:%d" % (page + 1)))
     if nav:
         kb.append(nav)
     kb.append([InlineKeyboardButton("🧾 Invoice Management", callback_data="admin:invoices")])
@@ -325,9 +326,9 @@ async def invoice_history(q, tg_id, page=1):
         )])
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data="admin:invx:history:%d" % (page - 1)))
+        nav.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", "⬅️")), callback_data="admin:invx:history:%d" % (page - 1)))
     if page < pages:
-        nav.append(InlineKeyboardButton("➡️ Next", callback_data="admin:invx:history:%d" % (page + 1)))
+        nav.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", "➡️")), callback_data="admin:invx:history:%d" % (page + 1)))
     if nav:
         kb.append(nav)
     kb.append([InlineKeyboardButton("🧾 Invoice Management", callback_data="admin:invoices")])
@@ -363,7 +364,7 @@ async def edit_prompt(q, context, tg_id, invoice_id):
         design.note("Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), _nav([[InlineKeyboardButton(
-        "❌ Cancel", callback_data="admin:inv:view:%s" % invoice_id,
+        ("%s Cancel" % _emoji_get("navigation.cancel", "❌")), callback_data="admin:inv:view:%s" % invoice_id,
     )]]))
 
 
