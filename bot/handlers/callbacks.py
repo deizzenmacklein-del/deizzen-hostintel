@@ -36,6 +36,12 @@ category_line = design.category
 
 TAG_RE = re.compile(r"<[^>]+>")
 JOB_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+# Administrator prompts that expect the next plain-text message.  Any button
+# press leaves that prompt, so stale input modes must not catch later scans.
+ADMIN_TEXT_PROMPT_KEYS = (
+    "admin_ua_mode", "admin_src_mode", "admin_emoji_mode", "admin_sys_mode",
+    "admin_rep_mode", "admin_msg_mode", "admin_inv_edit",
+)
 ALLOWED_SCAN_SECTIONS = {
     "menu", "full", "rescan", "dns", "dnssec", "ip", "tech", "http", "tls",
     "security", "ports", "cdn", "perf", "related", "hotspot", "redirect",
@@ -486,6 +492,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     data = _apply_navigation(data, nav_state)
     if context is not None and getattr(context, "user_data", None) is not None:
         state = context.user_data
+        for key in ADMIN_TEXT_PROMPT_KEYS:
+            state.pop(key, None)
         if not str(data or "").startswith(("user:", "admin:", "import:", "dscan:", "scanview:", "image:", "invoice:", "notif:")):
             pass
         if data != "user:discovery" and not str(data or "").startswith("dscan:"):

@@ -24,28 +24,43 @@ async def text_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not text:
         return
 
+    from bot.handlers.callbacks import ADMIN_TEXT_PROMPT_KEYS
+
+    def _clear_admin_prompts():
+        for key in ADMIN_TEXT_PROMPT_KEYS:
+            context.user_data.pop(key, None)
+
     if context.user_data.get("ws_mode"):
         context.user_data.pop("ws_mode", None)
+        _clear_admin_prompts()
         from bot.handlers.ws_ops import ws_run
         await ws_run(update, context, text)
         return
 
-    # Administrator feature text prompts (search, edit, announcements).
-    for module_name, func_name in (
-        ("bot.handlers.users_access", "handle_text"),
-        ("bot.handlers.source_registry", "handle_text"),
-        ("bot.handlers.emoji_ops", "handle_text"),
-        ("bot.handlers.system_admin", "handle_text"),
-        ("bot.handlers.reporting_ops", "handle_text"),
-        ("bot.handlers.message_users", "handle_text"),
-        ("bot.handlers.invoice_admin", "handle_text"),
-    ):
-        try:
-            mod = __import__(module_name, fromlist=[func_name])
-            if await getattr(mod, func_name)(update, context, text):
-                return
-        except Exception as e:
-            logger.debug("text prompt handler %s skipped: %s", module_name, e)
+    # An armed user workflow takes priority over any stale administrator text
+    # prompt.  The next message is a scan target, not an admin input field.
+    user_prompt = any(context.user_data.get(key) for key in (
+        "scan_mode", "discovery_mode", "image_mode", "import_mode",
+    ))
+    if user_prompt:
+        _clear_admin_prompts()
+    else:
+        # Administrator feature text prompts (search, edit, announcements).
+        for module_name, func_name in (
+            ("bot.handlers.users_access", "handle_text"),
+            ("bot.handlers.source_registry", "handle_text"),
+            ("bot.handlers.emoji_ops", "handle_text"),
+            ("bot.handlers.system_admin", "handle_text"),
+            ("bot.handlers.reporting_ops", "handle_text"),
+            ("bot.handlers.message_users", "handle_text"),
+            ("bot.handlers.invoice_admin", "handle_text"),
+        ):
+            try:
+                mod = __import__(module_name, fromlist=[func_name])
+                if await getattr(mod, func_name)(update, context, text):
+                    return
+            except Exception as e:
+                logger.debug("text prompt handler %s skipped: %s", module_name, e)
 
     if context.user_data.get("import_mode"):
         from bot.handlers.import_ops import import_text_handler

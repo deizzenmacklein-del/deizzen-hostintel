@@ -6,7 +6,7 @@ import uuid
 from telegram import Update
 from telegram.ext import ContextTypes
 from bot.middleware.auth_middleware import check_user_access, rate_limit_check
-from security.auth import is_admin, has_permission
+from security.auth import check_scan_access, is_admin, has_permission
 from security.lockdown import is_lockdown_active
 from database.db import get_db, now_iso, gen_id
 from scanner.host_scanner.host_scanner import scan_host, format_host_report
@@ -62,7 +62,7 @@ async def scan_targets(update, context, targets):
     if await is_lockdown_active() and not await is_admin(tg_id):
         await denied(update, "System is in emergency lockdown.", title="Emergency Lockdown")
         return
-    allowed, reason = await check_user_access(tg_id)
+    allowed, reason = await check_scan_access(tg_id)
     if not allowed:
         await denied(update, f"Access not allowed: {reason}")
         return

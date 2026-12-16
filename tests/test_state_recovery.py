@@ -346,3 +346,106 @@ async def test_discovery_overview_error_stops_before_candidates(monkeypatch):
     row = await db.fetchone("SELECT * FROM scan_jobs ORDER BY id DESC LIMIT 1")
     assert row["scan_type"] == "DISCOVERY"
     assert row["status"] == "FAILED"
+
+
+async def test_stale_admin_prompt_does_not_block_host_scan(monkeypatch):
+    from bot.handlers import callbacks, text_router
+
+    context = FakeContext()
+    context.user_data["admin_ua_mode"] = "add_admin"
+    update = FakeCallbackUpdate("scan:auto", 1001)
+    await callbacks.callback_router(update, context)
+    assert "admin_ua_mode" not in context.user_data
+    assert context.user_data.get("scan_mode") == "auto"
+
+    scanned = []
+
+    async def fake_scan_targets(update, context, targets):
+        scanned.append(targets)
+
+    monkeypatch.setattr(text_router, "scan_targets", fake_scan_targets)
+
+    class TextUpdate:
+        def __init__(self):
+            self.effective_user = FakeUser(1001)
+            self.message = FakeMessage()
+            self.message.text = "example.com"
+
+    text_update = TextUpdate()
+    await text_router.text_router(text_update, context)
+    assert scanned == [["example.com"]]
+    assert not any(
+        "telegram_id | permissions" in _visible(text)
+        for text, _markup in text_update.message.replies
+    )
+
+    # Even if both modes exist, an armed scan mode wins over a stale admin prompt.
+    context.user_data.update({"admin_ua_mode": "add_admin", "scan_mode": "auto"})
+    text_update = TextUpdate()
+    await text_router.text_router(text_update, context)
+    assert scanned[-1] == ["example.com"]
+    assert "admin_ua_mode" not in context.user_data
+
+
+async def test_start_clears_stale_admin_prompt():
+    from bot.handlers import start as start_module
+
+    context = FakeContext()
+    context.user_data.update({
+        "admin_ua_mode": "add_admin", "admin_sys_mode": "announcement",
+        "admin_msg_mode": "broadcast",
+    })
+
+    class StartUpdate:
+        def __init__(self):
+            self.effective_user = FakeUser(1001)
+            self.message = FakeMessage()
+            self.effective_chat = None
+
+    start_module._last_welcome.pop(1001, None)
+    try:
+        await start_module.start_command(StartUpdate(), context)
+    finally:
+        start_module._last_welcome.pop(1001, None)
+    assert "admin_ua_mode" not in context.user_data
+    assert "admin_sys_mode" not in context.user_data
+    assert "admin_msg_mode" not in context.user_data
+
+
+async def test_active_admin_without_user_row_can_run_host_scan(monkeypatch):
+    from bot.handlers import commands
+
+    db = await get_db()
+    admin_id = 9501
+    await db.execute("DELETE FROM users WHERE telegram_id=?", (admin_id,))
+    await db.execute("DELETE FROM administrators WHERE telegram_id=?", (admin_id,))
+    await db.execute(
+        "INSERT INTO administrators (telegram_id, is_primary_owner, permissions, active, appointed_at) "
+        "VALUES (?,?,?,?,?)",
+        (admin_id, 0, "scan_management", 1, "2026-01-01T00:00:00+00:00"),
+    )
+    scanned = []
+
+    async def fake_single(update, context, target, mode, cats):
+        scanned.append(target)
+        return {"status": "COMPLETED", "job_id": "SCAN-admin"}
+
+    monkeypatch.setattr(commands, "run_single_scan", fake_single)
+
+    class ScanUpdate:
+        def __init__(self):
+            self.effective_user = FakeUser(admin_id)
+            self.message = FakeMessage()
+            self.effective_message = self.message
+
+    try:
+        update = ScanUpdate()
+        await commands.scan_targets(update, FakeContext(), ["example.com"])
+        assert scanned == ["example.com"]
+        assert not any(
+            "access not allowed" in _visible(text).lower()
+            for text, _markup in update.message.replies
+        )
+    finally:
+        await db.execute("DELETE FROM administrators WHERE telegram_id=?", (admin_id,))
+        await db.execute("DELETE FROM users WHERE telegram_id=?", (admin_id,))

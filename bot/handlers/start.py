@@ -242,10 +242,11 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # A fresh /start cancels any half-armed input screen, so a later ordinary
     # message is not treated as a scan or discovery target.
     if context is not None and getattr(context, "user_data", None) is not None:
+        from bot.handlers.callbacks import ADMIN_TEXT_PROMPT_KEYS
         for key in (
             "scan_mode", "scan_cats", "discovery_mode", "image_mode",
             "import_mode",
-        ):
+        ) + ADMIN_TEXT_PROMPT_KEYS:
             context.user_data.pop(key, None)
     await ensure_primary_owner_record()
     await ensure_backup_owner_record()
