@@ -79,30 +79,85 @@ async def scan_targets(update, context, targets):
 
 async def run_bulk_scan(update, context, targets, mode, cats):
     tg_id = update.effective_user.id
+    from bot.operations import (
+        create_bulk_operation, update_bulk_item, refresh_bulk_operation,
+    )
+    bulk_id = await create_bulk_operation(tg_id, targets, scan_type="HOST_SCAN")
     await update.message.reply_text(
         render("\n".join([
             design.category("📦", "Bulk Scan"), "",
+            design.field("Bulk reference", bulk_id),
             design.field("Targets", len(targets)),
-            design.note("Each target is scanned in turn."),
+            design.note("Each target gets an independent scan reference and result."),
         ])),
         parse_mode="HTML",
     )
-    for index, target in enumerate(targets):
-        result = await run_single_scan(update, context, target, mode, cats)
-        # Cancelling the running scan stops the batch: starting the next
-        # target after a cancel would scan a host the user just stopped.
-        if isinstance(result, dict) and str(result.get("status") or "").upper() == "CANCELLED":
-            remaining = len(targets) - index - 1
+    for index, target in enumerate(targets, start=1):
+        job_id = _job_id()
+        await update_bulk_item(bulk_id, index, scan_id=job_id, status="RUNNING")
+        try:
+            import inspect
+            _params = inspect.signature(run_single_scan).parameters.values()
+            _accepts_job = (
+                "job_id" in {p.name for p in _params}
+                or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in _params)
+            )
+        except (TypeError, ValueError):
+            _accepts_job = False
+        if _accepts_job:
+            result = await run_single_scan(
+                update, context, target, mode, cats, job_id=job_id,
+            )
+        else:
+            result = await run_single_scan(update, context, target, mode, cats)
+        status = str((result or {}).get("status") or "FAILED").upper() if isinstance(result, dict) else "FAILED"
+        if status in ("COMPLETED", "SUCCESS"):
+            item_status = "COMPLETED"
+        elif status in ("CANCELLED", "CANCELED"):
+            item_status = "CANCELLED"
+        elif status in ("PARTIAL",):
+            item_status = "COMPLETED"
+        else:
+            item_status = "FAILED"
+        await update_bulk_item(
+            bulk_id, index, scan_id=job_id, status=item_status,
+            error=(str((result or {}).get("error") or "") if isinstance(result, dict) else None) or None,
+        )
+        # Cancelling the running scan stops the batch: remaining queued items
+        # are marked cancelled so the parent never claims full completion.
+        if item_status == "CANCELLED":
+            remaining = len(targets) - index
+            for pending_index in range(index + 1, len(targets) + 1):
+                await update_bulk_item(
+                    bulk_id, pending_index, status="CANCELLED",
+                    error="Bulk batch stopped after user cancellation.",
+                )
+            bulk = await refresh_bulk_operation(bulk_id)
             if remaining:
                 await update.message.reply_text(
                     render("\n".join([
                         design.category(design.GLYPH["cancel"], "Bulk Scan Stopped"), "",
+                        design.field("Bulk reference", bulk_id),
                         design.field("Targets not scanned", remaining),
+                        design.field("Completed", (bulk or {}).get("completed", 0)),
+                        design.field("Cancelled", (bulk or {}).get("cancelled", 0)),
                         design.note("The cancelled scan stopped the whole batch."),
                     ])),
                     parse_mode="HTML", reply_markup=back_to_user_menu(),
                 )
             break
+    bulk = await refresh_bulk_operation(bulk_id)
+    await update.message.reply_text(
+        render("\n".join([
+            design.category("📦", "Bulk Scan Summary"), "",
+            design.field("Bulk reference", bulk_id),
+            design.field("Status", (bulk or {}).get("status")),
+            design.field("Completed", (bulk or {}).get("completed", 0)),
+            design.field("Failed", (bulk or {}).get("failed", 0)),
+            design.field("Cancelled", (bulk or {}).get("cancelled", 0)),
+        ])),
+        parse_mode="HTML", reply_markup=back_to_user_menu(),
+    )
 
 
 # The command modules; imported so every existing import path keeps working.

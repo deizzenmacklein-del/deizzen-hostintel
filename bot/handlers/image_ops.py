@@ -219,6 +219,14 @@ async def _fail_screen(message, scan_id, filename, reason):
         scan_id, status="FAILED", finished_at=now_iso(),
         error=str(reason)[:500],
     )
+    try:
+        from bot import evidence as evidence_store
+        await evidence_store.update_for_image_scan(
+            scan_id, processing_status="FAILED", caption=str(reason)[:300],
+            metadata={"error": str(reason)[:300], "filename": filename},
+        )
+    except Exception:
+        pass
     await _notify_image(scan_id, "FAILED", filename=filename)
     try:
         await message.edit_text(
@@ -240,6 +248,26 @@ async def process_image_upload(update, context, tg_id, raw, filename, mime_type)
     """Validate, OCR and store one uploaded image, then show its targets."""
     message = update.effective_message
     scan_id = await store.create_scan(tg_id, filename, mime_type, len(raw))
+    # Store the original image as evidence when it fits the evidence storage
+    # limit.  The stored file is private and referenced by evidence ID.
+    try:
+        from bot import evidence as evidence_store
+        await evidence_store.save_evidence(
+            tg_id, raw, filename, mime_type, image_scan_id=scan_id,
+            scan_reference=scan_id, target=filename, category="IMAGE",
+            processing_status="PROCESSING",
+        )
+    except Exception as e:
+        logger.debug("image evidence storage skipped: %s", e)
+        try:
+            from bot import evidence as evidence_store
+            await evidence_store.record_metadata_only(
+                tg_id, scan_id, filename=filename, mime_type=mime_type,
+                size_bytes=len(raw), target=filename, processing_status="PROCESSING",
+                metadata={"storage_note": str(e)[:200]},
+            )
+        except Exception:
+            pass
     try:
         progress = await message.reply_text(
             render(view.processing_text(scan_id, filename, 5, "validating the image")),
@@ -303,6 +331,20 @@ async def process_image_upload(update, context, tg_id, raw, filename, mime_type)
             scan_id, status=status, extracted_text=extracted_text,
             finished_at=now_iso(), selected_method="EXTRACTION",
         )
+        try:
+            from bot import evidence as evidence_store
+            top_target = targets[0].get("normalized") if targets else filename
+            await evidence_store.update_for_image_scan(
+                scan_id, target=top_target, processing_status=status,
+                metadata={
+                    "extracted_text_length": len(extracted_text),
+                    "targets": metadata,
+                    "filename": filename,
+                },
+                caption="Extracted %d targets from %s" % (len(targets), filename),
+            )
+        except Exception as e:
+            logger.debug("image evidence metadata update skipped: %s", e)
         await _notify_image(scan_id, status, tg_id=tg_id, filename=filename)
         scan = await store.load_scan(scan_id, tg_id)
         if not await _stage(progress, scan_id, 92, "preparing the target screen", filename):

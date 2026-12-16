@@ -20,13 +20,228 @@ from bot.keyboards.user_kb import back_to_user_menu
 from bot.ui import design
 from bot.ui.formatting import render
 from config.settings import Config
-from database.db import get_db
+from database.db import get_db, now_iso
 from notifications.centre import notify_user_request
 
 logger = logging.getLogger(__name__)
 
 ASKING = 1
 MAX_REQUEST = 3500
+
+REQUEST_CATEGORIES = [
+    "GENERAL", "ACCESS", "SCANNING", "REPORT", "INVOICE", "PAYMENT",
+    "TECHNICAL", "SECURITY", "ACCOUNT", "OTHER",
+]
+
+
+def _new_request_id():
+    import uuid
+    return "REQ-" + uuid.uuid4().hex[:10]
+
+
+async def _add_history(request_id, action, actor_id=None, detail=None):
+    db = await get_db()
+    await db.insert("user_request_history", {
+        "request_id": request_id, "action": action, "actor_telegram_id": actor_id,
+        "detail": (str(detail)[:1000] if detail else None), "created_at": now_iso(),
+    })
+
+
+async def create_request(user_id, category, subject, description, reference=None):
+    """Store one user request and its initial history entry."""
+    db = await get_db()
+    category = str(category or "GENERAL").strip().upper()[:40] or "GENERAL"
+    subject = str(subject or "").strip()[:160]
+    description = str(description or "").strip()[:MAX_REQUEST]
+    if not subject:
+        subject = description[:80] or "User request"
+    if not description:
+        raise ValueError("A request description is required.")
+    request_id = _new_request_id()
+    now = now_iso()
+    await db.insert("user_requests", {
+        "request_id": request_id, "user_telegram_id": user_id,
+        "category": category, "subject": subject, "description": description,
+        "reference": (str(reference)[:120] if reference else None),
+        "status": "PENDING", "created_at": now, "updated_at": now,
+    })
+    await _add_history(request_id, "submitted", user_id, "Request submitted by user.")
+    return await get_request(request_id)
+
+
+async def get_request(request_id, user_id=None):
+    db = await get_db()
+    if user_id is not None:
+        return await db.fetchone(
+            "SELECT * FROM user_requests WHERE request_id=? AND user_telegram_id=?",
+            (request_id, user_id),
+        )
+    return await db.fetchone("SELECT * FROM user_requests WHERE request_id=?", (request_id,))
+
+
+async def list_user_requests(user_id, page=1, per_page=6):
+    db = await get_db()
+    try:
+        page = max(1, int(page))
+    except (TypeError, ValueError):
+        page = 1
+    total = int((await db.fetchone(
+        "SELECT COUNT(*) c FROM user_requests WHERE user_telegram_id=?", (user_id,),
+    ) or {}).get("c") or 0)
+    pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, pages)
+    rows = await db.fetchall(
+        "SELECT * FROM user_requests WHERE user_telegram_id=? ORDER BY id DESC LIMIT ? OFFSET ?",
+        (user_id, per_page, (page - 1) * per_page),
+    )
+    return rows, page, pages, total
+
+
+async def list_all_requests(status=None, page=1, per_page=8):
+    db = await get_db()
+    try:
+        page = max(1, int(page))
+    except (TypeError, ValueError):
+        page = 1
+    where = ""
+    params = []
+    if status:
+        where = " WHERE status=?"
+        params.append(str(status).upper())
+    total = int((await db.fetchone(
+        "SELECT COUNT(*) c FROM user_requests" + where, tuple(params),
+    ) or {}).get("c") or 0)
+    pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, pages)
+    rows = await db.fetchall(
+        "SELECT * FROM user_requests" + where + " ORDER BY id DESC LIMIT ? OFFSET ?",
+        tuple(params) + (per_page, (page - 1) * per_page),
+    )
+    return rows, page, pages, total
+
+
+async def respond_request(request_id, actor_id, response, status="RESOLVED"):
+    """Store an administrator response and optional status change."""
+    db = await get_db()
+    request = await get_request(request_id)
+    if not request:
+        raise ValueError("Request not found.")
+    status = str(status or "RESOLVED").upper()
+    if status not in ("PENDING", "RESOLVED", "UNRESOLVED"):
+        status = "RESOLVED"
+    now = now_iso()
+    data = {
+        "response": str(response or "").strip()[:3000] or request.get("response"),
+        "status": status, "assigned_to": actor_id, "updated_at": now,
+    }
+    if status in ("RESOLVED", "UNRESOLVED"):
+        data["resolved_at"] = now if status == "RESOLVED" else request.get("resolved_at")
+    await db.update("user_requests", data, "request_id=?", (request_id,))
+    await _add_history(
+        request_id, "admin_response", actor_id,
+        "%s: %s" % (status, str(response or "")[:500]),
+    )
+    try:
+        from notifications.centre import USER_REQUESTS, add
+        await add(
+            request["user_telegram_id"], USER_REQUESTS, "request_answered",
+            subject="Request %s %s" % (request_id, status.title()),
+            detail=str(response or "")[:240],
+            dedupe_key="request_answered:%s:%s" % (request_id, now),
+        )
+    except Exception:
+        logger.debug("request response notification skipped")
+    from security.audit import log_audit
+    await log_audit(actor_id, "user_request_responded", "request", request_id,
+                    "%s · %s" % (status, str(response or "")[:200]))
+    return await get_request(request_id)
+
+
+async def request_history(request_id):
+    db = await get_db()
+    return await db.fetchall(
+        "SELECT * FROM user_request_history WHERE request_id=? ORDER BY id", (request_id,),
+    )
+
+
+async def show_my_requests(q, tg_id, page=1):
+    rows, page, pages, total = await list_user_requests(tg_id, page)
+    lines = [
+        design.category("📝", "My Requests"), "",
+        design.field("Requests", "%d · page %d/%d" % (total, page, pages)),
+        design.note("Only your own requests are shown."),
+        "",
+    ]
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    kb = []
+    for row in rows:
+        glyph, _ = design.status_word(row.get("status"))
+        lines.append(design.bullet("%s %s · %s · %s · %s" % (
+            glyph, row.get("request_id"), row.get("category"), row.get("status"),
+            str(row.get("created_at") or "")[:16],
+        )))
+        lines.append(design.note("  %s" % row.get("subject")))
+        kb.append([InlineKeyboardButton(
+            "%s %s · %s" % (glyph, row.get("request_id"), str(row.get("subject"))[:26]),
+            callback_data="request:view:%s" % row.get("request_id"),
+        )])
+    if not rows:
+        lines.append(design.note("You have not submitted any requests yet."))
+    nav = []
+    if page > 1:
+        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data="request:mine:%d" % (page - 1)))
+    if page < pages:
+        nav.append(InlineKeyboardButton("➡️ Next", callback_data="request:mine:%d" % (page + 1)))
+    if nav:
+        kb.append(nav)
+    kb.append([InlineKeyboardButton("📝 Send Request", callback_data="request:send")])
+    from bot.handlers.callbacks import replace_screen
+    await replace_screen(
+        q, render("\n".join(lines)),
+        markup=InlineKeyboardMarkup(kb + list(back_to_user_menu().inline_keyboard)),
+    )
+
+
+async def show_request_detail(q, tg_id, request_id):
+    row = await get_request(request_id, tg_id)
+    from bot.handlers.callbacks import replace_screen
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    if not row:
+        await replace_screen(
+            q, render("\n".join([
+                design.category(design.GLYPH["denied"], "Request Not Available"), "",
+                design.warning("That request does not belong to this account."),
+            ])), markup=back_to_user_menu(),
+        )
+        return
+    history = await request_history(request_id)
+    lines = [
+        design.category("📝", "Request Detail"), "",
+        design.field("Request ID", row.get("request_id")),
+        design.field("Category", row.get("category")),
+        design.field("Subject", row.get("subject")),
+        design.field("Status", row.get("status")),
+        design.field("Submitted", str(row.get("created_at") or "")[:19]),
+        design.field("Reference", row.get("reference") or "-"),
+        design.field("Assigned administrator", row.get("assigned_to") or "-"),
+        design.field("Resolution date", str(row.get("resolved_at") or "-")[:19]),
+        "",
+        design.category("📄", "Description"),
+        str(row.get("description") or ""),
+    ]
+    if row.get("response"):
+        lines += ["", design.category("💬", "Administrator Response"), str(row.get("response"))]
+    if history:
+        lines += ["", design.category("🕒", "History")]
+        for item in history:
+            lines.append(design.bullet("%s · %s · %s" % (
+                str(item.get("created_at") or "")[:19], item.get("action"),
+                item.get("detail") or "",
+            )))
+    await replace_screen(q, render("\n".join(lines)), markup=InlineKeyboardMarkup([
+        [InlineKeyboardButton("⬅️ My Requests", callback_data="request:mine:1")],
+        *list(back_to_user_menu().inline_keyboard),
+    ]))
 
 
 def configured_contact_username():
@@ -94,12 +309,20 @@ async def start_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lines = [
         design.category("📝", "Send a Request"),
         "",
-        design.note("Type your message. It goes to the administrator as you write it."),
+        design.field("Categories", ", ".join(REQUEST_CATEGORIES)),
+        design.note("Type your category and message, for example:"),
+        design.note("SCANNING | Please check example.com report"),
+        design.note("Or type your message only; it is stored as GENERAL."),
+        design.note("Your request is stored with a Request ID and sent to the administrator."),
         design.note("Send /cancel to stop without sending."),
     ]
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
     await q.message.reply_text(
         render("\n".join(lines)), parse_mode="HTML",
-        reply_markup=back_to_user_menu(),
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("📝 My Requests", callback_data="request:mine:1")],
+            *list(back_to_user_menu().inline_keyboard),
+        ]),
     )
     return ASKING
 
@@ -110,16 +333,34 @@ async def receive_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not text:
         await update.message.reply_text("📝 Please type your request as one message.")
         return ASKING
+    category = "GENERAL"
+    subject = text[:80]
+    description = text
+    if "|" in text:
+        first, rest = text.split("|", 1)
+        candidate = first.strip().upper()
+        if candidate in REQUEST_CATEGORIES and rest.strip():
+            category = candidate
+            description = rest.strip()
+            subject = description[:80]
+    request_row = None
+    try:
+        request_row = await create_request(user.id, category, subject, description)
+    except Exception as e:
+        logger.error("request persistence failed: %s", e)
+    request_id = (request_row or {}).get("request_id")
     contact = await resolve_admin_contact()
     sent = False
     if contact["telegram_id"]:
         reply_to = ("@" + contact["username"]) if contact["username"] else f"ID {contact['telegram_id']}"
         body = (
             "📝 New user request\n"
+            + (f"🗂️ Request ID: {request_id}\n" if request_id else "")
+            + f"📂 Category: {category}\n"
             f"🆔 Telegram ID: {user.id}\n"
             f"👤 Username: @{user.username or '-'}\n"
             f"📩 Reply to: {reply_to}\n\n"
-            f"{text}"
+            f"{description}"
         )
         try:
             await context.bot.send_message(chat_id=contact["telegram_id"], text=body)
@@ -128,14 +369,31 @@ async def receive_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
             logger.error("request delivery failed: %s", e)
     if sent:
         title, mark, note = "Request Sent", "✅", "The administrator has your message."
+        if request_id:
+            try:
+                await _add_history(request_id, "sent_to_admin", user.id, "Delivered to administrator.")
+            except Exception:
+                pass
         try:
             await notify_user_request(user.id, "Request sent", text[:80])
         except Exception:
             logger.error("request notification failed")
     else:
         title, mark, note = "Request Not Sent", "⚠️", "The message did not reach the administrator. Try again later."
+        if request_id:
+            try:
+                await _add_history(request_id, "delivery_failed", user.id, "Administrator delivery failed.")
+            except Exception:
+                pass
+    detail_lines = [design.category(mark, title), ""]
+    if request_id:
+        detail_lines.append(design.field("Request ID", request_id))
+        detail_lines.append(design.field("Category", category))
+        detail_lines.append(design.field("Status", "PENDING"))
+        detail_lines.append("")
+    detail_lines.append(design.note(note))
     await update.message.reply_text(
-        render("\n".join([design.category(mark, title), "", design.note(note)])),
+        render("\n".join(detail_lines)),
         parse_mode="HTML", reply_markup=back_to_user_menu(),
     )
     return ConversationHandler.END

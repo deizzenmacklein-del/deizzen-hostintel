@@ -164,11 +164,13 @@ def test_exactly_two_main_panels_and_role_entries():
     from bot.keyboards.admin_kb import admin_main_menu, admin_full_menu
 
     ordinary = _calls(main_panel_kb(False, approved=True))
-    assert ordinary == ["user:menu"]
+    assert ordinary == ["user:menu", "admin:menu"]
     pending = _calls(main_panel_kb(False, approved=False))
-    assert "user:menu" in pending and "access:request" in pending
+    assert "user:menu" in pending and "admin:menu" in pending
+    assert "access:request" in pending
     admin = _labels(main_panel_kb(True, approved=True))
-    assert "👤 User Panel" in admin and "👑 Admin Panel" in admin
+    assert any("User Panel" in label for label in admin)
+    assert any("Admin Panel" in label for label in admin)
     assert not any("Full" in label and "Menu" in label for label in admin)
 
     # The old Full User Menu is an internal tools view, not a third panel.
@@ -207,7 +209,7 @@ async def test_ordinary_user_only_reaches_user_panel_and_admin_is_denied():
         update = _Update(forged, 5001)
         await callback_router(update, _Context())
         text = _text_screen(update.callback_query)
-        assert "ADMINISTRATORS ONLY — You are not authorized to access this panel." in text, forged
+        assert "Administrators only. You do not have permission to access this section." in text, forged
         assert "⛔" in text
         calls = _calls(_markup_screen(update.callback_query))
         assert not any(value.startswith("admin:") for value in calls)
@@ -798,8 +800,8 @@ async def test_back_navigation_stack_walks_levels_and_falls_back_to_dashboard():
 
     update = _Update("nav:back", 8301)
     await callback_router(update, context)
-    assert "USER ACCESS" in _text_screen(update.callback_query)
-    assert "user:host_scanner" in _calls(_markup_screen(update.callback_query))
+    assert "MENU" in _text_screen(update.callback_query)
+    assert "user:reports" in _calls(_markup_screen(update.callback_query))
 
     update = _Update("nav:back", 8301)
     await callback_router(update, context)

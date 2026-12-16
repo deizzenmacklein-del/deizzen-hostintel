@@ -29,10 +29,9 @@ ADMIN_RULE = "▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬"
 NOTE_PREFIX = "·· "
 INDENT = "  "
 
-# One emoji per idea, used in the same way everywhere.  The names match the
-# information they mark, not the screen they appear on, so a host is always
-# ``🌐`` and a certificate is always ``🔐`` in every submenu and export.
-GLYPH = {
+# Static fallback marks.  Actual lookups go through the dynamic GLYPH mapping
+# below, which resolves the centralized emoji registry and falls back here.
+_LEGACY_GLYPH = {
     "host": "🌐",
     "target": "🌐",
     "domain": "🔎",
@@ -98,6 +97,50 @@ GLYPH = {
     "done": "✅",
     "denied": "⛔",
 }
+
+
+class _GlyphMap:
+    """Dynamic view of the centralized emoji registry with safe fallbacks."""
+
+    def _value(self, key):
+        try:
+            from bot.ui import emoji as registry
+            mapped = registry.key_for_glyph(key)
+            if mapped:
+                value = registry.get(mapped, _LEGACY_GLYPH.get(key, "📌"))
+                if value:
+                    return value
+        except Exception:
+            pass
+        return _LEGACY_GLYPH.get(key, "📌")
+
+    def __getitem__(self, key):
+        return self._value(key)
+
+    def get(self, key, default=None):
+        value = self._value(key) if key in _LEGACY_GLYPH else None
+        return value if value is not None else default
+
+    def __iter__(self):
+        return iter(_LEGACY_GLYPH)
+
+    def __len__(self):
+        return len(_LEGACY_GLYPH)
+
+    def __contains__(self, key):
+        return key in _LEGACY_GLYPH
+
+    def keys(self):
+        return _LEGACY_GLYPH.keys()
+
+    def values(self):
+        return [self._value(k) for k in _LEGACY_GLYPH]
+
+    def items(self):
+        return [(k, self._value(k)) for k in _LEGACY_GLYPH]
+
+
+GLYPH = _GlyphMap()
 
 # Evidence vocabulary.  A missing check is never presented as a negative
 # result.
@@ -185,6 +228,14 @@ def category(emoji, title):
     key = str(title or "").strip().upper()
     mark = str(emoji).strip() if emoji else ""
     known = TITLE_GLYPH.get(key)
+    if known:
+        try:
+            from bot.ui import emoji as registry
+            slug = "admin.reporting" if key == "REPORTS AND ANALYTICS" else None
+            if slug:
+                known = registry.get(slug, known)
+        except Exception:
+            pass
     if known and mark in PLACEHOLDER_MARKS:
         mark = known
     elif mark in PLACEHOLDER_MARKS:
@@ -247,11 +298,11 @@ def confidence(level):
 def status_word(value):
     """Map an overall status to a glyph and a word."""
     key = str(value or "").strip().upper()
-    if key in ("SUCCESS", "COMPLETED", "OK", "OPERATIONAL", "APPROVED", "ACTIVE"):
+    if key in ("SUCCESS", "COMPLETED", "OK", "OPERATIONAL", "APPROVED", "ACTIVE", "VERIFIED", "PAID", "DELIVERED", "RESOLVED"):
         return GLYPH["ok"], key
-    if key in ("PARTIAL", "PARTIALLY COMPLETED", "PENDING", "UNKNOWN"):
+    if key in ("PARTIAL", "PARTIALLY COMPLETED", "PARTIALLY PAID", "PENDING", "QUEUED", "UNKNOWN", "UNVERIFIED", "UNPAID", "OPEN", "PENDING_REVIEW"):
         return GLYPH["partial"], key
-    if key in ("CANCELLED", "CANCELED", "BLOCKED", "REVOKED", "DOWN", "FAILED", "ERROR", "INTERRUPTED"):
+    if key in ("CANCELLED", "CANCELED", "BLOCKED", "REVOKED", "SUSPENDED", "REJECTED", "DOWN", "FAILED", "ERROR", "INTERRUPTED", "OVERDUE", "UNRESOLVED"):
         return GLYPH["bad"], key
     return GLYPH["unknown"], key or UNKNOWN
 

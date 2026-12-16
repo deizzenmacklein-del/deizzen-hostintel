@@ -205,8 +205,12 @@ async def create_draft(customer_telegram_id, created_by, items, currency="USD",
     currency_code = str(currency or "").strip().upper()
     if not currency_code or not currency_code.isalpha() or not (3 <= len(currency_code) <= 6):
         raise InvoiceError("Currency must be a short alphabetic code, such as USD.")
-    issue = _parse_date(issue_date, "Issue date")
-    due = _parse_date(due_date, "Due date")
+    issue = _parse_date(issue_date, "Issue date") if issue_date else _today().isoformat()
+    if due_date:
+        due = _parse_date(due_date, "Due date")
+    else:
+        from datetime import date as _date, timedelta as _td
+        due = (_date.fromisoformat(issue) + _td(days=7)).isoformat()
     if due < issue:
         raise InvoiceError("Due date cannot be before the issue date.")
     totals = calculate_totals(
@@ -552,11 +556,99 @@ async def review_payment_proof(payment_id, actor_id, approve, note=None):
     return await load_invoice(invoice_id)
 
 
+async def update_draft(invoice_id, actor_id, items=None, currency=None,
+                       issue_date=None, due_date=None, discount_type=None,
+                       discount_value=None, tax_rate=None, notes=None,
+                       payment_instructions=None):
+    """Edit a draft invoice in place.  Issued invoices are never rewritten."""
+    db = await get_db()
+    invoice = await db.fetchone(
+        "SELECT * FROM invoices WHERE invoice_id=?", (invoice_id,),
+    )
+    if not invoice:
+        raise InvoiceError("Invoice not found.")
+    if str(invoice.get("status") or "").upper() != DRAFT:
+        raise InvoiceError("Only a draft invoice can be edited. Issued invoices keep their financial history.")
+    current_items = await db.fetchall(
+        "SELECT description, quantity, unit_price FROM invoice_items WHERE invoice_id=? ORDER BY line_number",
+        (invoice_id,),
+    )
+    use_items = items if items is not None else current_items
+    currency_code = str(currency if currency is not None else invoice.get("currency") or "").strip().upper()
+    if not currency_code or not currency_code.isalpha() or not (3 <= len(currency_code) <= 6):
+        raise InvoiceError("Currency must be a short alphabetic code, such as USD.")
+    issue = _parse_date(issue_date if issue_date is not None else invoice.get("issue_date"), "Issue date")
+    due = _parse_date(due_date if due_date is not None else invoice.get("due_date"), "Due date")
+    if due < issue:
+        raise InvoiceError("Due date cannot be before the issue date.")
+    dtype = invoice.get("discount_type") if discount_type is None else discount_type
+    dvalue = invoice.get("discount_value") if discount_value is None else discount_value
+    tax = invoice.get("tax_rate") if tax_rate is None else tax_rate
+    totals = calculate_totals(
+        use_items, discount_type=dtype, discount_value=dvalue,
+        tax_rate=tax, amount_paid=0,
+    )
+    old_total = invoice.get("total")
+    now = now_iso()
+    instructions = invoice.get("payment_instructions") if payment_instructions is None else (str(payment_instructions)[:1000] or None)
+    await db.conn.execute("BEGIN")
+    try:
+        await db.conn.execute(
+            "UPDATE invoices SET currency=?, issue_date=?, due_date=?, subtotal=?, "
+            "discount_type=?, discount_value=?, discount_amount=?, tax_rate=?, "
+            "tax_amount=?, total=?, balance=?, notes=?, payment_instructions=?, updated_at=? "
+            "WHERE invoice_id=? AND status=?",
+            (
+                currency_code, issue, due, totals["subtotal"], totals["discount_type"],
+                totals["discount_value"], totals["discount_amount"], totals["tax_rate"],
+                totals["tax_amount"], totals["total"], totals["total"],
+                (str(notes)[:1000] if notes is not None else invoice.get("notes")), instructions,
+                now, invoice_id, DRAFT,
+            ),
+        )
+        await db.conn.execute("DELETE FROM invoice_items WHERE invoice_id=?", (invoice_id,))
+        await db.conn.executemany(
+            "INSERT INTO invoice_items (invoice_id, line_number, description, "
+            "quantity, unit_price, line_total) VALUES (?,?,?,?,?,?)",
+            [
+                (invoice_id, row["line_number"], row["description"], row["quantity"],
+                 row["unit_price"], row["line_total"])
+                for row in totals["items"]
+            ],
+        )
+        await db.conn.execute(
+            "INSERT INTO invoice_events (invoice_id, event_type, actor_telegram_id, detail, created_at) "
+            "VALUES (?,?,?,?,?)",
+            (invoice_id, "draft_updated", actor_id,
+             "Draft updated · previous total %s · new total %s" % (old_total, totals["total"]), now),
+        )
+        await db.conn.commit()
+    except Exception:
+        try:
+            await db.conn.rollback()
+        except Exception:
+            pass
+        raise
+    from security.audit import log_audit
+    await log_audit(actor_id, "invoice_draft_updated", "invoice", invoice_id,
+                    "total %s -> %s" % (old_total, totals["total"]),
+                    previous_value=str(old_total), new_value=str(totals["total"]))
+    return await load_invoice(invoice_id)
+
+
 async def _hydrate(row):
     if not row:
         return None
     db = await get_db()
     invoice = dict(row)
+    if not invoice.get("payment_instructions"):
+        try:
+            setting = await db.fetchone(
+                "SELECT value FROM system_settings WHERE key='payment_instructions'"
+            )
+            invoice["payment_instructions"] = (setting or {}).get("value")
+        except Exception:
+            pass
     invoice["status"] = derive_status(
         invoice.get("status"), invoice.get("amount_paid", 0),
         invoice.get("total", 0), invoice.get("balance", 0),
@@ -744,9 +836,10 @@ def invoice_text(invoice):
                 )
             )
     if invoice.get("status") != CANCELLED:
+        lines += ["", "💳 Payment information"]
+        if invoice.get("payment_instructions"):
+            lines.append(str(invoice.get("payment_instructions")))
         lines += [
-            "",
-            "💳 Payment information",
             "Use the invoice number as the payment reference.",
             "No payment credentials are shown unless the administrator configures them.",
         ]

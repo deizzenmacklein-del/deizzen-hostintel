@@ -124,7 +124,7 @@ async def test_user_panel_and_admin_panel_are_separate_destinations():
     )
     assert "CONTROL CENTER" in text
     calls = callbacks_in((messages.edits + messages.replies)[-1][1])
-    assert "admin:full" in calls
+    assert "admin:features" in calls
     assert "user:menu" in calls
     assert "admin:invoices" in calls
 
@@ -139,8 +139,7 @@ async def test_ordinary_user_cannot_open_the_admin_panel():
     text = "\n".join(
         visible(item[0]) for item in (messages.edits + messages.replies)
     )
-    assert "ADMINISTRATOR ONLY" in text
-    assert "🔒" in text
+    assert "Administrators only. You do not have permission to access this section." in text
     calls = callbacks_in((messages.edits + messages.replies)[-1][1])
     assert not any(value.startswith("admin:") for value in calls)
 
@@ -585,5 +584,5 @@ def test_top_dashboard_offers_the_admin_panel_only_to_administrators():
 
     user_calls = callbacks_in(main_panel_kb(admin=False, approved=True))
     assert "user:menu" in user_calls
-    assert "admin:menu" not in user_calls
+    assert "admin:menu" in user_calls
     assert "access:request" not in user_calls

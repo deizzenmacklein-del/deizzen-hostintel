@@ -25,6 +25,24 @@ async def post_init(app):
     db = await get_db()
     await ensure_primary_owner_record()
     await ensure_backup_owner_record()
+    # Load the central emoji registry and its safe defaults.
+    try:
+        from bot.ui import emoji as emoji_registry
+        await emoji_registry.ensure_defaults()
+        await emoji_registry.load_cache()
+    except Exception as e:
+        logger.warning("emoji registry initialization skipped: %s", e)
+    try:
+        from bot.handlers.system_admin import ensure_notification_defaults, ensure_retention_defaults, ensure_providers
+        from bot.handlers.reporting_ops import ensure_template
+        from bot.handlers.message_users import ensure_templates
+        await ensure_notification_defaults()
+        await ensure_retention_defaults()
+        await ensure_providers()
+        await ensure_template()
+        await ensure_templates()
+    except Exception as e:
+        logger.warning("admin defaults initialization skipped: %s", e)
     from workers.scheduler import start_scheduler
     await start_scheduler(bot=app.bot)
     logger.info("Database initialized. Primary owner: %s", Config.PRIMARY_OWNER_ID)

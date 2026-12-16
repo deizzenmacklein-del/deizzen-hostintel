@@ -44,11 +44,44 @@ class Database:
             "ALTER TABLE registry_entries ADD COLUMN submitted_at TEXT",
             "ALTER TABLE admin_messages ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE admin_messages ADD COLUMN document_file_id TEXT",
+            "ALTER TABLE administrators ADD COLUMN role TEXT",
+            "ALTER TABLE registry_entries ADD COLUMN source_ref TEXT",
+            "ALTER TABLE registry_entries ADD COLUMN target_type TEXT",
+            "ALTER TABLE registry_entries ADD COLUMN origin TEXT",
+            "ALTER TABLE registry_entries ADD COLUMN verification_status TEXT DEFAULT 'UNVERIFIED'",
+            "ALTER TABLE registry_entries ADD COLUMN updated_at TEXT",
+            "ALTER TABLE notifications ADD COLUMN ref_type TEXT",
+            "ALTER TABLE notifications ADD COLUMN ref_id TEXT",
+            "ALTER TABLE admin_messages ADD COLUMN broadcast_id TEXT",
+            "ALTER TABLE admin_messages ADD COLUMN message_type TEXT DEFAULT 'TEXT'",
+            "ALTER TABLE admin_messages ADD COLUMN subject TEXT",
+            "ALTER TABLE backups ADD COLUMN backup_type TEXT DEFAULT 'MANUAL'",
+            "ALTER TABLE backups ADD COLUMN status TEXT DEFAULT 'COMPLETED'",
+            "ALTER TABLE backups ADD COLUMN reference TEXT",
+            "ALTER TABLE provider_config ADD COLUMN last_success TEXT",
+            "ALTER TABLE provider_config ADD COLUMN last_failure TEXT",
+            "ALTER TABLE provider_config ADD COLUMN last_error TEXT",
+            "ALTER TABLE provider_config ADD COLUMN last_latency_ms INTEGER",
+            "ALTER TABLE audit_logs ADD COLUMN previous_value TEXT",
+            "ALTER TABLE audit_logs ADD COLUMN new_value TEXT",
+            "ALTER TABLE audit_logs ADD COLUMN result TEXT",
+            "ALTER TABLE invoices ADD COLUMN payment_instructions TEXT",
         ):
             try:
                 await self.conn.execute(stmt)
             except Exception:
                 pass
+        # Record the additive Phase 1 schema version once.
+        try:
+            cur = await self.conn.execute("SELECT COUNT(*) FROM schema_migrations WHERE version=1")
+            row = await cur.fetchone()
+            if not row or not row[0]:
+                await self.conn.execute(
+                    "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)",
+                    (1, "phase1_complete_system_schema", now_iso()),
+                )
+        except Exception:
+            pass
         await self.conn.commit()
 
     async def close(self):

@@ -23,6 +23,29 @@ async def text_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not text:
         return
 
+    if context.user_data.get("ws_mode"):
+        context.user_data.pop("ws_mode", None)
+        from bot.handlers.ws_ops import ws_run
+        await ws_run(update, context, text)
+        return
+
+    # Administrator feature text prompts (search, edit, announcements).
+    for module_name, func_name in (
+        ("bot.handlers.users_access", "handle_text"),
+        ("bot.handlers.source_registry", "handle_text"),
+        ("bot.handlers.emoji_ops", "handle_text"),
+        ("bot.handlers.system_admin", "handle_text"),
+        ("bot.handlers.reporting_ops", "handle_text"),
+        ("bot.handlers.message_users", "handle_text"),
+        ("bot.handlers.invoice_admin", "handle_text"),
+    ):
+        try:
+            mod = __import__(module_name, fromlist=[func_name])
+            if await getattr(mod, func_name)(update, context, text):
+                return
+        except Exception as e:
+            logger.debug("text prompt handler %s skipped: %s", module_name, e)
+
     if context.user_data.get("import_mode"):
         from bot.handlers.import_ops import import_text_handler
         if await import_text_handler(update, context, text):

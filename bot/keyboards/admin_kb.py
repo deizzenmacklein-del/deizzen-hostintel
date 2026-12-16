@@ -1,100 +1,132 @@
-"""Admin panel keyboards: ADMIN PANEL and its administrative sections."""
+"""Admin panel keyboards: normal options and the six Features sections."""
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot.ui import emoji
 from bot.keyboards.user_kb import (
-    BACK, BACK_SECTION, BACK_SUBMENU, MAIN_DASHBOARD, back_row, nav_row, nav_rows,
+    BACK, BACK_SECTION, BACK_SUBMENU, MAIN_DASHBOARD, back_row, back_text,
+    back_section_text, back_submenu_text, dashboard_text, nav_row, nav_rows,
 )
 
 
+def _btn(key, text, callback_data, fallback="📌"):
+    return InlineKeyboardButton(
+        "%s %s" % (emoji.get(key, fallback), text), callback_data=callback_data,
+    )
+
+
 def admin_main_menu():
-    """ADMIN PANEL dashboard: all administrative sections and panel switch."""
+    """ADMIN PANEL dashboard: two normal options, Features and navigation."""
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("👤 User Panel", callback_data="user:menu"),
-            InlineKeyboardButton("📂 Admin Tools", callback_data="admin:full"),
+            _btn("admin.messages", "Message Users", "admin:message", "✉️"),
+            _btn("admin.invoices", "Invoice Management", "admin:invoices", "🧾"),
         ],
+        [_btn("navigation.features", "Features", "admin:features", "🧩")],
         [
-            InlineKeyboardButton("📊 System Overview", callback_data="admin:overview"),
-            InlineKeyboardButton("👥 User Management", callback_data="admin:users"),
-        ],
-        [
-            InlineKeyboardButton("✉️ Message Users", callback_data="admin:message"),
-            InlineKeyboardButton("🧾 Invoice Management", callback_data="admin:invoices"),
-        ],
-        [
-            InlineKeyboardButton("💳 Payment Proofs", callback_data="admin:inv:proofs"),
-            InlineKeyboardButton("🗄️ Registry", callback_data="admin:registry"),
-        ],
-        [
-            InlineKeyboardButton("🔍 Scan Management", callback_data="admin:scans"),
-            InlineKeyboardButton("🛡️ Security Center", callback_data="admin:security"),
-        ],
-        [
-            InlineKeyboardButton("👑 Administrators", callback_data="admin:admins"),
-            InlineKeyboardButton("📈 Reports & Analytics", callback_data="admin:reports"),
-        ],
-        [
-            InlineKeyboardButton("📜 Audit Logs", callback_data="admin:audit"),
-            InlineKeyboardButton("💾 Backup & Recovery", callback_data="admin:backup"),
-        ],
-        [
-            InlineKeyboardButton("🔌 Provider Health", callback_data="admin:providers"),
-            InlineKeyboardButton("⚙️ System Settings", callback_data="admin:settings"),
+            _btn("navigation.user_panel", "User Panel", "user:menu", "👤"),
+            InlineKeyboardButton(dashboard_text(), callback_data="user:menu"),
         ],
     ])
+
+
+def admin_features_menu():
+    """FEATURES: exactly the six administrative sections."""
+    return InlineKeyboardMarkup([
+        [
+            _btn("admin.overview", "System Overview", "admin:sec:overview", "📊"),
+            _btn("admin.users_access", "Users & Access", "admin:sec:users", "👥"),
+        ],
+        [
+            _btn("admin.source_registry", "Source Registry", "admin:sec:sources", "🗄️"),
+            _btn("admin.scan_operations", "Scan & Operations", "admin:sec:scans", "🔍"),
+        ],
+        [
+            _btn("admin.reporting", "Reporting & Analytics", "admin:sec:reports", "📈"),
+            _btn("admin.system", "System Administration", "admin:sec:system", "⚙️"),
+        ],
+        [
+            InlineKeyboardButton(back_text(), callback_data="nav:back"),
+            InlineKeyboardButton(back_section_text(), callback_data="admin:menu"),
+        ],
+        [InlineKeyboardButton(dashboard_text(), callback_data="user:menu")],
+    ])
+
+
+# Compatibility name for callers that imported the old builder.
+def admin_sections_menu():
+    return admin_features_menu()
 
 
 def admin_full_menu():
-    """ADMIN PANEL full view: admin sections plus user pages and the centre."""
+    """Internal admin tools view.  Not a third panel and not the main menu."""
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("👤 User Panel", callback_data="user:menu"),
-            InlineKeyboardButton("👑 Admin Panel", callback_data="admin:menu"),
+            _btn("navigation.user_panel", "User Panel", "user:menu", "👤"),
+            _btn("navigation.admin_panel", "Admin Panel", "admin:menu", "👑"),
         ],
         [
-            InlineKeyboardButton("🗂️ My Scan History", callback_data="user:history"),
-            InlineKeyboardButton("⚖️ Compare Scans", callback_data="user:compare"),
+            _btn("admin.messages", "Message Users", "admin:message", "✉️"),
+            _btn("admin.invoices", "Invoice Management", "admin:invoices", "🧾"),
+        ],
+        [_btn("navigation.features", "Features", "admin:features", "🧩")],
+        [
+            _btn("user.history", "My Scan History", "user:history", "🗂️"),
+            _btn("user.reports", "My Reports", "user:reports", "📄"),
         ],
         [
-            InlineKeyboardButton("📄 My Reports", callback_data="user:reports"),
-            InlineKeyboardButton("👤 My Account", callback_data="user:account"),
+            _btn("user.account", "My Account", "user:account", "👤"),
+            InlineKeyboardButton(
+                "%s Notifications Centre" % emoji.get("notifications.center", "🔔"),
+                callback_data="notif:MENU",
+            ),
         ],
-        [InlineKeyboardButton("🔔 Notifications Centre", callback_data="notif:MENU")],
-        [InlineKeyboardButton("❓ Help & Commands", callback_data="user:help")],
-        [
-            InlineKeyboardButton("📊 System Overview", callback_data="admin:overview"),
-            InlineKeyboardButton("👥 User Management", callback_data="admin:users"),
-        ],
-        [
-            InlineKeyboardButton("✉️ Message Users", callback_data="admin:message"),
-            InlineKeyboardButton("🧾 Invoice Management", callback_data="admin:invoices"),
-        ],
-        [
-            InlineKeyboardButton("💳 Payment Proofs", callback_data="admin:inv:proofs"),
-            InlineKeyboardButton("🗄️ Registry", callback_data="admin:registry"),
-        ],
-        [
-            InlineKeyboardButton("🔍 Scan Management", callback_data="admin:scans"),
-            InlineKeyboardButton("🛡️ Security Center", callback_data="admin:security"),
-        ],
-        [
-            InlineKeyboardButton("👑 Administrators", callback_data="admin:admins"),
-            InlineKeyboardButton("📈 Reports & Analytics", callback_data="admin:reports"),
-        ],
-        [
-            InlineKeyboardButton("📜 Audit Logs", callback_data="admin:audit"),
-            InlineKeyboardButton("💾 Backup & Recovery", callback_data="admin:backup"),
-        ],
-        [
-            InlineKeyboardButton("🔌 Provider Health", callback_data="admin:providers"),
-            InlineKeyboardButton("⚙️ System Settings", callback_data="admin:settings"),
-        ],
+        [_btn("user.help", "Help & Commands", "user:help", "❓")],
         back_row(),
         [
-            InlineKeyboardButton(BACK_SECTION, callback_data="admin:menu"),
-            InlineKeyboardButton(MAIN_DASHBOARD, callback_data="admin:menu"),
+            InlineKeyboardButton(back_section_text(), callback_data="admin:menu"),
+            InlineKeyboardButton(dashboard_text(), callback_data="user:menu"),
         ],
     ])
+
+
+def feature_section_menu(section, items, parent_callback=None, parent_label=None):
+    """Build one Features section submenu.
+
+    ``items`` is a list of ``(label, callback_data)`` pairs.  Navigation is
+    added consistently for every section.
+    """
+    parent = parent_callback or "admin:sec:%s" % section
+    rows = []
+    for i in range(0, len(items), 2):
+        row = []
+        for label, callback in items[i:i + 2]:
+            row.append(InlineKeyboardButton(label, callback_data=callback))
+        rows.append(row)
+    rows.append([
+        InlineKeyboardButton(back_text(), callback_data="nav:back"),
+        InlineKeyboardButton(back_submenu_text() if parent_label is None else parent_label,
+                             callback_data=parent),
+    ])
+    rows.append([
+        InlineKeyboardButton(back_section_text(), callback_data="admin:features"),
+        InlineKeyboardButton(dashboard_text(), callback_data="user:menu"),
+    ])
+    return InlineKeyboardMarkup(rows)
+
+
+def submenu_kb(parent_callback, rows, section_callback="admin:features",
+               back_callback="nav:back"):
+    """Generic admin submenu keyboard with standard navigation."""
+    kb = [list(row) for row in rows]
+    kb.append([
+        InlineKeyboardButton(back_text(), callback_data=back_callback),
+        InlineKeyboardButton(back_submenu_text(), callback_data=parent_callback),
+    ])
+    kb.append([
+        InlineKeyboardButton(back_section_text(), callback_data=section_callback),
+        InlineKeyboardButton(dashboard_text(), callback_data="user:menu"),
+    ])
+    return InlineKeyboardMarkup(kb)
 
 
 def back_to_admin_menu(parent_callback="admin:menu", parent_label=BACK_SECTION):
@@ -102,3 +134,14 @@ def back_to_admin_menu(parent_callback="admin:menu", parent_label=BACK_SECTION):
     return InlineKeyboardMarkup(nav_rows(
         parent_callback, parent_label, dashboard="admin:menu",
     ))
+
+
+def back_to_features(parent_callback="admin:features"):
+    return InlineKeyboardMarkup([
+        back_row(),
+        [
+            InlineKeyboardButton(back_submenu_text(), callback_data=parent_callback),
+            InlineKeyboardButton(back_section_text(), callback_data="admin:features"),
+        ],
+        [InlineKeyboardButton(dashboard_text(), callback_data="user:menu")],
+    ])

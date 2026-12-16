@@ -4,8 +4,48 @@ The registry stores evidence.  It is never a gate for a scan: a new host is
 accepted from any qualifying live observation, and an existing host is updated
 without losing its first-seen time or its change history.
 """
+import ipaddress
+import uuid
 from database.db import get_db, now_iso
 from intelligence.realtime import qualifies_for_registry, registry_payload
+
+
+def source_type_for(host, origin=None):
+    """Classify one source target from its actual syntax."""
+    value = str(host or "").strip().strip("[]").rstrip(".")
+    try:
+        ip = ipaddress.ip_address(value)
+        return "IPV4" if ip.version == 4 else "IPV6"
+    except ValueError:
+        pass
+    lowered = value.lower()
+    if lowered.startswith(("http://", "https://")):
+        return "URL"
+    labels = [p for p in lowered.split(".") if p]
+    if len(labels) >= 3:
+        return "SUBDOMAIN"
+    return "DOMAIN"
+
+
+def normalize_source_target(host):
+    return str(host or "").strip().lower().strip("[]").rstrip(".")
+
+
+def verification_for(data):
+    """Evidence-based source verification status."""
+    explicit = str(data.get("verification_status") or "").upper()
+    if explicit in ("VERIFIED", "UNVERIFIED", "REJECTED"):
+        return explicit
+    status = str(data.get("status") or "").upper()
+    if status in ("REJECTED", "INVALID"):
+        return "REJECTED"
+    try:
+        code = int(data.get("http_status"))
+    except (TypeError, ValueError):
+        code = 0
+    if 100 <= code < 500:
+        return "VERIFIED"
+    return "UNVERIFIED"
 
 
 async def next_registry_number():
@@ -95,6 +135,11 @@ async def add_or_update_host(host, data):
             update_data["submitted_at"] = data.get("submitted_at") or now_iso()
             changes.append(("submitted_at", existing.get("submitted_at"), update_data["submitted_at"]))
         update_data["last_verified"] = now_iso()
+        update_data["updated_at"] = now_iso()
+        update_data.setdefault("target_type", source_type_for(host, data.get("origin")))
+        update_data.setdefault("verification_status", verification_for({**existing, **data}))
+        if data.get("origin") and not existing.get("origin"):
+            update_data["origin"] = data.get("origin")
         await db.update("registry_entries", update_data, "host=?", (host,))
         for field, old_value, new_value in changes:
             await record_history(
@@ -116,7 +161,12 @@ async def add_or_update_host(host, data):
     try:
         await db.insert("registry_entries", {
             "registry_number": num,
+            "source_ref": "SRC-%06d" % num,
             "host": host,
+            "target_type": source_type_for(host, data.get("origin")),
+            "origin": data.get("origin") or data.get("submission_source") or "SCAN",
+            "verification_status": verification_for(data),
+            "updated_at": submitted_at,
             "resolved_ip": data.get("resolved_ip"),
             "http_status": data.get("http_status"),
             "server_tech": data.get("server_tech"),

@@ -85,6 +85,9 @@ class Config:
     BACKUP_RETENTION_DAYS: int = _int("BACKUP_RETENTION_DAYS", 30)
     BACKUP_DIR: str = os.getenv("BACKUP_DIR", "backups")
 
+    # Private image evidence storage (Phase 1)
+    EVIDENCE_DIR: str = os.getenv("EVIDENCE_DIR", "data/evidence")
+
     # Controlled port diagnostics.  Only these ports can ever be probed.
     PORT_ALLOWLIST: str = os.getenv(
         "PORT_ALLOWLIST", "80,443,8080,8443,22,21,25,53,110,143,993,995"

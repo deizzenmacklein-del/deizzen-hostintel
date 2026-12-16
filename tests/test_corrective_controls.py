@@ -451,7 +451,7 @@ def test_image_scanner_replaces_sni_in_the_primary_menus():
 
     admin_home = [button.callback_data for row in admin_main_menu().inline_keyboard for button in row]
     assert "user:menu" in admin_home
-    assert "admin:full" in admin_home
+    assert "admin:features" in admin_home
 
     admin_calls = [button.callback_data for row in admin_full_menu().inline_keyboard for button in row]
     assert "user:menu" in admin_calls

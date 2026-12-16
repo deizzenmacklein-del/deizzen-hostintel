@@ -188,7 +188,7 @@ async def test_admin_panel_deep_back_and_unauthorized_forged_callbacks_leave_no_
     for forged in ("admin:menu", "admin:users", "admin:invoices", "admin:inv:list"):
         update = _Update(forged, 9103)
         await callback_router(update, context)
-        assert "ADMINISTRATORS ONLY" in _screen_text(update.callback_query)
+        assert "Administrators only. You do not have permission to access this section." in _screen_text(update.callback_query)
         assert context.user_data.get("nav_panel") != "admin"
         assert "admin" not in (context.user_data.get("nav_stacks") or {})
     update = _Update("nav:back", 9103)

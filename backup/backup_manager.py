@@ -86,3 +86,88 @@ async def verify_backup(path):
         return bool(res and res[0] == "ok"), (res[0] if res else "unknown")
     except Exception as e:
         return False, str(e)
+
+
+async def list_backups(limit=50):
+    db = await get_db()
+    rows = await db.fetchall(
+        "SELECT * FROM backups ORDER BY id DESC LIMIT ?", (limit,),
+    )
+    for row in rows:
+        row["file_available"] = bool(row.get("path") and os.path.isfile(row.get("path")))
+    return rows
+
+
+async def get_backup(backup_id):
+    db = await get_db()
+    row = await db.fetchone("SELECT * FROM backups WHERE id=?", (backup_id,))
+    if row:
+        row["file_available"] = bool(row.get("path") and os.path.isfile(row.get("path")))
+    return row
+
+
+async def verify_backup_record(backup_id):
+    row = await get_backup(backup_id)
+    if not row:
+        return False, "Backup record not found."
+    ok, detail = await verify_backup(row.get("path"))
+    db = await get_db()
+    await db.update("backups", {"verified": 1 if ok else 0}, "id=?", (backup_id,))
+    return ok, detail
+
+
+async def restore_backup(backup_id, actor_id, confirm=False):
+    """Restore one verified backup after making a safety backup first.
+
+    The caller must also pass server-side authorization and explicit
+    confirmation.  Success is reported only after the restored file passes an
+    integrity check.
+    """
+    if not confirm:
+        return False, "Explicit confirmation is required."
+    row = await get_backup(backup_id)
+    if not row:
+        return False, "Backup record not found."
+    path = row.get("path")
+    ok, detail = await verify_backup(path)
+    if not ok:
+        return False, "Backup verification failed: %s" % detail
+    # Protect the current database state first.
+    guard_ok, guard_name, guard_err = await create_backup()
+    if not guard_ok:
+        return False, "Could not create a safety backup before restore: %s" % guard_err
+    try:
+        source = sqlite3.connect(path)
+        target = sqlite3.connect(Config.DATABASE_PATH)
+        try:
+            source.backup(target)
+        finally:
+            target.close()
+            source.close()
+        check_ok, check_detail = await verify_backup(Config.DATABASE_PATH)
+        if not check_ok:
+            raise RuntimeError("restored database failed integrity check: %s" % check_detail)
+    except Exception as e:
+        db = await get_db()
+        try:
+            await db.insert("recovery_events", {
+                "backup_owner_id": actor_id, "timestamp": now_iso(),
+                "success": 0, "notes": "restore failed: %s" % e,
+            })
+        except Exception:
+            pass
+        return False, "Restore failed: %s" % e
+    db = await get_db()
+    try:
+        await db.insert("recovery_events", {
+            "backup_owner_id": actor_id, "timestamp": now_iso(),
+            "success": 1, "notes": "restored backup %s after safety backup %s" % (
+                row.get("filename"), guard_name,
+            ),
+        })
+    except Exception:
+        pass
+    from security.audit import log_audit
+    await log_audit(actor_id, "backup_restored", "backup", backup_id,
+                    "safety backup %s" % guard_name, severity="WARNING")
+    return True, "Backup restored and verified. Safety backup: %s" % guard_name

@@ -87,15 +87,18 @@ def _last_screen(q):
 def test_main_dashboard_has_every_full_user_area_once():
     from bot.keyboards.user_kb import user_main_menu, full_user_menu
     calls = _callbacks(user_main_menu())
+    # Four primary tools in order, then one secondary Menu entry.
+    assert calls == ["user:image", "user:host_scanner", "user:discovery",
+                     "user:ws", "user:usermenu"]
+    menu_calls = _callbacks(full_user_menu())
     for expected in (
-        "user:host_scanner", "user:discovery", "user:image", "user:reports",
-        "user:history", "user:account", "user:notifications",
-        "import:menu", "user:help",
+        "user:reports", "user:history", "user:account", "import:menu",
+        "user:help", "request:send", "user:invoices",
     ):
-        assert expected in calls
-    assert calls.count("user:reports") == 1
-    assert calls.count("import:menu") == 1
-    assert "notif:MENU" in _callbacks(full_user_menu())
+        assert expected in menu_calls
+    assert menu_calls.count("user:reports") == 1
+    assert menu_calls.count("import:menu") == 1
+    assert "notif:MENU" in menu_calls
     # Every action carries a meaningful leading emoji.
     for label in _labels(user_main_menu()) + _labels(full_user_menu()):
         assert not label[0].isalnum(), label

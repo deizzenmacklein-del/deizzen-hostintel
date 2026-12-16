@@ -13,7 +13,54 @@ PERM_REPORTS = "reports_analytics"
 PERM_HISTORY = "history_management"
 PERM_SYSTEM = "system_operations"
 
-ALL_PERMS = [PERM_USER_MGMT, PERM_SECURITY, PERM_SCAN_MGMT, PERM_REPORTS, PERM_HISTORY, PERM_SYSTEM]
+# Phase 1 least-privilege permission set.  The original permission names stay
+# valid for existing administrator records.
+PERM_REQUEST_APPROVAL = "request_approval"
+PERM_BLOCK_SUSPEND = "blocking_suspension"
+PERM_ADMIN_MGMT = "admin_management"
+PERM_SCAN_CANCEL = "scan_cancellation"
+PERM_SOURCE_MGMT = "source_management"
+PERM_MESSAGE_BROADCAST = "message_broadcasting"
+PERM_INVOICE_MGMT = "invoice_management"
+PERM_PAYMENT_REVIEW = "payment_review"
+PERM_PROVIDER_CONFIG = "provider_configuration"
+PERM_NOTIFICATIONS = "notifications"
+PERM_AUDIT_LOGS = "audit_logs"
+PERM_DATABASE_OPS = "database_operations"
+PERM_BACKUPS_RECOVERY = "backups_recovery"
+PERM_SYSTEM_SETTINGS = "system_settings"
+
+ALL_PERMS = [
+    PERM_USER_MGMT, PERM_SECURITY, PERM_SCAN_MGMT, PERM_REPORTS,
+    PERM_HISTORY, PERM_SYSTEM, PERM_REQUEST_APPROVAL, PERM_BLOCK_SUSPEND,
+    PERM_ADMIN_MGMT, PERM_SCAN_CANCEL, PERM_SOURCE_MGMT,
+    PERM_MESSAGE_BROADCAST, PERM_INVOICE_MGMT, PERM_PAYMENT_REVIEW,
+    PERM_PROVIDER_CONFIG, PERM_NOTIFICATIONS, PERM_AUDIT_LOGS,
+    PERM_DATABASE_OPS, PERM_BACKUPS_RECOVERY, PERM_SYSTEM_SETTINGS,
+]
+
+PERMISSION_LABELS = {
+    PERM_USER_MGMT: "User management",
+    PERM_REQUEST_APPROVAL: "Request approval and rejection",
+    PERM_BLOCK_SUSPEND: "Blocking and suspension",
+    PERM_ADMIN_MGMT: "Administrator management",
+    PERM_SCAN_MGMT: "Scan management",
+    PERM_SCAN_CANCEL: "Scan cancellation",
+    PERM_SOURCE_MGMT: "Source management",
+    PERM_REPORTS: "Reports",
+    PERM_MESSAGE_BROADCAST: "Message broadcasting",
+    PERM_INVOICE_MGMT: "Invoice management",
+    PERM_PAYMENT_REVIEW: "Payment review",
+    PERM_PROVIDER_CONFIG: "Provider configuration",
+    PERM_NOTIFICATIONS: "Notifications",
+    PERM_AUDIT_LOGS: "Audit logs",
+    PERM_DATABASE_OPS: "Database operations",
+    PERM_BACKUPS_RECOVERY: "Backups and recovery",
+    PERM_SYSTEM_SETTINGS: "System settings",
+    PERM_SECURITY: "Security monitoring",
+    PERM_SYSTEM: "System operations",
+    PERM_HISTORY: "History management",
+}
 
 ACCOUNT_STATES = ["PENDING", "APPROVED", "REJECTED", "SUSPENDED", "BLOCKED", "REVOKED"]
 
@@ -76,7 +123,28 @@ async def has_permission(telegram_id, perm):
     if not a:
         return False
     perms = [p for p in (a.get("permissions") or "").split(",") if p]
-    return perm in perms
+    if "*" in perms or "all" in perms:
+        return True
+    if perm in perms:
+        return True
+    # Original broad permission names cover the new fine-grained permissions.
+    aliases = {
+        PERM_REQUEST_APPROVAL: (PERM_USER_MGMT,),
+        PERM_BLOCK_SUSPEND: (PERM_USER_MGMT,),
+        PERM_SCAN_CANCEL: (PERM_SCAN_MGMT,),
+        PERM_SOURCE_MGMT: (PERM_SCAN_MGMT,),
+        PERM_MESSAGE_BROADCAST: (PERM_USER_MGMT,),
+        PERM_INVOICE_MGMT: (PERM_REPORTS,),
+        PERM_PAYMENT_REVIEW: (PERM_REPORTS,),
+        PERM_PROVIDER_CONFIG: (PERM_SYSTEM,),
+        PERM_NOTIFICATIONS: (PERM_USER_MGMT, PERM_SYSTEM),
+        PERM_AUDIT_LOGS: (PERM_SECURITY,),
+        PERM_DATABASE_OPS: (PERM_SYSTEM,),
+        PERM_BACKUPS_RECOVERY: (PERM_SYSTEM,),
+        PERM_SYSTEM_SETTINGS: (PERM_SYSTEM,),
+        PERM_ADMIN_MGMT: (PERM_SYSTEM,),
+    }
+    return any(alias in perms for alias in aliases.get(perm, ()))
 
 
 async def get_user(telegram_id):
@@ -145,7 +213,27 @@ async def set_user_state(telegram_id, state, actor_id=None, reason=None):
         data["suspended_reason"] = reason
     if state == "BLOCKED":
         data["blocked_reason"] = reason
+    previous = await get_user_state(telegram_id)
     await db.update("users", data, "telegram_id=?", (telegram_id,))
+    try:
+        await db.insert("account_status_history", {
+            "user_telegram_id": telegram_id,
+            "previous_state": previous,
+            "new_state": state,
+            "actor_telegram_id": actor_id,
+            "reason": reason,
+            "created_at": now_iso(),
+        })
+        await log_user_activity(
+            telegram_id, "account_status_changed",
+            detail="%s -> %s%s" % (
+                previous or "-", state,
+                (" · " + str(reason)) if reason else "",
+            ),
+            reference=state,
+        )
+    except Exception as e:
+        logger.debug("status history skipped: %s", e)
     if state in DENIED_STATES:
         # A restricted account must not keep administrator power.  This is a
         # temporary pause: permissions stay, removed_at stays empty, so an
@@ -167,14 +255,47 @@ async def can_access_user_features(telegram_id):
     return state == "APPROVED"
 
 
-async def appoint_admin(telegram_id, permissions, actor_id):
+async def log_user_activity(user_telegram_id, activity_type, detail=None,
+                            reference=None, created_at=None):
+    """Append one account-level activity record."""
+    if not user_telegram_id:
+        return None
+    db = await get_db()
+    try:
+        return await db.insert("user_activity", {
+            "user_telegram_id": user_telegram_id,
+            "activity_type": activity_type,
+            "detail": (str(detail)[:1000] if detail else None),
+            "reference": (str(reference)[:200] if reference else None),
+            "created_at": created_at or now_iso(),
+        })
+    except Exception as e:
+        logger.debug("user activity skipped: %s", e)
+        return None
+
+
+async def appoint_admin(telegram_id, permissions, actor_id, role=None):
     if not is_primary_owner(actor_id):
         return False, "Only primary owner can appoint admins"
+    if is_primary_owner(telegram_id):
+        return False, "Primary owner access is protected"
+    permissions = [p for p in (permissions or []) if p]
+    unknown = [p for p in permissions if p not in ALL_PERMS]
+    if unknown:
+        return False, "Unknown permission: %s" % ", ".join(unknown)
     db = await get_db()
-    existing = await get_admin(telegram_id)
+    existing = await db.fetchone(
+        "SELECT * FROM administrators WHERE telegram_id=?", (telegram_id,),
+    )
+    assigned_role = role or (
+        "backup_owner" if is_backup_owner(telegram_id) else "delegated"
+    )
     if existing:
+        if existing.get("is_primary_owner"):
+            return False, "Primary owner access is protected"
         await db.update("administrators", {
             "permissions": ",".join(permissions),
+            "role": assigned_role,
             "active": 1,
             "removed_at": None,
         }, "telegram_id=?", (telegram_id,))
@@ -182,14 +303,41 @@ async def appoint_admin(telegram_id, permissions, actor_id):
         await db.insert("administrators", {
             "telegram_id": telegram_id,
             "is_primary_owner": 0,
-            "is_backup_owner": 1 if is_backup_owner(telegram_id) else 0,
+            "is_backup_owner": 1 if assigned_role == "backup_owner" else 0,
+            "role": assigned_role,
             "permissions": ",".join(permissions),
             "appointed_by": actor_id,
             "appointed_at": now_iso(),
             "active": 1,
         })
     from security.audit import log_audit
-    await log_audit(actor_id, "admin_appointed", "user", telegram_id, ",".join(permissions))
+    await log_audit(actor_id, "admin_appointed", "user", telegram_id,
+                    "%s · %s" % (assigned_role, ",".join(permissions)))
+    return True, "OK"
+
+
+async def assign_admin_role(telegram_id, role, actor_id):
+    allowed_roles = ("primary_owner", "backup_owner", "delegated")
+    if role not in allowed_roles:
+        return False, "Unknown administrator role."
+    if not is_primary_owner(actor_id):
+        return False, "Only primary owner can assign administrator roles"
+    if telegram_id == Config.PRIMARY_OWNER_ID:
+        return False, "Primary owner access is protected"
+    db = await get_db()
+    row = await db.fetchone(
+        "SELECT * FROM administrators WHERE telegram_id=?", (telegram_id,),
+    )
+    if not row:
+        return False, "Administrator not found"
+    if row.get("is_primary_owner"):
+        return False, "Primary owner access is protected"
+    await db.update("administrators", {
+        "role": role,
+        "is_backup_owner": 1 if role == "backup_owner" else 0,
+    }, "telegram_id=?", (telegram_id,))
+    from security.audit import log_audit
+    await log_audit(actor_id, "admin_role_changed", "user", telegram_id, role)
     return True, "OK"
 
 
@@ -199,6 +347,9 @@ async def remove_admin(telegram_id, actor_id):
     if is_primary_owner(telegram_id):
         return False, "Cannot remove primary owner"
     db = await get_db()
+    row = await db.fetchone("SELECT is_primary_owner FROM administrators WHERE telegram_id=?", (telegram_id,))
+    if row and row.get("is_primary_owner"):
+        return False, "Primary owner access is protected"
     await db.update("administrators", {"active": 0, "removed_at": now_iso()}, "telegram_id=?", (telegram_id,))
     from security.audit import log_audit
     await log_audit(actor_id, "admin_removed", "user", telegram_id)
@@ -210,7 +361,14 @@ async def update_admin_permissions(telegram_id, permissions, actor_id):
         return False, "Only primary owner can change permissions"
     if is_primary_owner(telegram_id):
         return False, "Cannot change owner permissions"
+    permissions = [p for p in (permissions or []) if p]
+    unknown = [p for p in permissions if p not in ALL_PERMS]
+    if unknown:
+        return False, "Unknown permission: %s" % ", ".join(unknown)
     db = await get_db()
+    row = await db.fetchone("SELECT is_primary_owner FROM administrators WHERE telegram_id=?", (telegram_id,))
+    if row and row.get("is_primary_owner"):
+        return False, "Primary owner access is protected"
     await db.update("administrators", {"permissions": ",".join(permissions)}, "telegram_id=?", (telegram_id,))
     from security.audit import log_audit
     await log_audit(actor_id, "admin_permissions_changed", "user", telegram_id, ",".join(permissions))

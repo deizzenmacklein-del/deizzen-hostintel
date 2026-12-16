@@ -42,6 +42,27 @@ async def ws_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not endpoint:
         await usage(update, "/ws <endpoint>")
         return
+    await ws_run(update, context, endpoint)
+
+
+async def ws_run(update: Update, context: ContextTypes.DEFAULT_TYPE, endpoint):
+    """Run one WebSocket test for a validated endpoint."""
+    tg_id = update.effective_user.id
+    endpoint = str(endpoint or "").strip()
+    if not endpoint or "://" not in endpoint:
+        await update.effective_message.reply_text(
+            "⚠️ Send a WebSocket endpoint starting with ws:// or wss://.",
+            reply_markup=back_to_user_menu(),
+        )
+        return
+    scheme = endpoint.split("://", 1)[0].lower()
+    if scheme not in ("ws", "wss"):
+        await update.effective_message.reply_text(
+            "⚠️ Endpoint must start with ws:// or wss://.",
+            reply_markup=back_to_user_menu(),
+        )
+        return
+    message = getattr(update, "effective_message", None) or update.message
     job_id = _job_id()
     db = await get_db()
     await db.insert("scan_jobs", {
@@ -53,7 +74,7 @@ async def ws_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         design.field("Endpoint", endpoint),
         design.field("Scan ID", job_id),
     ]
-    msg = await update.message.reply_text(render("\n".join(running)), parse_mode="HTML")
+    msg = await message.reply_text(render("\n".join(running)), parse_mode="HTML")
     try:
         r = await test_websocket(endpoint)
         report = format_ws_report(r)
@@ -94,7 +115,7 @@ async def ws_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pages = render_pages(summary_for("WS_TEST", r))
         for i, page in enumerate(pages):
             last = i == len(pages) - 1
-            await update.message.reply_text(
+            await message.reply_text(
                 page, parse_mode="HTML",
                 reply_markup=scan_result_menu(job_id, "WS_TEST") if last else None,
             )

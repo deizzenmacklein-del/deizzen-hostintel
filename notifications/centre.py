@@ -112,7 +112,7 @@ async def notify_image_lifecycle(owner_telegram_id, scan_id, filename, status):
     )
 
 
-async def add(owner_telegram_id, category, event, subject=None, detail=None, dedupe_key=None):
+async def add(owner_telegram_id, category, event, subject=None, detail=None, dedupe_key=None, ref_type=None, ref_id=None):
     """Store one notification.  Returns True when a new row was created."""
     if category not in CATEGORIES:
         raise ValueError("unknown notification category: %s" % category)
@@ -125,7 +125,7 @@ async def add(owner_telegram_id, category, event, subject=None, detail=None, ded
         if existing:
             return False
     try:
-        await db.insert("notifications", {
+        row = {
             "owner_telegram_id": owner_telegram_id,
             "category": category,
             "event": event,
@@ -134,24 +134,63 @@ async def add(owner_telegram_id, category, event, subject=None, detail=None, ded
             "created_at": now_iso(),
             "read_at": None,
             "dedupe_key": dedupe_key,
-        })
+        }
+        if ref_type:
+            row["ref_type"] = str(ref_type)[:40]
+        if ref_id:
+            row["ref_id"] = str(ref_id)[:120]
+        await db.insert("notifications", row)
     except Exception:
         # A duplicate event raced with another writer.
         return False
     return True
 
 
-async def list_for(owner_telegram_id, category=None, limit=20):
+async def list_for(owner_telegram_id, category=None, limit=20, offset=0, unread_only=False):
     db = await get_db()
+    where = "owner_telegram_id=?"
+    params = [owner_telegram_id]
     if category:
-        return await db.fetchall(
-            "SELECT * FROM notifications WHERE owner_telegram_id=? AND category=? ORDER BY id DESC LIMIT ?",
-            (owner_telegram_id, category, limit),
-        )
+        where += " AND category=?"
+        params.append(category)
+    if unread_only:
+        where += " AND read_at IS NULL"
+    params += [int(limit), int(offset or 0)]
     return await db.fetchall(
-        "SELECT * FROM notifications WHERE owner_telegram_id=? ORDER BY id DESC LIMIT ?",
-        (owner_telegram_id, limit),
+        "SELECT * FROM notifications WHERE " + where + " ORDER BY id DESC LIMIT ? OFFSET ?",
+        tuple(params),
     )
+
+
+async def count_for(owner_telegram_id, category=None, unread_only=False):
+    db = await get_db()
+    where = "owner_telegram_id=?"
+    params = [owner_telegram_id]
+    if category:
+        where += " AND category=?"
+        params.append(category)
+    if unread_only:
+        where += " AND read_at IS NULL"
+    row = await db.fetchone("SELECT COUNT(*) c FROM notifications WHERE " + where, tuple(params))
+    return int((row or {}).get("c") or 0)
+
+
+async def get(owner_telegram_id, notification_id):
+    db = await get_db()
+    return await db.fetchone(
+        "SELECT * FROM notifications WHERE id=? AND owner_telegram_id=?",
+        (notification_id, owner_telegram_id),
+    )
+
+
+async def mark_one(owner_telegram_id, notification_id):
+    db = await get_db()
+    await db.execute(
+        "UPDATE notifications SET read_at=? WHERE id=? AND owner_telegram_id=? AND read_at IS NULL",
+        (now_iso(), notification_id, owner_telegram_id),
+    )
+    await db.conn.commit()
+    return await get(owner_telegram_id, notification_id)
 
 
 async def unread_counts(owner_telegram_id):

@@ -292,8 +292,7 @@ async def _admin_only(q):
     await page_message(
         q, "Administrator Only",
         [
-            "⛔ ADMINISTRATORS ONLY — You are not authorized to access this panel.",
-            design.note("🔒 This section is available to administrators only."),
+            "Administrators only. You do not have permission to access this section.",
         ],
         markup=back_to_user_menu(), emoji=design.GLYPH["denied"],
     )
@@ -321,7 +320,11 @@ async def show_full_menu(q, context, tg_id, admin_only=False):
             q, render("\n".join(lines)), markup=admin_full_menu(),
         )
         return
-    await show_panel(q, context, admin, panel="user")
+    lines = [
+        design.category(design.GLYPH["menu"], "Menu"), "",
+        design.note("My Reports, Scan History, My Account, Notifications, Import, Help & Contact, Send Request and My Invoices."),
+    ]
+    await replace_screen(q, render("\n".join(lines)), markup=full_user_menu())
 
 
 async def send_export(q, tg_id, job_id, fmt):
@@ -496,10 +499,45 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             state.pop("image_mode", None)
         if not str(data or "").startswith("import:"):
             state.pop("import_mode", None)
+        if data != "user:ws":
+            state.pop("ws_mode", None)
     logger.info(
         "callback: data=%s tg_id=%s chat=%s",
         data, tg_id, getattr(getattr(q, "message", None), "chat_id", None),
     )
+
+    # Phase 1 admin feature callbacks are routed with their own server-side
+    # permission checks.  Old compatibility callbacks fall through below.
+    if str(data or "").startswith("admin:"):
+        from bot.handlers.admin_router import route_admin
+        if await route_admin(q, context, tg_id, data):
+            return
+
+    # User request history and details.
+    if data.startswith("request:mine") or data.startswith("request:view:"):
+        if not await user_actions_allowed(tg_id):
+            await page_message(
+                q, "Emergency Lockdown",
+                [design.warning("User actions are paused during lockdown.")],
+                markup=back_to_user_menu(), emoji=design.GLYPH["security"],
+            )
+            return
+        allowed, reason = await check_scan_access(tg_id)
+        if not allowed:
+            await _deny(q, "Access Denied", f"Access not allowed: {reason}")
+            return
+        from bot.handlers.requests import show_my_requests, show_request_detail
+        if data.startswith("request:view:"):
+            await show_request_detail(q, tg_id, data.split(":", 2)[2])
+        else:
+            page = 1
+            if ":" in data:
+                try:
+                    page = max(1, int(data.rsplit(":", 1)[-1]))
+                except (TypeError, ValueError):
+                    page = 1
+            await show_my_requests(q, tg_id, page)
+        return
 
     # Report files are sent only on request (PDF / TXT buttons after a scan).
     if data.startswith("export:"):
@@ -776,11 +814,14 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ]
         await replace_screen(q, render("\n".join(lines)), markup=back_to_user_menu())
     elif data == "user:ws":
+        if context is not None and getattr(context, "user_data", None) is not None:
+            context.user_data["ws_mode"] = True
         lines = [
             design.category("🌐", "WebSocket Tester"), "",
-            design.field("Endpoint", "wss://host/path"),
+            design.field("Endpoint", "wss://host/path or ws://host/path"),
             "",
-            design.note("Send /ws <endpoint> to test the upgrade and TLS handshake."),
+            design.note("Send the WebSocket endpoint as your next message."),
+            design.note("The tester reports handshake, HTTP status, TLS/SNI and timing."),
         ]
         await replace_screen(q, render("\n".join(lines)), markup=back_to_user_menu())
     elif data == "user:history" or data.startswith("user:history:page:"):

@@ -1,0 +1,860 @@
+"""Message Users dashboard: individual, selected, bulk and filtered messaging."""
+import logging
+import uuid
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
+from bot.handlers.admin_messages import (
+    deliver_text, delivery_history, record_delivery, search_users, update_delivery,
+)
+from bot.keyboards.admin_kb import back_to_admin_menu, submenu_kb
+from bot.operations import new_id
+from bot.ui import design
+from bot.ui.formatting import render
+from database.db import get_db, now_iso
+from security.audit import log_audit
+from security.auth import PERM_MESSAGE_BROADCAST, PERM_USER_MGMT, has_permission, is_admin
+
+logger = logging.getLogger(__name__)
+
+ELIGIBLE_STATES = ("APPROVED",)
+STATUS_GROUPS = ["APPROVED", "PENDING", "SUSPENDED", "BLOCKED", "REJECTED", "REVOKED"]
+_selected = {}
+
+
+async def _screen(q, text, markup=None):
+    from bot.handlers.callbacks import replace_screen
+    await replace_screen(q, render(text), markup=markup)
+
+
+async def _permitted(tg_id):
+    return await is_admin(tg_id) and (
+        await has_permission(tg_id, PERM_MESSAGE_BROADCAST)
+        or await has_permission(tg_id, PERM_USER_MGMT)
+    )
+
+
+def _user_label(row):
+    username = str(row.get("username") or "").strip().lstrip("@")
+    name = str(row.get("display_name") or "").strip()
+    if username:
+        return "@" + username
+    return name[:28] or "ID %s" % row.get("telegram_id")
+
+
+async def _one(db, sql, params=()):
+    row = await db.fetchone(sql, params)
+    return int((row or {}).get("c") or 0)
+
+
+async def eligible_recipients():
+    db = await get_db()
+    return await db.fetchall(
+        "SELECT telegram_id, username, display_name, state, created_at FROM users "
+        "WHERE state='APPROVED' ORDER BY id ASC"
+    )
+
+
+async def exclusion_summary():
+    db = await get_db()
+    rows = await db.fetchall(
+        "SELECT state, COUNT(*) c FROM users GROUP BY state"
+    )
+    reasons = []
+    total_excluded = 0
+    for row in rows:
+        state = str(row.get("state") or "UNKNOWN").upper()
+        count = int(row.get("c") or 0)
+        if state not in ELIGIBLE_STATES:
+            reasons.append("%s: %d (account status is not eligible for broadcast)" % (state, count))
+            total_excluded += count
+    return total_excluded, reasons
+
+
+async def ensure_templates():
+    db = await get_db()
+    row = await db.fetchone("SELECT COUNT(*) c FROM admin_message_templates")
+    if int((row or {}).get("c") or 0):
+        return
+    now = now_iso()
+    defaults = [
+        ("maintenance", "Scheduled maintenance", "Scheduled maintenance",
+         "Hello, DEIZZEN HOSTINTEL will undergo scheduled maintenance. Scans may pause briefly."),
+        ("welcome", "Welcome message", "Welcome to DEIZZEN HOSTINTEL",
+         "Welcome to DEIZZEN HOSTINTEL. Your access is active. Use /start to open the dashboard."),
+    ]
+    for tid, name, subject, body in defaults:
+        await db.insert("admin_message_templates", {
+            "template_id": tid, "name": name, "subject": subject, "body": body,
+            "active": 1, "created_at": now, "updated_at": now,
+        })
+
+
+async def dashboard(q, context, tg_id):
+    db = await get_db()
+    eligible = await _one(db, "SELECT COUNT(*) c FROM users WHERE state='APPROVED'")
+    sent = await _one(db, "SELECT COUNT(*) c FROM admin_messages")
+    delivered = await _one(db, "SELECT COUNT(*) c FROM admin_messages WHERE status='DELIVERED'")
+    failed = await _one(db, "SELECT COUNT(*) c FROM admin_messages WHERE status='FAILED'")
+    recent = await db.fetchall(
+        "SELECT delivery_id, recipient_telegram_id, status, created_at FROM admin_messages ORDER BY id DESC LIMIT 5"
+    )
+    lines = [
+        design.admin_signature("Message Users")[0], design.ADMIN_RULE,
+        design.display("MESSAGE USERS"), "",
+        design.field("Total eligible recipients", eligible),
+        design.field("Messages sent", sent),
+        design.field("Successful Telegram deliveries", delivered),
+        design.field("Failed deliveries", failed),
+        "",
+        design.category("📨", "Recent Message Activity"),
+    ]
+    if not recent:
+        lines.append(design.note("No messages have been sent yet."))
+    for row in recent:
+        glyph, _ = design.status_word(row.get("status"))
+        lines.append(design.bullet("%s %s → %s · %s" % (
+            glyph, row.get("delivery_id"), row.get("recipient_telegram_id"),
+            str(row.get("created_at") or "")[:16],
+        )))
+    lines += ["", design.note("DELIVERED means Telegram accepted the message. It is not a read receipt.")]
+    markup = feature_section_menu_messages([
+        ("👤 Message One User", "admin:msg:one:1"),
+        ("👥 Message Selected Users", "admin:msg:selected"),
+        ("📢 Message All Eligible Users", "admin:msg:all"),
+        ("🏷️ Message by Account Status", "admin:msg:status"),
+        ("👥 Message by User Group", "admin:msg:group"),
+        ("📜 Message History", "admin:msg:history"),
+        ("⚠️ Failed Deliveries", "admin:msg:history:failed"),
+        ("📝 Saved Templates", "admin:msg:templates"),
+    ])
+    await _screen(q, "\n".join(lines), markup)
+
+
+def feature_section_menu_messages(items):
+    rows = []
+    for i in range(0, len(items), 2):
+        rows.append([InlineKeyboardButton(lbl, callback_data=cb) for lbl, cb in items[i:i + 2]])
+    rows.append([
+        InlineKeyboardButton("↩️ Back", callback_data="admin:menu"),
+        InlineKeyboardButton("👑 Admin Panel", callback_data="admin:menu"),
+    ])
+    rows.append([InlineKeyboardButton("🏠 Back to Main Dashboard", callback_data="user:menu")])
+    return InlineKeyboardMarkup(rows)
+
+
+def msg_nav(rows, parent="admin:message"):
+    return submenu_kb(parent, rows)
+
+
+async def picker(q, tg_id, page=1):
+    db = await get_db()
+    try:
+        page = max(1, int(page))
+    except (TypeError, ValueError):
+        page = 1
+    per_page = 8
+    total = await _one(db, "SELECT COUNT(*) c FROM users")
+    pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, pages)
+    rows = await db.fetchall(
+        "SELECT telegram_id, username, display_name, state FROM users ORDER BY id DESC LIMIT ? OFFSET ?",
+        (per_page, (page - 1) * per_page),
+    )
+    lines = [
+        design.admin_signature("Message One User")[0], design.ADMIN_RULE,
+        design.display("MESSAGE ONE USER"), "",
+        design.field("Registered users", "%d · page %d/%d" % (total, page, pages)),
+    ]
+    kb = []
+    for row in rows:
+        glyph, _ = design.status_word(row.get("state"))
+        lines.append(design.bullet("%s %s · %s · %s" % (
+            glyph, _user_label(row), row.get("telegram_id"), row.get("state"),
+        )))
+        kb.append([InlineKeyboardButton(
+            "%s %s · %s" % (glyph, _user_label(row), row.get("telegram_id")),
+            callback_data="admin:msg:user:%s" % row.get("telegram_id"),
+        )])
+    if not rows:
+        lines.append(design.note("No registered users."))
+    nav = []
+    if page > 1:
+        nav.append(InlineKeyboardButton("⬅️ Prev", callback_data="admin:msg:one:%d" % (page - 1)))
+    if page < pages:
+        nav.append(InlineKeyboardButton("➡️ Next", callback_data="admin:msg:one:%d" % (page + 1)))
+    if nav:
+        kb.append(nav)
+    kb.append([InlineKeyboardButton("🔍 Search Users", callback_data="admin:msg:search")])
+    await _screen(q, "\n".join(lines), msg_nav(kb))
+
+
+async def selected_overview(q, tg_id):
+    db = await get_db()
+    ids = sorted(_selected.get(tg_id, set()))
+    lines = [
+        design.admin_signature("Message Selected Users")[0], design.ADMIN_RULE,
+        design.display("MESSAGE SELECTED USERS"), "",
+        design.field("Selected recipients", len(ids)),
+        design.note("Add or remove users below. Blocked, suspended and other ineligible accounts are excluded."),
+        "",
+    ]
+    kb = []
+    for tid in ids:
+        row = await db.fetchone("SELECT * FROM users WHERE telegram_id=?", (tid,))
+        if not row:
+            continue
+        eligible = str(row.get("state")).upper() in ELIGIBLE_STATES
+        glyph, _ = design.status_word(row.get("state"))
+        lines.append(design.bullet("%s %s · %s · %s%s" % (
+            glyph, _user_label(row), tid, row.get("state"),
+            "" if eligible else " · EXCLUDED (ineligible status)",
+        )))
+        kb.append([InlineKeyboardButton(
+            "➖ Remove %s · %s" % (_user_label(row), tid),
+            callback_data="admin:msg:selrem:%s" % tid,
+        )])
+    eligible_ids = []
+    for tid in ids:
+        row = await db.fetchone("SELECT state FROM users WHERE telegram_id=?", (tid,))
+        if row and str(row.get("state")).upper() in ELIGIBLE_STATES:
+            eligible_ids.append(tid)
+    if eligible_ids:
+        kb.append([InlineKeyboardButton(
+            "✉️ Compose to %d selected recipients" % len(eligible_ids),
+            callback_data="admin:msg:selsend",
+        )])
+    kb.append([
+        InlineKeyboardButton("➕ Add / Search Users", callback_data="admin:msg:selsearch"),
+        InlineKeyboardButton("🧹 Clear Selection", callback_data="admin:msg:selclear"),
+    ])
+    await _screen(q, "\n".join(lines), msg_nav(kb))
+
+
+async def select_search_prompt(q):
+    lines = [
+        design.admin_signature("Add Selected Recipients")[0], design.ADMIN_RULE,
+        design.display("SEARCH USERS TO ADD"), "",
+        design.note("Send a username, display name or Telegram ID to find users."),
+        design.note("Send /cancel to stop."),
+    ]
+    await _screen(q, "\n".join(lines), msg_nav([[InlineKeyboardButton(
+        "❌ Cancel", callback_data="admin:msg:selected",
+    )]]))
+
+
+async def select_search_results(q, tg_id, query):
+    rows = await search_users(query, limit=12)
+    ids = _selected.setdefault(tg_id, set())
+    lines = [
+        design.admin_signature("Select Recipients")[0], design.ADMIN_RULE,
+        design.display("SELECT RECIPIENTS"), "",
+        design.field("Search", query), "",
+    ]
+    kb = []
+    for row in rows:
+        tid = int(row["telegram_id"])
+        mark = "✅" if tid in ids else "➕"
+        lines.append(design.bullet("%s %s · %s · %s" % (
+            design.status_word(row.get("state"))[0], _user_label(row), tid, row.get("state"),
+        )))
+        kb.append([InlineKeyboardButton(
+            "%s %s · %s" % (mark, _user_label(row), tid),
+            callback_data="admin:msg:seltoggle:%s" % tid,
+        )])
+    if not rows:
+        lines.append(design.note("No registered user matches that search."))
+    kb.append([InlineKeyboardButton("🟢 Done Selecting", callback_data="admin:msg:selected")])
+    await _screen(q, "\n".join(lines), msg_nav(kb))
+
+
+async def select_toggle(q, tg_id, target_id):
+    ids = _selected.setdefault(tg_id, set())
+    if target_id in ids:
+        ids.discard(target_id)
+    else:
+        ids.add(target_id)
+    db = await get_db()
+    row = await db.fetchone("SELECT * FROM users WHERE telegram_id=?", (target_id,))
+    if row:
+        await select_search_results(q, tg_id, str(target_id))
+    else:
+        await selected_overview(q, tg_id)
+
+
+async def confirmation_screen(q, tg_id, scope, ids, excluded, reasons, label):
+    lines = [
+        design.admin_signature("Broadcast Confirmation")[0], design.ADMIN_RULE,
+        design.display("BROADCAST CONFIRMATION"), "",
+        design.field("Target", label),
+        design.field("Intended recipient count", len(ids)),
+        design.field("Excluded recipient count", excluded),
+        "",
+        design.category("🚫", "Exclusion Reasons"),
+    ]
+    if reasons:
+        lines += [design.bullet(r) for r in reasons]
+    else:
+        lines.append(design.note("No excluded recipients in this scope."))
+    lines += ["", design.note("Next you will compose and preview the message before it is sent.")]
+    kb = []
+    if ids:
+        kb.append([InlineKeyboardButton(
+            "✉️ Compose Message (%d recipients)" % len(ids),
+            callback_data="admin:msg:bcast:%s" % scope,
+        )])
+    kb.append([InlineKeyboardButton("❌ Cancel", callback_data="admin:message")])
+    await _screen(q, "\n".join(lines), msg_nav(kb))
+
+
+async def all_eligible_confirm(q, tg_id):
+    recipients = await eligible_recipients()
+    excluded, reasons = await exclusion_summary()
+    ids = [int(r["telegram_id"]) for r in recipients]
+    await confirmation_screen(
+        q, tg_id, "all", ids, excluded, reasons, "All eligible users",
+    )
+
+
+async def status_menu(q, tg_id):
+    db = await get_db()
+    lines = [
+        design.admin_signature("Message by Account Status")[0], design.ADMIN_RULE,
+        design.display("MESSAGE BY ACCOUNT STATUS"), "",
+        design.note("Only APPROVED accounts are eligible for broadcasts. Other statuses are shown with their count and exclusion reason."),
+        "",
+    ]
+    kb = []
+    for state in STATUS_GROUPS:
+        count = await _one(db, "SELECT COUNT(*) c FROM users WHERE state=?", (state,))
+        eligible = state in ELIGIBLE_STATES
+        glyph, _ = design.status_word(state)
+        lines.append(design.bullet("%s %s · %d users · %s" % (
+            glyph, state, count, "ELIGIBLE" if eligible else "EXCLUDED (ineligible status)",
+        )))
+        if eligible and count:
+            kb.append([InlineKeyboardButton(
+                "🏷️ %s (%d eligible)" % (state, count),
+                callback_data="admin:msg:status:%s" % state,
+            )])
+    kb.append([InlineKeyboardButton("↩️ Message Users", callback_data="admin:message")])
+    await _screen(q, "\n".join(lines), msg_nav(kb, "admin:message"))
+
+
+async def status_confirm(q, tg_id, state):
+    state = state.upper()
+    if state in ELIGIBLE_STATES:
+        recipients = await eligible_recipients()
+        ids = [int(r["telegram_id"]) for r in recipients]
+        excluded, reasons = await exclusion_summary()
+        await confirmation_screen(q, tg_id, "status:%s" % state, ids, excluded, reasons,
+                                  "Account status %s" % state)
+        return
+    db = await get_db()
+    count = await _one(db, "SELECT COUNT(*) c FROM users WHERE state=?", (state,))
+    await confirmation_screen(
+        q, tg_id, "status:%s" % state, [], count,
+        ["%s: %d (account status is not eligible for broadcast)" % (state, count)],
+        "Account status %s" % state,
+    )
+
+
+async def group_menu(q, tg_id):
+    db = await get_db()
+    lines = [
+        design.admin_signature("Message by User Group")[0], design.ADMIN_RULE,
+        design.display("MESSAGE BY USER GROUP"), "",
+        design.note("Groups count only eligible APPROVED accounts."),
+        "",
+    ]
+    return lines
+
+
+async def group_confirm(q, tg_id, key):
+    db = await get_db()
+    where = "state='APPROVED'"
+    params = []
+    label = key
+    if key == "administrators":
+        rows = await db.fetchall(
+            "SELECT u.telegram_id, u.username, u.display_name FROM administrators a "
+            "JOIN users u ON u.telegram_id=a.telegram_id WHERE a.active=1 AND u.state='APPROVED'"
+        )
+        ids = [int(r["telegram_id"]) for r in rows]
+        excluded, reasons = await exclusion_summary()
+        await confirmation_screen(q, tg_id, "group:%s" % key, ids, excluded, reasons,
+                                  "Administrators")
+        return
+    if key == "new_users":
+        cutoff = (await db.fetchone("SELECT datetime('now','-7 days') d") or {}).get("d")
+        rows = await db.fetchall(
+            "SELECT telegram_id FROM users WHERE state='APPROVED' AND created_at >= ?", (cutoff,),
+        )
+        label = "New users (last 7 days)"
+    elif key == "outstanding_invoices":
+        rows = await db.fetchall(
+            "SELECT DISTINCT u.telegram_id FROM users u JOIN invoices i ON i.customer_telegram_id=u.telegram_id "
+            "WHERE u.state='APPROVED' AND i.balance > 0.004 AND i.status NOT IN ('DRAFT','CANCELLED')"
+        )
+        label = "Users with outstanding invoices"
+    elif key == "active_scanners":
+        cutoff = (await db.fetchone("SELECT datetime('now','-30 days') d") or {}).get("d")
+        rows = await db.fetchall(
+            "SELECT DISTINCT u.telegram_id FROM users u JOIN scan_jobs s ON s.user_telegram_id=u.telegram_id "
+            "WHERE u.state='APPROVED' AND s.created_at >= ?", (cutoff,),
+        )
+        label = "Active scanners (last 30 days)"
+    else:
+        rows = await db.fetchall("SELECT telegram_id FROM users WHERE state='APPROVED'")
+        label = "Approved users"
+    ids = [int(r["telegram_id"]) for r in rows]
+    excluded, reasons = await exclusion_summary()
+    await confirmation_screen(q, tg_id, "group:%s" % key, ids, excluded, reasons, label)
+
+
+async def group_screen(q, tg_id):
+    db = await get_db()
+    groups = [
+        ("approved_users", "Approved users", "All eligible accounts with APPROVED status."),
+        ("administrators", "Administrators", "Active administrators with an approved user account."),
+        ("new_users", "New users (last 7 days)", "Accounts registered in the last 7 days."),
+        ("active_scanners", "Active scanners (last 30 days)", "Users who ran a scan in the last 30 days."),
+        ("outstanding_invoices", "Users with outstanding invoices", "Customers with a positive open invoice balance."),
+    ]
+    lines = [
+        design.admin_signature("Message by User Group")[0], design.ADMIN_RULE,
+        design.display("MESSAGE BY USER GROUP"), "",
+        design.note("Groups include only eligible APPROVED accounts. Excluded accounts are shown with reasons before sending."),
+        "",
+    ]
+    kb = []
+    for key, label, description in groups:
+        lines.append(design.category("👥", label))
+        lines.append(design.note(description))
+        kb.append([InlineKeyboardButton("👥 " + label, callback_data="admin:msg:group:%s" % key)])
+    await _screen(q, "\n".join(lines), msg_nav(kb))
+
+
+async def broadcast_prompt(q, context, tg_id, scope):
+    if not await _permitted(tg_id):
+        return
+    lines = [
+        design.admin_signature("Compose Broadcast")[0], design.ADMIN_RULE,
+        design.display("COMPOSE BROADCAST"), "",
+        design.field("Target scope", scope),
+        design.note("Send the message text as your next message. It will be previewed before sending."),
+        design.note("Send /cancel to stop."),
+    ]
+    if context is not None and getattr(context, "user_data", None) is not None:
+        context.user_data["admin_broadcast_scope"] = scope
+        context.user_data["admin_msg_mode"] = "broadcast"
+        context.user_data.pop("admin_broadcast_text", None)
+    await _screen(q, "\n".join(lines), msg_nav([[InlineKeyboardButton(
+        "❌ Cancel", callback_data="admin:message",
+    )]]))
+
+
+async def resolve_scope(scope):
+    scope = str(scope or "all")
+    db = await get_db()
+    excluded, reasons = await exclusion_summary()
+    if scope == "all":
+        rows = await eligible_recipients()
+        return [int(r["telegram_id"]) for r in rows], excluded, reasons, "All eligible users"
+    if scope.startswith("status:"):
+        state = scope.split(":", 1)[1].upper()
+        if state not in ELIGIBLE_STATES:
+            rows = []
+        else:
+            rows = await db.fetchall(
+                "SELECT telegram_id FROM users WHERE state='APPROVED' ORDER BY id"
+            )
+        return [int(r["telegram_id"]) for r in rows], excluded, reasons, "Status %s" % state
+    if scope.startswith("group:"):
+        key = scope.split(":", 1)[1]
+        if key == "administrators":
+            rows = await db.fetchall(
+                "SELECT u.telegram_id FROM administrators a JOIN users u ON u.telegram_id=a.telegram_id "
+                "WHERE a.active=1 AND u.state='APPROVED'"
+            )
+        elif key == "new_users":
+            rows = await db.fetchall(
+                "SELECT telegram_id FROM users WHERE state='APPROVED' AND created_at >= datetime('now','-7 days')"
+            )
+        elif key == "active_scanners":
+            rows = await db.fetchall(
+                "SELECT DISTINCT u.telegram_id FROM users u JOIN scan_jobs s ON s.user_telegram_id=u.telegram_id "
+                "WHERE u.state='APPROVED' AND s.created_at >= datetime('now','-30 days')"
+            )
+        elif key == "outstanding_invoices":
+            rows = await db.fetchall(
+                "SELECT DISTINCT u.telegram_id FROM users u JOIN invoices i ON i.customer_telegram_id=u.telegram_id "
+                "WHERE u.state='APPROVED' AND i.balance > 0.004 AND i.status NOT IN ('DRAFT','CANCELLED')"
+            )
+        else:
+            rows = await db.fetchall("SELECT telegram_id FROM users WHERE state='APPROVED'")
+        return [int(r["telegram_id"]) for r in rows], excluded, reasons, "User group %s" % key
+    return [], excluded, reasons, scope
+
+
+async def _selected_eligible(tg_id):
+    db = await get_db()
+    ids = sorted(_selected.get(tg_id, set()))
+    eligible = []
+    excluded_reasons = []
+    for tid in ids:
+        row = await db.fetchone("SELECT telegram_id, state FROM users WHERE telegram_id=?", (tid,))
+        if row and str(row.get("state")).upper() in ELIGIBLE_STATES:
+            eligible.append(tid)
+        else:
+            excluded_reasons.append("%s: ineligible or missing account" % tid)
+    return eligible, excluded_reasons
+
+
+async def preview_broadcast(q, context, tg_id, text):
+    scope = (context.user_data or {}).get("admin_broadcast_scope") or "all"
+    if scope == "selected":
+        ids, excluded_reasons = await _selected_eligible(tg_id)
+        excluded = len(excluded_reasons)
+        reasons = excluded_reasons
+        label = "Selected users"
+    else:
+        ids, excluded, reasons, label = await resolve_scope(scope)
+    if context is not None and getattr(context, "user_data", None) is not None:
+        context.user_data["admin_broadcast_text"] = text
+    lines = [
+        design.admin_signature("Broadcast Preview")[0], design.ADMIN_RULE,
+        design.display("BROADCAST PREVIEW"), "",
+        design.field("Target", label),
+        design.field("Intended recipients", len(ids)),
+        design.field("Excluded recipients", excluded),
+        design.field("Message length", len(text)),
+        "",
+        design.category("👁️", "Message Preview"),
+        text[:1200],
+        "",
+        design.note("Confirm to send. Every recipient delivery result is recorded."),
+    ]
+    kb = []
+    if ids:
+        kb.append([InlineKeyboardButton(
+            "✅ Confirm & Send to %d Recipients" % len(ids),
+            callback_data="admin:msg:bcast_send",
+        )])
+    kb.append([InlineKeyboardButton("✏️ Edit Message", callback_data="admin:msg:bcast:%s" % scope)])
+    kb.append([InlineKeyboardButton("❌ Cancel", callback_data="admin:message")])
+    await _screen(q, "\n".join(lines), msg_nav(kb))
+
+
+async def send_broadcast(q, context, tg_id):
+    if not await _permitted(tg_id):
+        return
+    data = (context.user_data or {}) if context is not None else {}
+    scope = data.get("admin_broadcast_scope") or "all"
+    text = data.get("admin_broadcast_text")
+    if not text:
+        await _screen(q, "\n".join([
+            design.category(design.GLYPH["warning"], "No Message Composed"), "",
+            design.note("Compose a message before sending."),
+        ]), msg_nav([[InlineKeyboardButton("✉️ Compose", callback_data="admin:msg:bcast:%s" % scope)]]))
+        return
+    if scope == "selected":
+        ids, reasons = await _selected_eligible(tg_id)
+        excluded = len(reasons)
+        label = "Selected users"
+    else:
+        ids, excluded, reasons, label = await resolve_scope(scope)
+    db = await get_db()
+    broadcast_id = new_id("BC")
+    now = now_iso()
+    await db.insert("admin_message_batches", {
+        "broadcast_id": broadcast_id, "admin_telegram_id": tg_id, "scope": scope,
+        "subject": None, "message_text": text[:3500], "message_type": "TEXT",
+        "intended": len(ids), "excluded": excluded,
+        "excluded_reasons": "; ".join(reasons)[:2000],
+        "delivered": 0, "failed": 0, "pending": len(ids), "created_at": now,
+    })
+    bot = getattr(context, "bot", None) if context is not None else None
+    delivered = failed = 0
+    body = ("📩 Message from the DEIZZEN HOSTINTEL administrator\n\n" + text
+            + "\n\n⚡ POWERED BY DEIZZEN 001")[:4096]
+    for recipient in ids:
+        delivery_id = "MSG-" + uuid.uuid4().hex[:12]
+        msg_row = {
+            "delivery_id": delivery_id, "admin_telegram_id": tg_id,
+            "recipient_telegram_id": recipient, "message_text": text[:3500],
+            "status": "PENDING", "attempts": 1, "created_at": now,
+            "broadcast_id": broadcast_id, "message_type": "TEXT",
+        }
+        await db.insert("admin_messages", msg_row)
+        if bot is None:
+            await update_delivery(delivery_id, "FAILED", error="Telegram bot is not available.")
+            failed += 1
+            continue
+        try:
+            sent = await bot.send_message(chat_id=recipient, text=body)
+            await update_delivery(delivery_id, "DELIVERED",
+                                  telegram_message_id=getattr(sent, "message_id", None))
+            try:
+                from notifications.centre import SYSTEM, add
+                await add(recipient, SYSTEM, "admin_message", subject="Message from the administrator",
+                          detail=text[:240], dedupe_key="admin_message:%s" % delivery_id)
+            except Exception:
+                pass
+            delivered += 1
+        except Exception as e:
+            await update_delivery(delivery_id, "FAILED", error=str(e)[:300])
+            failed += 1
+    await db.update("admin_message_batches", {
+        "delivered": delivered, "failed": failed, "pending": 0, "finished_at": now_iso(),
+    }, "broadcast_id=?", (broadcast_id,))
+    await log_audit(tg_id, "message_broadcast", "broadcast", broadcast_id,
+                    "scope=%s intended=%d excluded=%d delivered=%d failed=%d" % (
+                        label, len(ids), excluded, delivered, failed,
+                    ))
+    if context is not None and getattr(context, "user_data", None) is not None:
+        context.user_data.pop("admin_broadcast_text", None)
+        context.user_data.pop("admin_broadcast_scope", None)
+    lines = [
+        design.admin_signature("Broadcast Complete")[0], design.ADMIN_RULE,
+        design.display("BROADCAST RESULT"), "",
+        design.field("Broadcast reference", broadcast_id),
+        design.field("Target", label),
+        design.field("Intended recipients", len(ids)),
+        design.field("Excluded recipients", excluded),
+        design.field("Delivered", delivered),
+        design.field("Failed", failed),
+        "",
+        design.note("DELIVERED means Telegram accepted the message. Inspect failed deliveries in Message History."),
+    ]
+    await _screen(q, "\n".join(lines), msg_nav([
+        [InlineKeyboardButton("📜 Message History", callback_data="admin:msg:batches")],
+        [InlineKeyboardButton("⚠️ Failed Deliveries", callback_data="admin:msg:history:failed")],
+    ], "admin:message"))
+
+
+async def batches_screen(q, tg_id, page=1):
+    db = await get_db()
+    batches = await db.fetchall("SELECT * FROM admin_message_batches ORDER BY id DESC LIMIT 20")
+    singles = await _one(db, "SELECT COUNT(*) c FROM admin_messages WHERE broadcast_id IS NULL")
+    lines = [
+        design.admin_signature("Message History")[0], design.ADMIN_RULE,
+        design.display("MESSAGE HISTORY"), "",
+        design.field("Broadcast batches", len(batches)),
+        design.field("Single-recipient messages", singles),
+        "",
+    ]
+    kb = []
+    if not batches:
+        lines.append(design.note("No broadcast batches have been sent yet."))
+    for row in batches:
+        lines.append(design.bullet("%s · sender %s · scope %s · intended %s · delivered %s · failed %s · %s" % (
+            row.get("broadcast_id"), row.get("admin_telegram_id"), row.get("scope"),
+            row.get("intended"), row.get("delivered"), row.get("failed"),
+            str(row.get("created_at") or "")[:19],
+        )))
+        lines.append(design.note("  type %s · excluded %s%s · content: %s" % (
+            row.get("message_type"), row.get("excluded"),
+            (" · reasons: " + str(row.get("excluded_reasons"))[:120]) if row.get("excluded_reasons") else "",
+            str(row.get("message_text") or "")[:160],
+        )))
+        kb.append([InlineKeyboardButton(
+            "📨 %s · %s delivered" % (row.get("broadcast_id"), row.get("delivered")),
+            callback_data="admin:msg:batch:%s" % row.get("broadcast_id"),
+        )])
+    kb.append([InlineKeyboardButton("📜 Individual Delivery Records", callback_data="admin:msg:history")])
+    await _screen(q, "\n".join(lines), submenu_kb("admin:sys:notifications", kb) if False else msg_nav(kb))
+
+
+async def batch_detail(q, tg_id, broadcast_id):
+    db = await get_db()
+    batch = await db.fetchone("SELECT * FROM admin_message_batches WHERE broadcast_id=?", (broadcast_id,))
+    if not batch:
+        await batches_screen(q, tg_id)
+        return
+    rows = await db.fetchall(
+        "SELECT * FROM admin_messages WHERE broadcast_id=? ORDER BY id", (broadcast_id,),
+    )
+    lines = [
+        design.admin_signature("Broadcast Detail")[0], design.ADMIN_RULE,
+        design.display("BROADCAST DETAIL"), "",
+        design.field("Broadcast reference", broadcast_id),
+        design.field("Sender administrator", batch.get("admin_telegram_id")),
+        design.field("Scope", batch.get("scope")),
+        design.field("Message type", batch.get("message_type")),
+        design.field("Created", str(batch.get("created_at") or "")[:19]),
+        design.field("Recipient count", batch.get("intended")),
+        design.field("Excluded count", batch.get("excluded")),
+        design.field("Delivered", batch.get("delivered")),
+        design.field("Failed", batch.get("failed")),
+        "",
+        design.field("Content", str(batch.get("message_text") or "")[:500]),
+        "",
+        design.category("📨", "Recipient-Level Results"),
+    ]
+    kb = []
+    for row in rows:
+        glyph, _ = design.status_word(row.get("status"))
+        lines.append(design.bullet("%s %s · recipient %s · %s%s" % (
+            glyph, row.get("delivery_id"), row.get("recipient_telegram_id"),
+            row.get("status"),
+            (" · error: " + str(row.get("error"))[:100]) if row.get("error") else "",
+        )))
+        if str(row.get("status") or "").upper() == "FAILED":
+            kb.append([InlineKeyboardButton(
+                "🔁 Retry %s" % row.get("delivery_id"),
+                callback_data="admin:msg:retry:%s" % row.get("delivery_id"),
+            )])
+    kb.append([InlineKeyboardButton("📜 Message History", callback_data="admin:msg:batches")])
+    await _screen(q, "\n".join(lines), msg_nav(kb, "admin:message"))
+
+
+async def templates_screen(q, tg_id):
+    await ensure_templates()
+    db = await get_db()
+    rows = await db.fetchall("SELECT * FROM admin_message_templates ORDER BY id")
+    lines = [
+        design.admin_signature("Saved Templates")[0], design.ADMIN_RULE,
+        design.display("SAVED TEMPLATES"), "",
+        design.note("Save reusable broadcast message content."),
+        "",
+    ]
+    kb = [[InlineKeyboardButton("➕ Add Template", callback_data="admin:msg:tpl:add")]]
+    for row in rows:
+        lines.append(design.bullet("%s %s · %s · %s" % (
+            "🟢" if row.get("active") else "⚪", row.get("template_id"),
+            row.get("name"), "ACTIVE" if row.get("active") else "INACTIVE",
+        )))
+        lines.append(design.note("  subject: %s" % (row.get("subject") or "-")))
+        lines.append(design.note("  " + str(row.get("body") or "")[:240]))
+        kb.append([
+            InlineKeyboardButton("✉️ Use", callback_data="admin:msg:tpl:use:%s" % row.get("template_id")),
+            InlineKeyboardButton(
+                "⏸️ Disable" if row.get("active") else "▶️ Enable",
+                callback_data="admin:msg:tpl:toggle:%s" % row.get("template_id"),
+            ),
+        ])
+    await _screen(q, "\n".join(lines), msg_nav(kb, "admin:message"))
+
+
+async def template_add_prompt(q):
+    lines = [
+        design.admin_signature("Add Message Template")[0], design.ADMIN_RULE,
+        design.display("ADD MESSAGE TEMPLATE"), "",
+        design.field("Format", "template_id | name | subject | body"),
+        design.note("Example: outage | Service outage | Service outage notice | Scans are paused."),
+        design.note("Send /cancel to stop."),
+    ]
+    await _screen(q, "\n".join(lines), msg_nav([[InlineKeyboardButton(
+        "❌ Cancel", callback_data="admin:msg:templates",
+    )]]))
+
+
+async def save_template(tg_id, raw):
+    parts = [p.strip() for p in str(raw or "").split("|", 3)]
+    if len(parts) < 4 or not parts[0] or not parts[3]:
+        raise ValueError("Send: template_id | name | subject | body")
+    tid = re_safe(parts[0])
+    if not tid:
+        raise ValueError("Template ID must use letters, numbers, dots or dashes.")
+    db = await get_db()
+    existing = await db.fetchone("SELECT id FROM admin_message_templates WHERE template_id=?", (tid,))
+    now = now_iso()
+    if existing:
+        await db.update("admin_message_templates", {
+            "name": parts[1][:120], "subject": parts[2][:160], "body": parts[3][:3500],
+            "active": 1, "updated_at": now,
+        }, "template_id=?", (tid,))
+    else:
+        await db.insert("admin_message_templates", {
+            "template_id": tid, "name": parts[1][:120], "subject": parts[2][:160],
+            "body": parts[3][:3500], "active": 1, "created_by": tg_id,
+            "created_at": now, "updated_at": now,
+        })
+    await log_audit(tg_id, "message_template_saved", "template", tid, parts[1])
+    return tid
+
+
+def re_safe(value):
+    import re
+    return re.sub(r"[^A-Za-z0-9._-]", "", str(value or ""))[:60]
+
+
+async def template_toggle(q, tg_id, template_id):
+    db = await get_db()
+    row = await db.fetchone("SELECT * FROM admin_message_templates WHERE template_id=?", (template_id,))
+    if row:
+        await db.update("admin_message_templates", {
+            "active": 0 if row.get("active") else 1, "updated_at": now_iso(),
+        }, "template_id=?", (template_id,))
+        await log_audit(tg_id, "message_template_toggled", "template", template_id,
+                        "active=%d" % (0 if row.get("active") else 1))
+    await templates_screen(q, tg_id)
+
+
+async def template_use(q, context, tg_id, template_id):
+    db = await get_db()
+    row = await db.fetchone("SELECT * FROM admin_message_templates WHERE template_id=?", (template_id,))
+    if not row or not row.get("active"):
+        await templates_screen(q, tg_id)
+        return
+    if context is not None and getattr(context, "user_data", None) is not None:
+        context.user_data["admin_broadcast_scope"] = "all"
+        context.user_data["admin_broadcast_text"] = str(row.get("body") or "")
+    ids = [int(r["telegram_id"]) for r in await eligible_recipients()]
+    excluded, reasons = await exclusion_summary()
+    lines = [
+        design.admin_signature("Template Broadcast Preview")[0], design.ADMIN_RULE,
+        design.display("TEMPLATE BROADCAST PREVIEW"), "",
+        design.field("Template", row.get("name")),
+        design.field("Target", "All eligible users"),
+        design.field("Intended recipients", len(ids)),
+        design.field("Excluded recipients", excluded),
+        "",
+        design.category("👁️", "Message Preview"),
+        str(row.get("body") or "")[:1200],
+    ]
+    kb = []
+    if ids:
+        kb.append([InlineKeyboardButton(
+            "✅ Confirm & Send to %d Recipients" % len(ids),
+            callback_data="admin:msg:bcast_send",
+        )])
+    kb.append([InlineKeyboardButton("✏️ Edit Message", callback_data="admin:msg:bcast:all")])
+    kb.append([InlineKeyboardButton("❌ Cancel", callback_data="admin:msg:templates")])
+    await _screen(q, "\n".join(lines), msg_nav(kb, "admin:message"))
+
+
+async def handle_text(update, context, text):
+    data = getattr(context, "user_data", None) or {}
+    mode = data.get("admin_msg_mode")
+    if not mode:
+        return False
+    tg_id = update.effective_user.id
+    if not await _permitted(tg_id):
+        data.pop("admin_msg_mode", None)
+        await update.message.reply_text("⛔ Message permission required.")
+        return True
+    data.pop("admin_msg_mode", None)
+    q = type("MsgTextQuery", (), {
+        "from_user": update.effective_user,
+        "message": update.effective_message,
+        "data": "",
+    })()
+    if mode == "select_search":
+        await select_search_results(q, tg_id, text.strip())
+        return True
+    if mode == "broadcast":
+        await preview_broadcast(q, context, tg_id, text.strip())
+        return True
+    if mode == "template_add":
+        try:
+            tid = await save_template(tg_id, text.strip())
+        except ValueError as e:
+            await update.message.reply_text("⚠️ " + str(e))
+            await template_add_prompt(q)
+            return True
+        await update.message.reply_text("✅ Template saved: %s" % tid)
+        await templates_screen(q, tg_id)
+        return True
+    return False

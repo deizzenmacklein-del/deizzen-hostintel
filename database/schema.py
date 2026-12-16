@@ -638,4 +638,381 @@ CREATE TABLE IF NOT EXISTS invoice_events (
 CREATE INDEX IF NOT EXISTS idx_invoice_events_invoice
     ON invoice_events(invoice_id, id);
 
+-- Phase 1 complete system schema.  All additions are additive so existing
+-- user, scan, report, invoice and audit data stays untouched.
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    version INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    applied_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS account_status_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_telegram_id INTEGER NOT NULL,
+    previous_state TEXT,
+    new_state TEXT NOT NULL,
+    actor_telegram_id INTEGER,
+    reason TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_status_history_user
+    ON account_status_history(user_telegram_id, id);
+
+CREATE TABLE IF NOT EXISTS user_activity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_telegram_id INTEGER NOT NULL,
+    activity_type TEXT NOT NULL,
+    detail TEXT,
+    reference TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_user_activity_user
+    ON user_activity(user_telegram_id, id);
+
+CREATE TABLE IF NOT EXISTS roles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT UNIQUE NOT NULL,
+    label TEXT NOT NULL,
+    permissions TEXT NOT NULL DEFAULT '',
+    protected INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id TEXT UNIQUE NOT NULL,
+    user_telegram_id INTEGER NOT NULL,
+    category TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    description TEXT NOT NULL,
+    reference TEXT,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    assigned_to INTEGER,
+    response TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_user_requests_owner
+    ON user_requests(user_telegram_id, id);
+CREATE INDEX IF NOT EXISTS idx_user_requests_status
+    ON user_requests(status);
+
+CREATE TABLE IF NOT EXISTS user_request_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    actor_telegram_id INTEGER,
+    detail TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(request_id) REFERENCES user_requests(request_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS source_aliases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    alias TEXT UNIQUE NOT NULL,
+    registry_number INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS source_duplicate_dismissals (
+    pair_key TEXT PRIMARY KEY,
+    dismissed_by INTEGER,
+    dismissed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bulk_operations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    bulk_id TEXT UNIQUE NOT NULL,
+    user_telegram_id INTEGER NOT NULL,
+    scan_type TEXT,
+    status TEXT NOT NULL DEFAULT 'QUEUED',
+    total INTEGER NOT NULL DEFAULT 0,
+    accepted INTEGER NOT NULL DEFAULT 0,
+    rejected INTEGER NOT NULL DEFAULT 0,
+    queued INTEGER NOT NULL DEFAULT 0,
+    running INTEGER NOT NULL DEFAULT 0,
+    completed INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0,
+    cancelled INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_bulk_owner ON bulk_operations(user_telegram_id, id);
+
+CREATE TABLE IF NOT EXISTS bulk_operation_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    bulk_id TEXT NOT NULL,
+    item_number INTEGER NOT NULL,
+    scan_id TEXT,
+    target TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'QUEUED',
+    error TEXT,
+    created_at TEXT NOT NULL,
+    finished_at TEXT,
+    UNIQUE(bulk_id, item_number),
+    FOREIGN KEY(bulk_id) REFERENCES bulk_operations(bulk_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_bulk_items_bulk ON bulk_operation_items(bulk_id, item_number);
+
+CREATE TABLE IF NOT EXISTS workers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    worker_id TEXT UNIQUE NOT NULL,
+    name TEXT,
+    status TEXT NOT NULL DEFAULT 'UNKNOWN',
+    current_task TEXT,
+    last_heartbeat TEXT,
+    active_tasks INTEGER NOT NULL DEFAULT 0,
+    failure_count INTEGER NOT NULL DEFAULT 0,
+    detail TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS operation_failures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    failure_id TEXT UNIQUE NOT NULL,
+    category TEXT NOT NULL,
+    reference_type TEXT,
+    reference_id TEXT,
+    actor_telegram_id INTEGER,
+    message TEXT NOT NULL,
+    diagnostic TEXT,
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    created_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_operation_failures_status
+    ON operation_failures(status, id);
+
+CREATE TABLE IF NOT EXISTS report_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_id TEXT UNIQUE NOT NULL,
+    report_type TEXT NOT NULL,
+    reference TEXT,
+    target TEXT,
+    owner_telegram_id INTEGER,
+    format TEXT,
+    status TEXT NOT NULL DEFAULT 'READY',
+    filename TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    generated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_report_records_owner
+    ON report_records(owner_telegram_id, id);
+
+CREATE TABLE IF NOT EXISTS report_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    template_id TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    active INTEGER NOT NULL DEFAULT 1,
+    updated_by INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS export_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    export_id TEXT UNIQUE NOT NULL,
+    export_type TEXT NOT NULL,
+    format TEXT NOT NULL,
+    requested_by INTEGER,
+    source_reference TEXT,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    filename TEXT,
+    file_size INTEGER,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_export_records_requester
+    ON export_records(requested_by, id);
+
+CREATE TABLE IF NOT EXISTS scheduled_reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    schedule_id TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    recipients TEXT,
+    frequency TEXT NOT NULL DEFAULT 'WEEKLY',
+    next_run_at TEXT,
+    last_run_at TEXT,
+    last_status TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_by INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS evidence_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    evidence_id TEXT UNIQUE NOT NULL,
+    image_scan_id TEXT,
+    scan_reference TEXT,
+    owner_telegram_id INTEGER NOT NULL,
+    target TEXT,
+    category TEXT NOT NULL DEFAULT 'IMAGE',
+    filename TEXT,
+    mime_type TEXT,
+    size_bytes INTEGER,
+    storage_path TEXT,
+    processing_status TEXT NOT NULL DEFAULT 'COMPLETED',
+    caption TEXT,
+    metadata_json TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_evidence_owner
+    ON evidence_records(owner_telegram_id, id);
+CREATE INDEX IF NOT EXISTS idx_evidence_scan
+    ON evidence_records(image_scan_id);
+
+CREATE TABLE IF NOT EXISTS notification_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    delivery_id TEXT UNIQUE NOT NULL,
+    notification_ref TEXT,
+    category TEXT,
+    recipient_telegram_id INTEGER NOT NULL,
+    message_text TEXT,
+    channel TEXT NOT NULL DEFAULT 'TELEGRAM',
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    telegram_message_id INTEGER,
+    error TEXT,
+    event_ref TEXT,
+    created_at TEXT NOT NULL,
+    delivered_at TEXT,
+    last_attempt_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_notif_delivery_recipient
+    ON notification_deliveries(recipient_telegram_id, id);
+
+CREATE TABLE IF NOT EXISTS notification_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    template_id TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    body TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    updated_by INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notification_policies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    policy_key TEXT UNIQUE NOT NULL,
+    event_type TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    recipient_role TEXT NOT NULL DEFAULT 'USER',
+    updated_by INTEGER,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS system_announcements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    announcement_id TEXT UNIQUE NOT NULL,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'INFO',
+    active INTEGER NOT NULL DEFAULT 1,
+    created_by INTEGER,
+    created_at TEXT NOT NULL,
+    expires_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS provider_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id TEXT UNIQUE NOT NULL,
+    provider_name TEXT NOT NULL,
+    target TEXT,
+    status TEXT NOT NULL,
+    response_code INTEGER,
+    error TEXT,
+    latency_ms INTEGER,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_provider_requests_name
+    ON provider_requests(provider_name, id);
+
+CREATE TABLE IF NOT EXISTS retention_policies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    policy_key TEXT UNIQUE NOT NULL,
+    table_name TEXT NOT NULL,
+    retention_days INTEGER,
+    protected INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    updated_by INTEGER,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS emoji_mappings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    mapping_key TEXT UNIQUE NOT NULL,
+    category TEXT NOT NULL,
+    label TEXT NOT NULL,
+    emoji TEXT NOT NULL,
+    description TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    updated_by INTEGER,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS emoji_change_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    mapping_key TEXT NOT NULL,
+    admin_telegram_id INTEGER,
+    previous_value TEXT,
+    new_value TEXT,
+    result TEXT NOT NULL DEFAULT 'OK',
+    changed_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_emoji_history_key
+    ON emoji_change_history(mapping_key, id);
+
+CREATE TABLE IF NOT EXISTS system_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT UNIQUE NOT NULL,
+    category TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'INFO',
+    message TEXT NOT NULL,
+    detail TEXT,
+    reference TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_system_events_created
+    ON system_events(created_at, id);
+
+CREATE TABLE IF NOT EXISTS admin_message_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    template_id TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    subject TEXT,
+    body TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_by INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS admin_message_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    broadcast_id TEXT UNIQUE NOT NULL,
+    admin_telegram_id INTEGER NOT NULL,
+    scope TEXT NOT NULL,
+    subject TEXT,
+    message_text TEXT,
+    message_type TEXT NOT NULL DEFAULT 'TEXT',
+    intended INTEGER NOT NULL DEFAULT 0,
+    excluded INTEGER NOT NULL DEFAULT 0,
+    excluded_reasons TEXT,
+    delivered INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0,
+    pending INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+
 """

@@ -1,14 +1,32 @@
 """User dashboard keyboards and the shared navigation controls."""
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot.ui import emoji
+
 BACK = "↩️ Back"
 BACK_SUBMENU = "↩️ Back to Submenu"
 BACK_SECTION = "↩️ Back to Section"
 MAIN_DASHBOARD = "🏠 Back to Main Dashboard"
 
 
+def back_text():
+    return emoji.get("navigation.back", "↩️") + " Back"
+
+
+def back_submenu_text():
+    return emoji.get("navigation.back_submenu", "↩️") + " Back to Submenu"
+
+
+def back_section_text():
+    return emoji.get("navigation.back_section", "↩️") + " Back to Section"
+
+
+def dashboard_text():
+    return emoji.get("navigation.dashboard", "🏠") + " Back to Main Dashboard"
+
+
 def back_row():
-    return [InlineKeyboardButton(BACK, callback_data="nav:back")]
+    return [InlineKeyboardButton(back_text(), callback_data="nav:back")]
 
 
 def nav_row(parent_callback, parent_label=BACK_SECTION, dashboard="user:menu",
@@ -16,9 +34,18 @@ def nav_row(parent_callback, parent_label=BACK_SECTION, dashboard="user:menu",
     """The two standard navigation options, plus optional Back."""
     row = []
     if include_back:
-        row.append(InlineKeyboardButton(BACK, callback_data="nav:back"))
-    row.append(InlineKeyboardButton(parent_label, callback_data=parent_callback))
-    row.append(InlineKeyboardButton(MAIN_DASHBOARD, callback_data=dashboard))
+        row.append(InlineKeyboardButton(back_text(), callback_data="nav:back"))
+    label = parent_label
+    if label == BACK_SECTION:
+        label = back_section_text()
+    elif label == BACK_SUBMENU:
+        label = back_submenu_text()
+    elif label == MAIN_DASHBOARD:
+        label = dashboard_text()
+    elif label == BACK:
+        label = back_text()
+    row.append(InlineKeyboardButton(label, callback_data=parent_callback))
+    row.append(InlineKeyboardButton(dashboard_text(), callback_data=dashboard))
     return row
 
 
@@ -30,91 +57,80 @@ def nav_rows(parent_callback, parent_label=BACK_SECTION, dashboard="user:menu",
     the submenu or section.  When the parent is a submenu, a separate
     ``Back to Section`` and the panel dashboard are also offered.
     """
+    label = parent_label
+    if label == BACK_SECTION:
+        label = back_section_text()
+    elif label == BACK_SUBMENU:
+        label = back_submenu_text()
+    elif label == MAIN_DASHBOARD:
+        label = dashboard_text()
     rows = []
     if include_back:
         rows.append(back_row())
     if section_callback:
         rows.append([
-            InlineKeyboardButton(parent_label, callback_data=parent_callback),
-            InlineKeyboardButton(BACK_SECTION, callback_data=section_callback),
+            InlineKeyboardButton(label, callback_data=parent_callback),
+            InlineKeyboardButton(back_section_text(), callback_data=section_callback),
         ])
-        rows.append([InlineKeyboardButton(MAIN_DASHBOARD, callback_data=dashboard)])
+        rows.append([InlineKeyboardButton(dashboard_text(), callback_data=dashboard)])
     else:
         rows.append([
-            InlineKeyboardButton(parent_label, callback_data=parent_callback),
-            InlineKeyboardButton(MAIN_DASHBOARD, callback_data=dashboard),
+            InlineKeyboardButton(label, callback_data=parent_callback),
+            InlineKeyboardButton(dashboard_text(), callback_data=dashboard),
         ])
     return rows
 
 
+def _btn(key, text, callback_data, fallback="📌"):
+    return InlineKeyboardButton("%s %s" % (emoji.get(key, fallback), text),
+                                callback_data=callback_data)
+
+
 def user_main_menu(admin=False):
-    """USER PANEL dashboard: every full-user area in a two-column grid."""
+    """USER PANEL dashboard: four primary tools in order and one Menu."""
     rows = [
         [
-            InlineKeyboardButton("🔍 Host Scanner", callback_data="user:host_scanner"),
-            InlineKeyboardButton("🔍 Subdomain Discovery", callback_data="user:discovery"),
+            _btn("scanner.image", "Image Scanner", "user:image", "🖼️"),
+            _btn("scanner.host", "Host Scanner", "user:host_scanner", "🌐"),
         ],
         [
-            InlineKeyboardButton("🖼️ Image Scanner", callback_data="user:image"),
-            InlineKeyboardButton("🌐 WebSocket Tester", callback_data="user:ws"),
+            _btn("scanner.subdomain", "Subdomain Discovery", "user:discovery", "🔎"),
+            _btn("scanner.websocket", "WebSocket Tester", "user:ws", "🔌"),
         ],
         [
-            InlineKeyboardButton("📄 My Reports", callback_data="user:reports"),
-            InlineKeyboardButton("🗂️ Scan History", callback_data="user:history"),
+            _btn("navigation.secondary_menu", "Menu", "user:usermenu", "📂"),
         ],
-        [
-            InlineKeyboardButton("👤 My Account", callback_data="user:account"),
-            InlineKeyboardButton("🔔 Notifications", callback_data="user:notifications"),
-        ],
-        [
-            InlineKeyboardButton("📥 Import", callback_data="import:menu"),
-            InlineKeyboardButton("❓ Help & Contact", callback_data="user:help"),
-        ],
-        [
-            InlineKeyboardButton("⚖️ Compare Scans", callback_data="user:compare"),
-            InlineKeyboardButton("📝 Send Request", callback_data="request:send"),
-        ],
-        [InlineKeyboardButton("🧾 My Invoices", callback_data="user:invoices")],
     ]
     if admin:
-        rows.append([InlineKeyboardButton("👑 Admin Panel", callback_data="admin:menu")])
+        rows.append([_btn("navigation.admin_panel", "Admin Panel", "admin:menu", "🛡️")])
     return InlineKeyboardMarkup(rows)
 
 
 def full_user_menu():
-    """USER PANEL all-tools view, including the Notifications Centre.
-
-    This is an internal view inside the USER PANEL, not a separate panel.
-    """
+    """USER PANEL secondary menu with exactly the eight required entries."""
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("🔍 Host Scanner", callback_data="user:host_scanner"),
-            InlineKeyboardButton("🔍 Subdomain Discovery", callback_data="user:discovery"),
+            _btn("user.reports", "My Reports", "user:reports", "📄"),
+            _btn("user.history", "Scan History", "user:history", "🗂️"),
         ],
         [
-            InlineKeyboardButton("🖼️ Image Scanner", callback_data="user:image"),
-            InlineKeyboardButton("🌐 WebSocket Tester", callback_data="user:ws"),
+            _btn("user.account", "My Account", "user:account", "👤"),
+            InlineKeyboardButton(
+                "%s Notifications" % emoji.get("notifications.center", "🔔"),
+                callback_data="notif:MENU",
+            ),
         ],
         [
-            InlineKeyboardButton("🗂️ My Scan History", callback_data="user:history"),
-            InlineKeyboardButton("⚖️ Compare Scans", callback_data="user:compare"),
+            _btn("user.import", "Import", "import:menu", "📥"),
+            _btn("user.help", "Help & Contact", "user:help", "❓"),
         ],
         [
-            InlineKeyboardButton("📄 My Reports", callback_data="user:reports"),
-            InlineKeyboardButton("👤 My Account", callback_data="user:account"),
+            _btn("user.request", "Send Request", "request:send", "📝"),
+            _btn("user.invoices", "My Invoices", "user:invoices", "🧾"),
         ],
-        [
-            InlineKeyboardButton("🧾 My Invoices", callback_data="user:invoices"),
-            InlineKeyboardButton("🔔 Notifications Centre", callback_data="notif:MENU"),
-        ],
-        [
-            InlineKeyboardButton("📥 Import", callback_data="import:menu"),
-            InlineKeyboardButton("❓ Help & Contact", callback_data="user:help"),
-        ],
-        [InlineKeyboardButton("📝 Send Request", callback_data="request:send")],
         back_row(),
-        [InlineKeyboardButton(BACK_SECTION, callback_data="user:usermenu"),
-         InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
+        [InlineKeyboardButton(back_section_text(), callback_data="user:menu"),
+         InlineKeyboardButton(dashboard_text(), callback_data="user:menu")],
     ])
 
 
@@ -129,12 +145,12 @@ def scan_mode_kb():
             InlineKeyboardButton("🎛️ Custom Scan", callback_data="scan:custom"),
         ],
         [InlineKeyboardButton("📦 Bulk Scan", callback_data="scan:bulk")],
-        nav_row("user:usermenu", include_back=True),
+        nav_row("user:usermenu", BACK_SECTION, include_back=True),
     ])
 
 
 def scan_input_kb():
-    return InlineKeyboardMarkup(nav_rows("user:host_scanner", include_back=True))
+    return InlineKeyboardMarkup(nav_rows("user:host_scanner", BACK_SECTION, include_back=True))
 
 
 def scan_running_kb(job_id, kind="host"):
@@ -162,29 +178,26 @@ def custom_scan_categories_kb(selected=None):
             row.append(InlineKeyboardButton(f"{mark}{label}", callback_data=f"scan:cat:{key}"))
         rows.append(row)
     rows.append([InlineKeyboardButton("🔄 Run Custom Scan", callback_data="scan:custom:run")])
-    rows.append(nav_row("user:host_scanner", include_back=True))
+    rows.append(nav_row("user:host_scanner", BACK_SECTION, include_back=True))
     return InlineKeyboardMarkup(rows)
 
 
 def main_panel_kb(admin=False, approved=False):
-    """Top-level entry: exactly USER PANEL and, for admins, ADMIN PANEL.
+    """Main Dashboard: User Panel and Admin Panel are both always visible.
 
-    An ordinary user sees only the User Panel.  The Admin Panel button is
-    shown only to an administrator; server-side checks protect its callbacks.
+    The Admin Panel button is shown to every user.  Access is enforced on the
+    server for every administrator callback.
     """
-    if admin:
-        return InlineKeyboardMarkup([[
-            InlineKeyboardButton("👤 User Panel", callback_data="user:menu"),
-            InlineKeyboardButton("👑 Admin Panel", callback_data="admin:menu"),
-        ]])
-    if approved:
-        return InlineKeyboardMarkup([[
-            InlineKeyboardButton("👤 User Panel", callback_data="user:menu"),
-        ]])
-    return InlineKeyboardMarkup([[
-        InlineKeyboardButton("👤 User Panel", callback_data="user:menu"),
-        InlineKeyboardButton("🔐 Request Access", callback_data="access:request"),
-    ]])
+    rows = [[
+        _btn("navigation.user_panel", "User Panel", "user:menu", "👤"),
+        _btn("navigation.admin_panel", "Admin Panel", "admin:menu", "🛡️"),
+    ]]
+    if not approved and not admin:
+        rows.append([InlineKeyboardButton(
+            "%s Request Access" % emoji.get("security.management", "🔐"),
+            callback_data="access:request",
+        )])
+    return InlineKeyboardMarkup(rows)
 
 
 def handoff_report_kb(job_id, back_callback="user:usermenu",
