@@ -91,7 +91,7 @@ async def test_image_scan_preserves_multiple_targets_and_hands_off_without_dupli
     host_calls = []
     discovery_calls = []
 
-    async def fake_host_scan(update, context, target, mode, cats, job_id=None):
+    async def fake_host_scan(update, context, target, mode, cats, job_id=None, **kwargs):
         host_calls.append((target, job_id))
         db = await get_db()
         await db.insert("scan_jobs", {

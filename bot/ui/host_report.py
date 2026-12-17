@@ -1020,6 +1020,17 @@ def http_rows(scan, include_security_headers=True, include_redirect_detail=True,
             rows.append(("field", f"{G['security']} Security headers set", ", ".join(sorted(present_headers))))
         if missing_headers:
             rows.append(("field", f"{G['warning']} Security headers not set", ", ".join(sorted(missing_headers))))
+    if present(http.get("websocket")):
+        rows.append(("field", f"{G['connection']} WebSocket upgrade", http.get("websocket")))
+    observed_headers = http.get("headers")
+    if include_security_headers and isinstance(observed_headers, dict) and observed_headers:
+        header_bits = [
+            f"{key}: {value}" for key, value in list(observed_headers.items())[:15]
+        ]
+        header_text = "; ".join(header_bits)
+        if len(header_text) > 600:
+            header_text = header_text[:600] + "..."
+        rows.append(("field", f"{G['request']} Response headers", header_text))
     if include_timings:
         timings = http.get("timings") if isinstance(http.get("timings"), dict) else {}
         for key, emoji, label in (
@@ -1999,6 +2010,8 @@ def overview_text(scan):
         status_rows.append(("field", f"{G['info']} Content type", http.get("content_type")))
     if present(final_url(scan)):
         status_rows.append(("field", f"{G['destination']} Final URL", final_url(scan)))
+    if present(http.get("websocket")):
+        status_rows.append(("field", f"{G['connection']} WebSocket upgrade", http.get("websocket")))
     lines.extend(_overview_block(G["http"], "HTTP / HTTPS", status_rows))
     lines.extend(_overview_block(G["cache"], "HTTP Cache", cache_overview_rows(scan)))
 

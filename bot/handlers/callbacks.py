@@ -2,7 +2,7 @@
 from bot.ui.emoji import get as _emoji_get
 import logging
 import re
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 from security.auth import check_scan_access, is_admin, has_permission
 from security.lockdown import user_actions_allowed
@@ -109,7 +109,7 @@ def _is_nav_recordable(data):
         action = parts[1] if len(parts) > 1 else ""
         return action in (
             "open", "targets", "target", "reports", "results", "history",
-            "settings", "latest", "upload", "auto", "roots", "report", "cancel",
+            "settings", "latest", "upload", "auto", "roots", "report",
         )
     if data.startswith("invoice:"):
         parts = data.split(":")
@@ -1018,10 +1018,13 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             section_pages, clamp_page, exec_summary, host_is_dead, DEAD_HOST_MESSAGE,
         )
         from bot.keyboards.scan_nav_kb import section_nav
-        from telegram import InlineKeyboardMarkup
+        # An Image Scanner host report keeps its own navigation context even
+        # when an older cache entry has no scan-kind metadata.
+        image_origin = None if discovery else (scan.get("image_origin") or None)
+        kind = cached.get("kind") or scan.get("kind") or "HOST_SCAN"
         dead_host = (
-            cached.get("kind") == "HOST_SCAN" and not discovery
-            and host_is_dead(scan)
+            kind == "HOST_SCAN" and not discovery
+            and not image_origin and host_is_dead(scan)
         )
         if dead_host and section not in ("menu", "full"):
             # A stale button from a dead-host report must not open an
@@ -1040,12 +1043,13 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
         if section == "menu":
-            cancellable = cached.get("kind") in ("HOST_SCAN", "PORT_SCAN") and cached.get("result", {}).get("status") in ("RUNNING", "PENDING", "STARTED")
+            cancellable = kind in ("HOST_SCAN", "PORT_SCAN") and cached.get("result", {}).get("status") in ("RUNNING", "PENDING", "STARTED")
             await replace_report(
                 q, exec_summary(scan),
                 markup=scan_result_menu(
-                    job_id, cached.get("kind"), cancellable=cancellable,
-                    discovery=discovery, provider=bool(scan.get("provider_intel")),
+                    job_id, kind, cancellable=cancellable,
+                    discovery=discovery, image=image_origin,
+                    provider=bool(scan.get("provider_intel")),
                     dead=dead_host,
                 ),
             )
@@ -1063,12 +1067,23 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             # cannot launch two scans against the same target.
             await clear_keyboard(q)
             from bot.handlers.scan_run import run_single_scan
+            rescan_kwargs = {"discovery_origin": discovery}
+            if image_origin:
+                rescan_kwargs["image_origin"] = image_origin
             await run_single_scan(
                 type("RescanUpdate", (), {
                     "effective_user": q.from_user,
                     "effective_message": q.message,
                 })(),
-                context, str(target), "auto", [], discovery_origin=discovery,
+                context, str(target), "auto", [], **rescan_kwargs,
+            )
+            return
+        if section == "full" and image_origin:
+            await replace_report(
+                q, "\n".join(section_pages(scan, "full", cached)),
+                markup=scan_result_menu(
+                    job_id, kind, image=image_origin,
+                ),
             )
             return
         if section == "full" and discovery:
@@ -1078,7 +1093,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await replace_report(
                 q, "\n".join(section_pages(scan, "full", cached)),
                 markup=scan_result_menu(
-                    job_id, cached.get("kind"), discovery=discovery,
+                    job_id, kind, discovery=discovery,
                 ),
             )
             return
@@ -1097,6 +1112,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 chunk,
                 reply_markup=section_nav(
                     job_id, section, page, total, discovery=discovery,
+                    image=image_origin,
                 ) if last else None,
                 parse_mode="HTML",
                 disable_web_page_preview=True,
@@ -1123,7 +1139,6 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await show_admin_delivery_history(q, page, status)
     elif data.startswith("admin:msg:retry:"):
         from bot.handlers.admin_messages import retry_delivery
-        from telegram import InlineKeyboardButton as _IKB, InlineKeyboardMarkup as _IKM
         delivery_id = data.split("admin:msg:retry:", 1)[-1]
         bot = getattr(context, "bot", None)
         result = await retry_delivery(bot, delivery_id) if bot is not None else {
@@ -1137,8 +1152,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     design.field("Telegram message ID", result.get("message_id")),
                     design.note("Telegram accepted the delivery on retry."),
                 ],
-                markup=_IKM([[ _IKB((_emoji_get('ui.delivery_history_e5e572', '📜') + " Delivery History"), callback_data="admin:msg:history") ],
-                             *_IKM([[_IKB(("%s Admin Panel" % _emoji_get("brand.admin", '👑')), callback_data="admin:menu")]]).inline_keyboard,
+                markup=InlineKeyboardMarkup([[ InlineKeyboardButton((_emoji_get('ui.delivery_history_e5e572', '📜') + " Delivery History"), callback_data="admin:msg:history") ],
+                             *InlineKeyboardMarkup([[InlineKeyboardButton(("%s Admin Panel" % _emoji_get("brand.admin", '👑')), callback_data="admin:menu")]]).inline_keyboard,
                              *[list(row) for row in back_to_admin_menu().inline_keyboard]]),
                 emoji=design.GLYPH["ok"],
             )
@@ -1146,8 +1161,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await page_message(
                 q, "Retry Not Completed",
                 [design.warning(str(result.get("error") or "Telegram rejected the delivery.")[:300])],
-                markup=_IKM([[ _IKB((_emoji_get('ui.delivery_history_e5e572', '📜') + " Delivery History"), callback_data="admin:msg:history") ],
-                             *_IKM([[_IKB(("%s Admin Panel" % _emoji_get("brand.admin", '👑')), callback_data="admin:menu")]]).inline_keyboard,
+                markup=InlineKeyboardMarkup([[ InlineKeyboardButton((_emoji_get('ui.delivery_history_e5e572', '📜') + " Delivery History"), callback_data="admin:msg:history") ],
+                             *InlineKeyboardMarkup([[InlineKeyboardButton(("%s Admin Panel" % _emoji_get("brand.admin", '👑')), callback_data="admin:menu")]]).inline_keyboard,
                              *[list(row) for row in back_to_admin_menu().inline_keyboard]]),
                 emoji=design.GLYPH["bad"],
             )

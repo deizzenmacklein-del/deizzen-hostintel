@@ -485,7 +485,11 @@ async def test_image_menu_and_upload_callback_arm_the_image_flow():
     assert "IMAGE SCANNER" in text
     calls = callbacks_in(update.callback_query.message.edits[-1][1])
     assert "image:upload" in calls and "image:settings" in calls
-    assert "image:host_scanner" in calls and "image:discovery" in calls
+    assert "image:auto" in calls and "image:results" in calls
+    # The canonical menu no longer duplicates Host Scanner, Discovery,
+    # reports or history entries.
+    assert "image:host_scanner" not in calls and "image:discovery" not in calls
+    assert "image:reports" not in calls and "image:history" not in calls
 
     update.callback_query = FakeQuery("image:upload", 1001)
     await callback_router(update, context)
@@ -544,7 +548,7 @@ async def test_scan_selected_runs_the_existing_host_scanner(monkeypatch):
     await store.update_scan(scan_id, status="COMPLETED")
     seen = []
 
-    async def fake_scan(update, context, target, mode, cats, job_id=None):
+    async def fake_scan(update, context, target, mode, cats, job_id=None, **kwargs):
         seen.append((target, job_id))
         return {"status": "SUCCESS", "job_id": job_id}
 
@@ -584,7 +588,7 @@ async def test_scan_selected_marks_a_missing_scan_result_as_failed(monkeypatch):
     await store.save_targets(scan_id, _scan_payload()["targets"])
     await store.update_scan(scan_id, status="COMPLETED")
 
-    async def no_result(update, context, target, mode, cats, job_id=None):
+    async def no_result(update, context, target, mode, cats, job_id=None, **kwargs):
         return None
 
     from bot.handlers import scan_run, image_ops
@@ -606,7 +610,7 @@ async def test_scan_selected_preserves_a_partial_host_scan(monkeypatch):
     await store.save_targets(scan_id, _scan_payload()["targets"])
     await store.update_scan(scan_id, status="COMPLETED")
 
-    async def partial_scan(update, context, target, mode, cats, job_id=None):
+    async def partial_scan(update, context, target, mode, cats, job_id=None, **kwargs):
         return {"status": "PARTIAL", "job_id": job_id}
 
     from bot.handlers import scan_run, image_ops
@@ -644,7 +648,7 @@ async def test_scan_all_includes_unselected_targets_and_stops_on_cancel(monkeypa
     await store.toggle_target(scan_id, 1)
     seen = []
 
-    async def fake_scan(update, context, target, mode, cats, job_id=None):
+    async def fake_scan(update, context, target, mode, cats, job_id=None, **kwargs):
         seen.append(target)
         return {"status": "SUCCESS", "job_id": job_id}
 
@@ -654,7 +658,11 @@ async def test_scan_all_includes_unselected_targets_and_stops_on_cancel(monkeypa
     await image_ops.handle_image_callback(q, FakeContext(), 1001, "image:scanall:%s" % scan_id)
     assert len(seen) == 3
     scan = await store.load_scan(scan_id, 1001)
-    assert all(item["selected"] for item in scan["targets"])
+    # Scan All scans every target once and never rewrites the individual
+    # selection the user made.
+    assert scan["targets"][0]["selected"] is False
+    assert all(item["selected"] for item in scan["targets"][1:])
+    assert len(seen) == 3
 
 
 @pytest.mark.asyncio
@@ -664,7 +672,7 @@ async def test_one_failed_target_does_not_stop_the_batch(monkeypatch):
     await store.update_scan(scan_id, status="COMPLETED")
     seen = []
 
-    async def fake_scan(update, context, target, mode, cats, job_id=None):
+    async def fake_scan(update, context, target, mode, cats, job_id=None, **kwargs):
         seen.append(target)
         if target == "www.example.com":
             raise RuntimeError("target failed")

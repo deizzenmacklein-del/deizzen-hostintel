@@ -201,6 +201,32 @@ def main_panel_kb(admin=False, approved=False):
     return InlineKeyboardMarkup(rows)
 
 
+def image_report_kb(job_id, image_origin=None):
+    """The six agreed actions below an Image Scanner host report.
+
+    The Image Scanner keeps its own navigation context: no Host Scanner,
+    DNS, IP or server submenus are added here.  Actions use two columns.
+    """
+    origin = image_origin or {}
+    back_callback = origin.get("back_callback") or "user:image"
+    if str(back_callback).startswith("image:open:"):
+        back_callback = "user:image"
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton((_emoji_get('ui.subdomains_cf87f0', '🌐') + " Subdomains"), callback_data=f"scanview:{job_id}:related"),
+            InlineKeyboardButton((_emoji_get('ui.rescan_f606d8', '🔄') + " Rescan"), callback_data=f"scanview:{job_id}:rescan"),
+        ],
+        [
+            InlineKeyboardButton((_emoji_get('ui.view_full_report_c9ebc9', '📄') + " View Full Report"), callback_data=f"scanview:{job_id}:full"),
+            InlineKeyboardButton((_emoji_get('reports.download', '📥') + " Download Report"), callback_data=f"export:{job_id}:menu"),
+        ],
+        [
+            InlineKeyboardButton((_emoji_get('navigation.back', '↩️') + " Back to Image Scanner"), callback_data="user:image"),
+            InlineKeyboardButton((_emoji_get('navigation.dashboard', '🏠') + " Main Dashboard"), callback_data="user:menu"),
+        ],
+    ])
+
+
 def handoff_report_kb(job_id, back_callback="user:usermenu",
                       back_label=BACK_SECTION):
     """The agreed actions after a Discovery-originated host scan."""

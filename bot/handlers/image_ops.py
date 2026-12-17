@@ -48,11 +48,6 @@ BATCH_HOST_LIMIT = 10
 BATCH_DISCOVERY_LIMIT = 3
 
 
-def _nav(parent, label=None):
-    from bot.keyboards.user_kb import BACK_SECTION, nav_row as user_nav_row
-    return user_nav_row(parent, parent_label=label or BACK_SECTION, include_back=True)
-
-
 def _back_main():
     from bot.keyboards.user_kb import nav_rows
     return InlineKeyboardMarkup(nav_rows("user:image", include_back=True))
@@ -68,11 +63,94 @@ async def _report(q, text, markup=None):
     await replace_report(q, text, markup=markup)
 
 
+async def _has_latest_scan(tg_id):
+    """Return True when the account has any stored Image Scanner scan."""
+    try:
+        return bool(await store.latest_scan(tg_id))
+    except Exception as e:
+        logger.debug("image latest scan probe failed: %s", e)
+        return False
+
+
+def _user_data(context):
+    """Return the mutable user-data dict, or None when unavailable."""
+    data = getattr(context, "user_data", None) if context is not None else None
+    return data if isinstance(data, dict) else None
+
+
+def _pending_key(kind, scan_id):
+    return "image_pending_%s:%s" % (kind, scan_id)
+
+
+def _store_pending(context, kind, scan_id, values):
+    data = _user_data(context)
+    if data is None:
+        return
+    key = _pending_key(kind, scan_id)
+    if values:
+        data[key] = list(values)
+    else:
+        data.pop(key, None)
+
+
+def _peek_pending(context, kind, scan_id):
+    data = _user_data(context)
+    if data is None:
+        return []
+    value = data.get(_pending_key(kind, scan_id), [])
+    return list(value) if isinstance(value, (list, tuple, set)) else []
+
+
+def _pop_pending(context, kind, scan_id):
+    data = _user_data(context)
+    if data is None:
+        return []
+    value = data.pop(_pending_key(kind, scan_id), [])
+    return list(value) if isinstance(value, (list, tuple, set)) else []
+
+
+def _safe_int(value, default=0):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _busy_text(scan, title):
+    return "\n".join([
+        design.category(design.GLYPH["warning"], title), "",
+        design.field("Scan reference", scan.get("image_scan_id")),
+        design.warning("An investigation is already running for this image scan."),
+        design.note("Cancel it first, or wait for it to finish."),
+    ])
+
+
+def _busy_markup(scan):
+    scan_id = scan.get("image_scan_id")
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(
+                (_emoji_get('navigation.cancel', '❌') + " Cancel Image Scan"),
+                callback_data="image:cancel:%s" % scan_id,
+            ),
+            InlineKeyboardButton(
+                (_emoji_get('navigation.back', '↩️') + " Back to Image Scanner"),
+                callback_data="user:image",
+            ),
+        ],
+        [InlineKeyboardButton(
+            (_emoji_get('navigation.dashboard', '🏠') + " Main Dashboard"),
+            callback_data="user:menu",
+        )],
+    ])
+
+
 async def show_image_menu(q, context, tg_id):
-    """Render the Image Scanner submenu (caller already checked access)."""
+    """Render the one canonical Image Scanner menu (access already checked)."""
     if context is not None and getattr(context, "user_data", None) is not None:
         context.user_data.pop(IMAGE_MODE, None)
-    await _screen(q, view.menu_text(), markup=image_menu_kb())
+    has_scan = await _has_latest_scan(tg_id)
+    await _screen(q, view.menu_text(), markup=image_menu_kb(has_scan=has_scan))
 
 
 async def image_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -86,8 +164,10 @@ async def image_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if context is not None and getattr(context, "user_data", None) is not None:
         context.user_data.pop(IMAGE_MODE, None)
+    has_scan = await _has_latest_scan(tg_id)
     await update.effective_message.reply_text(
-        render(view.menu_text()), parse_mode="HTML", reply_markup=image_menu_kb(),
+        render(view.menu_text()), parse_mode="HTML",
+        reply_markup=image_menu_kb(has_scan=has_scan),
     )
 
 
@@ -398,7 +478,10 @@ async def process_image_upload(update, context, tg_id, raw, filename, mime_type)
 
 
 def _owned(scan, tg_id):
-    return scan is not None and int(scan.get("user_telegram_id") or 0) == int(tg_id)
+    return (
+        scan is not None
+        and _safe_int(scan.get("user_telegram_id"), 0) == _safe_int(tg_id, 0)
+    )
 
 
 async def _load_owned(scan_id, tg_id):
@@ -416,8 +499,11 @@ def _number(value):
 
 
 def _target(scan, number):
+    wanted = _safe_int(number, 0)
+    if wanted <= 0:
+        return None
     for item in scan.get("targets") or []:
-        if int(item.get("target_number") or 0) == int(number):
+        if _safe_int(item.get("target_number"), 0) == wanted:
             return item
     return None
 
@@ -425,12 +511,13 @@ def _target(scan, number):
 def _roots_selection(context, scan):
     key = "image_roots:%s" % scan.get("image_scan_id")
     roots = discovery_roots(scan.get("targets") or [])
-    selected = context.user_data.get(key) if context is not None else None
+    data = _user_data(context)
+    selected = data.get(key) if data is not None else None
     if not isinstance(selected, set):
         selected = set(roots)
     selected = {root for root in selected if root in roots}
-    if context is not None and getattr(context, "user_data", None) is not None:
-        context.user_data[key] = selected
+    if data is not None:
+        data[key] = selected
     return selected
 
 
@@ -568,47 +655,52 @@ def _batch_summary(scan, lines, status=None):
     return "\n".join(body)
 
 
-def _batch_kb(scan_id, label=None, remaining=0, remaining_callback=None):
-    from bot.keyboards.user_kb import BACK_SUBMENU, nav_rows
+def _batch_kb(scan_id, remaining=0, remaining_callback=None):
+    results = InlineKeyboardButton(
+        (_emoji_get('ui.scan_results_4b0589', '📊') + " Scan Results"),
+        callback_data="image:results:%s" % scan_id,
+    )
     rows = []
     if remaining and remaining_callback:
-        rows.append([InlineKeyboardButton(
-            "▶️ Continue with %d remaining" % remaining,
-            callback_data="%s:%s" % (remaining_callback, scan_id),
-        )])
-    rows.append([InlineKeyboardButton(
-        (_emoji_get('ui.scan_results_4b0589', '📊') + " Scan Results"), callback_data="image:results:%s" % scan_id,
-    )])
-    rows.extend(nav_rows(
-        "image:open:%s" % scan_id, BACK_SUBMENU, include_back=True,
-        section_callback="user:image",
-    ))
+        rows.append([
+            InlineKeyboardButton(
+                "▶️ Continue with %d remaining" % remaining,
+                callback_data="%s:%s" % (remaining_callback, scan_id),
+            ),
+            results,
+        ])
+    else:
+        rows.append([results])
+    rows.append([
+        InlineKeyboardButton(
+            (_emoji_get('navigation.back', '↩️') + " Back to Image Scanner"),
+            callback_data="user:image",
+        ),
+        InlineKeyboardButton(
+            (_emoji_get('navigation.dashboard', '🏠') + " Main Dashboard"),
+            callback_data="user:menu",
+        ),
+    ])
     return InlineKeyboardMarkup(rows)
 
 
 async def _scan_hosts(q, context, tg_id, scan, targets):
     """Run the existing Host Scanner for selected targets, one at a time."""
     if str(scan.get("status") or "").upper() in ("RUNNING", "PROCESSING"):
-        await _screen(q, "\n".join([
-            design.category((_emoji_get('ui.glyph_desktop_computer_716bbe', '🖥️')), "Image · Host Scanner"), "",
-            design.field("Scan reference", scan.get("image_scan_id")),
-            design.warning("An investigation is already running for this image scan."),
-            design.note("Cancel it first, or wait for it to finish."),
-        ]), markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton(
-                (_emoji_get('navigation.cancel', '❌') + " Cancel Image Scan"), callback_data="image:cancel:%s" % scan.get("image_scan_id"),
-            ),
-        ], _nav("image:open:%s" % scan.get("image_scan_id"), label=("%s Back to Submenu" % _emoji_get("navigation.back_submenu", "↩️")))]))
+        await _screen(
+            q, _busy_text(scan, "Image · Host Scanner"),
+            markup=_busy_markup(scan),
+        )
         return
     requested = list(targets or [])
     targets = requested[:BATCH_HOST_LIMIT]
+    scan_id = scan.get("image_scan_id")
     if not targets:
         await _screen(q, "\n".join([
             design.category((_emoji_get('ui.glyph_desktop_computer_716bbe', '🖥️')), "Image · Host Scanner"), "",
             design.warning("Select at least one extracted target first."),
         ]), markup=image_targets_kb(scan, 1))
         return
-    scan_id = scan["image_scan_id"]
     from bot.handlers.callbacks import clear_keyboard
     await clear_keyboard(q)
     await store.update_scan(
@@ -620,13 +712,14 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
             design.field("Image scan", scan_id),
             design.field("Selected", len(requested)),
             design.field("This batch", len(targets)),
-            design.note("Starting the first existing Host Scanner run."),
+            design.note("Starting the existing Host Scanner runs."),
         ])),
         parse_mode="HTML",
         reply_markup=image_processing_kb(scan_id),
     )
     fake = _ScanUpdate(q)
     completed = failed = partial = cancelled = 0
+    processed = 0
     for index, item in enumerate(targets, start=1):
         if await _is_cancelled(scan_id):
             break
@@ -641,6 +734,10 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
             from bot.handlers.scan_run import run_single_scan
             result = await run_single_scan(
                 fake, context, host, "auto", [], job_id=job_id,
+                image_origin={
+                    "image_scan_id": scan_id,
+                    "back_callback": "user:image",
+                },
             )
             status = _batch_status((result or {}).get("status"))
         except Exception:
@@ -648,6 +745,7 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
             status = "FAILED"
             await store.update_link(scan_id, "HOST_SCAN", job_id, status)
             failed += 1
+            processed = index
             continue
         await store.update_link(scan_id, "HOST_SCAN", job_id, status)
         if status == "COMPLETED":
@@ -658,10 +756,17 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
             cancelled += 1
         else:
             failed += 1
+        processed = index
         if status == "CANCELLED" or await _is_cancelled(scan_id):
             break
-    remaining = max(0, len(requested) - len(targets))
-    if targets and failed == len(targets):
+    pending_items = requested[processed:]
+    remaining = len(pending_items)
+    _store_pending(
+        context, "hosts", scan_id,
+        [item.get("target_number") for item in pending_items],
+    )
+    unprocessed = max(0, len(targets) - processed)
+    if targets and failed == len(targets) and not remaining:
         final_status = "FAILED"
     elif failed or partial or cancelled or remaining:
         final_status = "PARTIAL"
@@ -670,7 +775,7 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
     if not await _is_cancelled(scan_id):
         await store.update_scan(scan_id, status=final_status, finished_at=now_iso())
         await _notify_image(scan_id, final_status, tg_id=tg_id)
-    scan = await store.load_scan(scan_id, tg_id)
+    scan = await store.load_scan(scan_id, tg_id) or {"image_scan_id": scan_id}
     if await _is_cancelled(scan_id):
         try:
             await batch_message.edit_text(
@@ -687,7 +792,8 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
         design.field("Partial", partial),
         design.field("Failed", failed),
         design.field("Cancelled", cancelled),
-        design.field("Remaining beyond limit", remaining),
+        design.field("Unprocessed", unprocessed),
+        design.field("Remaining", remaining),
     ]
     try:
         await batch_message.edit_text(
@@ -703,26 +809,20 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
 
 async def _discover_roots(q, context, tg_id, scan, roots):
     if str(scan.get("status") or "").upper() in ("RUNNING", "PROCESSING"):
-        await _screen(q, "\n".join([
-            design.category(design.GLYPH["discovery"], "Image · Subdomain Discovery"), "",
-            design.field("Scan reference", scan.get("image_scan_id")),
-            design.warning("An investigation is already running for this image scan."),
-            design.note("Cancel it first, or wait for it to finish."),
-        ]), markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton(
-                (_emoji_get('navigation.cancel', '❌') + " Cancel Image Scan"), callback_data="image:cancel:%s" % scan.get("image_scan_id"),
-            ),
-        ], _nav("image:open:%s" % scan.get("image_scan_id"), label=("%s Back to Submenu" % _emoji_get("navigation.back_submenu", "↩️")))]))
+        await _screen(
+            q, _busy_text(scan, "Image · Subdomain Discovery"),
+            markup=_busy_markup(scan),
+        )
         return
     requested = list(roots or [])
     roots = requested[:BATCH_DISCOVERY_LIMIT]
+    scan_id = scan.get("image_scan_id")
     if not roots:
         await _screen(q, "\n".join([
             design.category(design.GLYPH["discovery"], "Image · Subdomain Discovery"), "",
             design.warning("Select at least one public root domain first."),
         ]), markup=image_roots_kb(scan, set()))
         return
-    scan_id = scan["image_scan_id"]
     from bot.handlers.callbacks import clear_keyboard
     await clear_keyboard(q)
     await store.update_scan(
@@ -741,6 +841,7 @@ async def _discover_roots(q, context, tg_id, scan, roots):
     )
     fake = _ScanUpdate(q)
     completed = failed = partial = cancelled = 0
+    processed = 0
     for index, root in enumerate(roots, start=1):
         if await _is_cancelled(scan_id):
             break
@@ -762,6 +863,7 @@ async def _discover_roots(q, context, tg_id, scan, roots):
             status = "FAILED"
             await store.update_link(scan_id, "DISCOVERY", job_id, status)
             failed += 1
+            processed = index
             continue
         await store.update_link(scan_id, "DISCOVERY", job_id, status)
         if status == "COMPLETED":
@@ -772,10 +874,14 @@ async def _discover_roots(q, context, tg_id, scan, roots):
             cancelled += 1
         else:
             failed += 1
+        processed = index
         if status == "CANCELLED" or await _is_cancelled(scan_id):
             break
-    remaining = max(0, len(requested) - len(roots))
-    if roots and failed == len(roots):
+    pending_roots = requested[processed:]
+    remaining = len(pending_roots)
+    _store_pending(context, "roots", scan_id, pending_roots)
+    unprocessed = max(0, len(roots) - processed)
+    if roots and failed == len(roots) and not remaining:
         final_status = "FAILED"
     elif failed or partial or cancelled or remaining:
         final_status = "PARTIAL"
@@ -784,7 +890,7 @@ async def _discover_roots(q, context, tg_id, scan, roots):
     if not await _is_cancelled(scan_id):
         await store.update_scan(scan_id, status=final_status, finished_at=now_iso())
         await _notify_image(scan_id, final_status, tg_id=tg_id)
-    scan = await store.load_scan(scan_id, tg_id)
+    scan = await store.load_scan(scan_id, tg_id) or {"image_scan_id": scan_id}
     if await _is_cancelled(scan_id):
         try:
             await batch_message.edit_text(
@@ -801,7 +907,8 @@ async def _discover_roots(q, context, tg_id, scan, roots):
         design.field("Partial", partial),
         design.field("Failed", failed),
         design.field("Cancelled", cancelled),
-        design.field("Remaining beyond limit", remaining),
+        design.field("Unprocessed", unprocessed),
+        design.field("Remaining", remaining),
     ]
     try:
         await batch_message.edit_text(
@@ -833,19 +940,42 @@ class _AutoQuery:
         return await self.message.edit_message_reply_markup(reply_markup=reply_markup)
 
 
-async def _automatic_run(update, context, tg_id, progress, scan):
+async def _automatic_run(update, context, tg_id, progress, scan,
+                         hosts=None, roots=None, continuation=False):
     """Automatic Image Scan: OCR first, then real investigations, one summary.
 
-    The workflow reuses the existing Host Scanner and Subdomain Discovery
-    engines.  It does not repeat OCR and it sends one consolidated completion
-    message that reports the real PARTIAL / FAILED / CANCELLED state.
+    Selection rule: host targets are the individually selected targets.  Root
+    domains are derived only from those selected targets.  A continuation uses
+    the stored pending queues, so completed work is never repeated.
     """
     scan_id = scan["image_scan_id"]
-    targets = [t for t in scan.get("targets") or [] if t.get("selected")]
-    all_roots = discovery_roots(scan.get("targets") or [])
-    batch_targets = targets[:BATCH_HOST_LIMIT]
-    batch_roots = all_roots[:BATCH_DISCOVERY_LIMIT]
-    remaining = (len(targets) - len(batch_targets)) + (len(all_roots) - len(batch_roots))
+    if str(scan.get("status") or "").upper() in ("RUNNING", "PROCESSING"):
+        await _screen(
+            _AutoQuery(update, progress), _busy_text(scan, "Image Scanner · Automatic Investigation"),
+            markup=_busy_markup(scan),
+        )
+        return
+    all_targets = list(scan.get("targets") or [])
+    if hosts is None:
+        requested_targets = [t for t in all_targets if t.get("selected")]
+    else:
+        wanted = {_safe_int(number, 0) for number in hosts}
+        requested_targets = [
+            t for t in all_targets
+            if _safe_int(t.get("target_number"), 0) in wanted
+        ]
+    valid_roots = discovery_roots(all_targets)
+    if roots is None:
+        requested_roots = discovery_roots(requested_targets)
+    else:
+        requested_roots = [root for root in roots if root in valid_roots]
+    batch_targets = requested_targets[:BATCH_HOST_LIMIT]
+    batch_roots = requested_roots[:BATCH_DISCOVERY_LIMIT]
+    _store_pending(
+        context, "hosts", scan_id,
+        [t.get("target_number") for t in requested_targets[len(batch_targets):]],
+    )
+    _store_pending(context, "roots", scan_id, requested_roots[len(batch_roots):])
     q = _AutoQuery(update, progress)
     from bot.handlers.callbacks import clear_keyboard
     await clear_keyboard(q)
@@ -870,6 +1000,8 @@ async def _automatic_run(update, context, tg_id, progress, scan):
     completed = partial = failed = cancelled = 0
     total_steps = len(batch_targets) + len(batch_roots)
     step = 0
+    processed_hosts = 0
+    processed_roots = 0
     for item in batch_targets:
         if await _is_cancelled(scan_id):
             break
@@ -882,6 +1014,10 @@ async def _automatic_run(update, context, tg_id, progress, scan):
             from bot.handlers.scan_run import run_single_scan
             result = await run_single_scan(
                 fake, context, host, "auto", [], job_id=job_id,
+                image_origin={
+                    "image_scan_id": scan_id,
+                    "back_callback": "user:image",
+                },
             )
             status = _batch_status((result or {}).get("status"))
         except Exception:
@@ -889,6 +1025,7 @@ async def _automatic_run(update, context, tg_id, progress, scan):
             status = "FAILED"
             await store.update_link(scan_id, "HOST_SCAN", job_id, status)
             failed += 1
+            processed_hosts += 1
             continue
         await store.update_link(scan_id, "HOST_SCAN", job_id, status)
         if status == "COMPLETED":
@@ -899,6 +1036,7 @@ async def _automatic_run(update, context, tg_id, progress, scan):
             cancelled += 1
         else:
             failed += 1
+        processed_hosts += 1
         if status == "CANCELLED" or await _is_cancelled(scan_id):
             break
     for root in batch_roots:
@@ -920,6 +1058,7 @@ async def _automatic_run(update, context, tg_id, progress, scan):
             status = "FAILED"
             await store.update_link(scan_id, "DISCOVERY", job_id, status)
             failed += 1
+            processed_roots += 1
             continue
         await store.update_link(scan_id, "DISCOVERY", job_id, status)
         if status == "COMPLETED":
@@ -930,12 +1069,27 @@ async def _automatic_run(update, context, tg_id, progress, scan):
             cancelled += 1
         else:
             failed += 1
+        processed_roots += 1
         if status == "CANCELLED" or await _is_cancelled(scan_id):
             break
+    pending_hosts = requested_targets[processed_hosts:]
+    pending_roots = requested_roots[processed_roots:]
+    remaining_hosts = len(pending_hosts)
+    remaining_roots = len(pending_roots)
+    remaining = remaining_hosts + remaining_roots
+    _store_pending(
+        context, "hosts", scan_id,
+        [t.get("target_number") for t in pending_hosts],
+    )
+    _store_pending(context, "roots", scan_id, pending_roots)
+    unprocessed = (
+        max(0, len(batch_targets) - processed_hosts)
+        + max(0, len(batch_roots) - processed_roots)
+    )
     if await _is_cancelled(scan_id):
         await store.mark_cancelled(scan_id)
         await _notify_image(scan_id, "CANCELLED", tg_id=tg_id)
-        scan = await store.load_scan(scan_id, tg_id)
+        scan = await store.load_scan(scan_id, tg_id) or {"image_scan_id": scan_id}
         try:
             await batch_message.edit_text(
                 render(view.cancelled_text(scan)), parse_mode="HTML",
@@ -944,7 +1098,7 @@ async def _automatic_run(update, context, tg_id, progress, scan):
         except Exception as e:
             logger.debug("automatic cancel edit failed: %s", e)
         return
-    if total_steps and failed == total_steps:
+    if total_steps and failed == total_steps and not remaining:
         final_status = "FAILED"
     elif failed or partial or cancelled or remaining:
         final_status = "PARTIAL"
@@ -952,29 +1106,97 @@ async def _automatic_run(update, context, tg_id, progress, scan):
         final_status = "COMPLETED"
     await store.update_scan(scan_id, status=final_status, finished_at=now_iso())
     await _notify_image(scan_id, final_status, tg_id=tg_id)
-    scan = await store.load_scan(scan_id, tg_id)
+    scan = await store.load_scan(scan_id, tg_id) or {"image_scan_id": scan_id}
     lines = [
-        design.field("Total targets", len(scan.get("targets") or [])),
+        design.field("Total targets", len(all_targets)),
+        design.field("Selected targets", len(requested_targets)),
         design.field("Host targets investigated", len(batch_targets)),
         design.field("Root domains investigated", len(batch_roots)),
         design.field("Successfully investigated", completed),
         design.field("Partial", partial),
         design.field("Failed", failed),
         design.field("Cancelled", cancelled),
-        design.field("Remaining", remaining),
+        design.field("Unprocessed", unprocessed),
+        design.field("Remaining hosts", remaining_hosts),
+        design.field("Remaining roots", remaining_roots),
+        design.field("Remaining total", remaining),
     ]
+    rows = []
+    if remaining:
+        rows.append([
+            InlineKeyboardButton(
+                "▶️ Continue with %d remaining" % remaining,
+                callback_data="image:autocontinue:%s" % scan_id,
+            ),
+            InlineKeyboardButton(
+                (_emoji_get('ui.scan_results_4b0589', '📊') + " Scan Results"),
+                callback_data="image:results:%s" % scan_id,
+            ),
+        ])
+    else:
+        rows.append([
+            InlineKeyboardButton(
+                (_emoji_get('ui.scan_results_4b0589', '📊') + " Scan Results"),
+                callback_data="image:results:%s" % scan_id,
+            ),
+            InlineKeyboardButton(
+                (_emoji_get('navigation.back', '↩️') + " Back to Image Scanner"),
+                callback_data="user:image",
+            ),
+        ])
+    if remaining:
+        rows.append([
+            InlineKeyboardButton(
+                (_emoji_get('navigation.back', '↩️') + " Back to Image Scanner"),
+                callback_data="user:image",
+            ),
+            InlineKeyboardButton(
+                (_emoji_get('navigation.dashboard', '🏠') + " Main Dashboard"),
+                callback_data="user:menu",
+            ),
+        ])
+    else:
+        rows.append([InlineKeyboardButton(
+            (_emoji_get('navigation.dashboard', '🏠') + " Main Dashboard"),
+            callback_data="user:menu",
+        )])
     try:
         await batch_message.edit_text(
             render(_batch_summary(scan, lines, final_status)), parse_mode="HTML",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton(
-                    (_emoji_get('ui.scan_results_4b0589', '📊') + " Scan Results"), callback_data="image:results:%s" % scan_id,
-                )],
-                _nav("image:open:%s" % scan_id),
-            ]),
+            reply_markup=InlineKeyboardMarkup(rows),
         )
     except Exception as e:
         logger.debug("automatic summary edit failed: %s", e)
+
+
+async def _automatic_continue(q, context, tg_id, scan_id):
+    """Continue an automatic scan from its stored pending queues."""
+    scan = await _load_owned(scan_id, tg_id) if store.valid_image_ref(scan_id) else None
+    if not scan:
+        await _screen(q, "\n".join([
+            design.category(design.GLYPH["denied"], "Image Scan Not Available"), "",
+            design.warning("That image scan does not belong to this account."),
+        ]), markup=_back_main())
+        return
+    if str(scan.get("status") or "").upper() in ("RUNNING", "PROCESSING"):
+        await _screen(
+            q, _busy_text(scan, "Image Scanner · Automatic Investigation"),
+            markup=_busy_markup(scan),
+        )
+        return
+    hosts = _peek_pending(context, "hosts", scan_id)
+    roots = _peek_pending(context, "roots", scan_id)
+    if not hosts and not roots:
+        await _screen(q, view.result_text(scan), markup=image_result_kb(scan))
+        return
+    update = type("AutoContinueUpdate", (), {
+        "effective_user": q.from_user,
+        "effective_message": q.message,
+    })()
+    await _automatic_run(
+        update, context, tg_id, q.message, scan,
+        hosts=hosts, roots=roots, continuation=True,
+    )
 
 
 async def _export(q, tg_id, scan_id, fmt):
@@ -991,8 +1213,57 @@ async def _export(q, tg_id, scan_id, fmt):
     from bot.report_export import build_image_export
     from bot.user_identity import get_user_identity
     owner = await get_user_identity(scan.get("user_telegram_id") or tg_id)
-    doc, filename = await build_image_export(scan, fmt, owner=owner)
-    await q.message.reply_document(document=doc, filename=filename)
+    try:
+        doc, filename = await build_image_export(scan, fmt, owner=owner)
+        if not doc:
+            raise ValueError("the report file was empty")
+    except Exception as e:
+        logger.exception("image export build failed")
+        await _screen(q, "\n".join([
+            design.category("❌", "Image Report Download Failed"), "",
+            design.field("Scan reference", scan_id),
+            design.field("Format", fmt.upper()),
+            design.warning("The report file could not be created."),
+            design.note("Try again later, or choose another format."),
+        ]), markup=image_reports_kb(scan_id))
+        return
+    try:
+        sent = await q.message.reply_document(document=doc, filename=filename)
+    except Exception as e:
+        logger.exception("image export delivery failed")
+        sent = None
+        await _screen(q, "\n".join([
+            design.category("❌", "Image Report Download Failed"), "",
+            design.field("Scan reference", scan_id),
+            design.field("Format", fmt.upper()),
+            design.field("File", filename),
+            design.warning("Telegram did not accept the file."),
+            design.note("Try again, or choose another format."),
+        ]), markup=image_reports_kb(scan_id))
+        return
+    if not sent:
+        await _screen(q, "\n".join([
+            design.category("❌", "Image Report Download Failed"), "",
+            design.field("Scan reference", scan_id),
+            design.field("File", filename),
+            design.warning("Telegram did not confirm the delivery."),
+        ]), markup=image_reports_kb(scan_id))
+        return
+    # Confirmation is sent only after Telegram accepted the document.  If the
+    # confirmation itself fails, the file was still delivered.
+    try:
+        await q.message.reply_text(
+            render("\n".join([
+                design.category("✅", "Image Report Download Sent"), "",
+                design.field("File", filename),
+                design.field("Format", fmt.upper()),
+                design.field("Scan reference", scan_id),
+                design.note("Telegram accepted the document."),
+            ])),
+            parse_mode="HTML",
+        )
+    except Exception:
+        logger.exception("image export confirmation failed after delivery")
 
 
 async def handle_image_callback(q, context, tg_id, data):
@@ -1052,8 +1323,14 @@ async def handle_image_callback(q, context, tg_id, data):
 
     if action in ("latest", "results", "reports"):
         scan = None
-        if action != "latest" and scan_id and store.valid_image_ref(scan_id):
-            scan = await _load_owned(scan_id, tg_id)
+        if action != "latest" and scan_id:
+            scan = await _load_owned(scan_id, tg_id) if store.valid_image_ref(scan_id) else None
+            if not scan:
+                await _screen(q, "\n".join([
+                    design.category(design.GLYPH["denied"], "Image Scan Not Available"), "",
+                    design.warning("That image scan does not belong to this account."),
+                ]), markup=_back_main())
+                return
         scan = scan or await store.latest_scan(tg_id)
         if not scan:
             await _screen(q, "\n".join([
@@ -1074,8 +1351,13 @@ async def handle_image_callback(q, context, tg_id, data):
         return
 
     if action == "cancel":
-        requested = scan_id if store.valid_image_ref(scan_id) else None
-        await _cancel_image(q, tg_id, requested)
+        if not store.valid_image_ref(scan_id):
+            await _screen(q, "\n".join([
+                design.category(design.GLYPH["denied"], "Image Scan Not Available"), "",
+                design.warning("That image scan reference is not valid."),
+            ]), markup=_back_main())
+            return
+        await _cancel_image(q, tg_id, scan_id)
         return
 
     if action == "open":
@@ -1113,8 +1395,11 @@ async def handle_image_callback(q, context, tg_id, data):
         return
 
     if action == "toggle":
-        number = parts[3] if len(parts) > 3 else 0
-        page = parts[4] if len(parts) > 4 else 1
+        number = _safe_int(parts[3] if len(parts) > 3 else 0, 0)
+        page = max(1, _safe_int(parts[4] if len(parts) > 4 else 1, 1))
+        if number <= 0:
+            await _show_targets(q, scan, 1)
+            return
         selected = await store.toggle_target(scan_id, number)
         if selected is None:
             await _show_targets(q, scan, page)
@@ -1129,31 +1414,68 @@ async def handle_image_callback(q, context, tg_id, data):
         await _show_targets(q, scan, 1)
         return
 
+    if action == "autocontinue":
+        await _automatic_continue(q, context, tg_id, scan_id)
+        return
+
     if action == "scanremaining":
-        done = {
-            link.get("target")
-            for link in scan.get("links") or []
-            if link.get("kind") == "HOST_SCAN"
-            and link.get("status") in ("COMPLETED", "PARTIAL", "FAILED")
-        }
-        remaining = [
-            item for item in scan.get("targets") or []
-            if item.get("normalized") not in done
-        ]
+        if str(scan.get("status") or "").upper() in ("RUNNING", "PROCESSING"):
+            await _screen(
+                q, _busy_text(scan, "Image · Host Scanner"),
+                markup=_busy_markup(scan),
+            )
+            return
+        queue = _peek_pending(context, "hosts", scan_id)
+        if queue:
+            nums = {_safe_int(number, 0) for number in queue}
+            nums.discard(0)
+            remaining = [
+                item for item in scan.get("targets") or []
+                if _safe_int(item.get("target_number"), 0) in nums
+            ]
+            if remaining:
+                _pop_pending(context, "hosts", scan_id)
+                await _scan_hosts(q, context, tg_id, scan, remaining)
+                return
+            _pop_pending(context, "hosts", scan_id)
+        if not queue or not remaining:
+            done = {
+                link.get("target")
+                for link in scan.get("links") or []
+                if link.get("kind") == "HOST_SCAN"
+                and link.get("status") in ("COMPLETED", "PARTIAL", "FAILED")
+            }
+            remaining = [
+                item for item in scan.get("targets") or []
+                if item.get("normalized") not in done
+            ]
         await _scan_hosts(q, context, tg_id, scan, remaining)
         return
 
     if action == "discoverremaining":
-        done = {
-            link.get("target")
-            for link in scan.get("links") or []
-            if link.get("kind") == "DISCOVERY"
-            and link.get("status") in ("COMPLETED", "PARTIAL", "FAILED")
-        }
-        remaining = [
-            root for root in discovery_roots(scan.get("targets") or [])
-            if root not in done
-        ]
+        if str(scan.get("status") or "").upper() in ("RUNNING", "PROCESSING"):
+            await _screen(
+                q, _busy_text(scan, "Image · Subdomain Discovery"),
+                markup=_busy_markup(scan),
+            )
+            return
+        queue = _peek_pending(context, "roots", scan_id)
+        if queue:
+            remaining = list(queue)
+            _pop_pending(context, "roots", scan_id)
+            await _discover_roots(q, context, tg_id, scan, remaining)
+            return
+        if not queue:
+            done = {
+                link.get("target")
+                for link in scan.get("links") or []
+                if link.get("kind") == "DISCOVERY"
+                and link.get("status") in ("COMPLETED", "PARTIAL", "FAILED")
+            }
+            remaining = [
+                root for root in discovery_roots(scan.get("targets") or [])
+                if root not in done
+            ]
         await _discover_roots(q, context, tg_id, scan, remaining)
         return
 
@@ -1162,7 +1484,7 @@ async def handle_image_callback(q, context, tg_id, data):
         return
 
     if action == "roottoggle":
-        index = _number(parts[3]) if len(parts) > 3 else 0
+        index = _safe_int(parts[3] if len(parts) > 3 else 0, 0)
         roots = discovery_roots(scan.get("targets") or [])
         selected = _roots_selection(context, scan)
         if 1 <= index <= len(roots):
@@ -1191,8 +1513,8 @@ async def handle_image_callback(q, context, tg_id, data):
         return
 
     if action == "scanall":
-        await store.select_all(scan_id, True)
-        scan = await store.load_scan(scan_id, tg_id)
+        # Scan All scans every extracted target once.  It never rewrites the
+        # user's individual selection.
         await _scan_hosts(q, context, tg_id, scan, scan.get("targets") or [])
         return
 
@@ -1202,13 +1524,24 @@ async def handle_image_callback(q, context, tg_id, data):
         return
 
     if action == "report":
-        from bot.keyboards.user_kb import nav_rows
         await _report(
             q, view.summary_report(scan),
-            markup=InlineKeyboardMarkup(nav_rows(
-                "image:open:%s" % scan_id, parent_label=("%s Back to Submenu" % _emoji_get("navigation.back_submenu", "↩️")),
-                include_back=True, section_callback="user:image",
-            )),
+            markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton(
+                    (_emoji_get('reports.generate', '📄') + " Back to Image Reports"),
+                    callback_data="image:reports:%s" % scan_id,
+                )],
+                [
+                    InlineKeyboardButton(
+                        (_emoji_get('navigation.back', '↩️') + " Back to Image Scanner"),
+                        callback_data="user:image",
+                    ),
+                    InlineKeyboardButton(
+                        (_emoji_get('navigation.dashboard', '🏠') + " Main Dashboard"),
+                        callback_data="user:menu",
+                    ),
+                ],
+            ]),
         )
         return
 
@@ -1229,7 +1562,7 @@ async def handle_image_callback(q, context, tg_id, data):
                     InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel XLSX"), callback_data="image:export:%s:xlsx" % scan_id),
                 ],
                 [InlineKeyboardButton(
-                    (_emoji_get('navigation.back', '↩️') + " Back"), callback_data="image:open:%s" % scan_id,
+                    (_emoji_get('reports.generate', '📄') + " Back to Image Reports"), callback_data="image:reports:%s" % scan_id,
                 )],
             ]))
             return

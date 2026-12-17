@@ -339,7 +339,9 @@ async def test_archive_truncation_is_explicit_in_screen_and_exports(monkeypatch)
 
     name, text = await _export("admin:export:reports:archive:csv:all")
     assert name == "admin-reports-archive.csv"
-    assert "LIMITED" in text and "newest 200 scans" in text
+    # CSV is a clean single table with the real header on row 1.
+    assert text.splitlines()[0].startswith("🆔 Report ID,")
+    assert "DOCUMENT INFORMATION" not in text
     assert "CAP-OLD" not in text
 
     _name, xml = await _export("admin:export:reports:archive:xlsx:all", "xlsx")
@@ -388,10 +390,16 @@ async def test_csv_is_explicitly_primary_sheet_while_xlsx_keeps_all_sheets():
             "admin:export:reports:%s:csv:all" % view, "csv",
         )
         assert csv_name == "admin-reports-%s-primary.csv" % view
-        assert "CSV content" in csv_text
-        assert "Primary worksheet only" in csv_text
-        assert primary in csv_text
+        # CSV stays one clean table; metadata and all sheets live in XLSX.
+        assert "DOCUMENT INFORMATION" not in csv_text
+        header = csv_text.splitlines()[0]
+        assert header and not header.startswith("📄")
+        assert "Metric" in header or "Scan type" in header
         assert secondary not in csv_text
+        if view == "analytics":
+            assert "Total scans" in csv_text
+        else:
+            assert "HOST_SCAN" in csv_text
 
         xlsx_name, xlsx_xml = await _export(
             "admin:export:reports:%s:xlsx:all" % view, "xlsx",
@@ -399,11 +407,11 @@ async def test_csv_is_explicitly_primary_sheet_while_xlsx_keeps_all_sheets():
         assert xlsx_name == "admin-reports-%s.xlsx" % view
         assert primary in xlsx_xml
         assert secondary in xlsx_xml
-        assert "Primary worksheet only" not in xlsx_xml
+        assert "Metadata" in xlsx_xml
 
     # A single-sheet report export keeps its original filename.
     single_name, single_text = await _export(
         "admin:export:reports:reports:csv:all", "csv",
     )
     assert single_name == "admin-reports-reports.csv"
-    assert "Primary worksheet only" not in single_text
+    assert single_text.splitlines()[0].startswith("🆔 Report ID,")

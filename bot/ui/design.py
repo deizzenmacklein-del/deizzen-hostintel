@@ -312,12 +312,18 @@ def confidence(level):
 def status_word(value):
     """Map an overall status to a glyph and a word."""
     key = str(value or "").strip().upper()
-    if key in ("SUCCESS", "COMPLETED", "OK", "OPERATIONAL", "APPROVED", "ACTIVE", "VERIFIED", "PAID", "DELIVERED", "RESOLVED"):
+    if key in ("SUCCESS", "SUCCESSFUL", "COMPLETED", "OK", "OPERATIONAL", "APPROVED", "ACTIVE", "VERIFIED", "PAID", "DELIVERED", "RESOLVED", "READY", "LIVE"):
         return GLYPH["ok"], key
-    if key in ("PARTIAL", "PARTIALLY COMPLETED", "PARTIALLY PAID", "PENDING", "QUEUED", "UNKNOWN", "UNVERIFIED", "UNPAID", "OPEN", "PENDING_REVIEW"):
+    if key in ("PARTIAL", "INCONCLUSIVE", "PARTIALLY COMPLETED", "PARTIALLY PAID", "PENDING", "QUEUED", "RUNNING", "PROCESSING", "UNKNOWN", "UNVERIFIED", "UNPAID", "OPEN", "PENDING_REVIEW", "INTERRUPTED"):
         return GLYPH["partial"], key
     if key in ("CANCELLED", "CANCELED", "BLOCKED", "REVOKED", "SUSPENDED", "REJECTED", "DOWN", "FAILED", "ERROR", "INTERRUPTED", "OVERDUE", "UNRESOLVED"):
         return GLYPH["bad"], key
+    if key == "REDIRECTED":
+        return GLYPH["scan"], key
+    if key == "REACHABLE":
+        return GLYPH["host"], key
+    if key == "NOT TESTED":
+        return GLYPH["unknown"], key
     return GLYPH["unknown"], key or UNKNOWN
 
 

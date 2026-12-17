@@ -277,10 +277,14 @@ def test_discovery_xlsx_columns_and_csv_status_column():
     assert "DEIZZEN HOSTINTEL" not in archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
     csv_text = discovery_csv(payload).decode("utf-8-sig")
     header_line = csv_text.splitlines()[0] if csv_text else ""
-    assert "DEIZZEN HOSTINTEL" in csv_text
-    assert "Status" in DISCOVERY_HEADERS
-    assert "Discovered hostname" in DISCOVERY_HEADERS
-    assert "DEIZZEN HOSTINTEL" in header_line or "Status" in csv_text
+    # CSV is a clean table: row 1 is the real header row, no branding rows.
+    assert "DOCUMENT INFORMATION" not in csv_text
+    assert "DEIZZEN HOSTINTEL" not in csv_text
+    assert any("Status" in header for header in DISCOVERY_HEADERS)
+    assert any("Discovered hostname" in header for header in DISCOVERY_HEADERS)
+    assert "🔢 No." in DISCOVERY_HEADERS
+    assert header_line.startswith("🔢 No.,")
+    assert "Status" in header_line
 
 
 @pytest.mark.asyncio

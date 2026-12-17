@@ -7,6 +7,7 @@ payments, emoji consistency, Back navigation and database persistence.
 import ast
 import io
 import pathlib
+import re
 import zipfile
 
 import pytest
@@ -508,20 +509,31 @@ def test_excel_workbooks_are_valid_and_branding_is_separate_from_data():
                 assert expected in metadata, expected
             assert "DEIZZEN HOSTINTEL" not in archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
             continue
-        # First worksheet is Document Information and holds all branding.
-        assert "DOCUMENT INFORMATION" in first
+        # Operational workbooks hold data first and branding on Metadata last.
+        worksheet_names = [
+            item for item in re.findall(r'<sheet name="([^"]+)"', workbook)
+        ]
+        assert worksheet_names[-1] == "🏷️ Metadata", (name, worksheet_names)
+        metadata = archive.read(
+            "xl/worksheets/sheet%d.xml" % len(worksheet_names)
+        ).decode("utf-8")
         for expected in (
             "DEIZZEN HOSTINTEL", "POWERED BY DEIZZEN 001", "Prepared by",
             "DEIZZEN", "011 448 9522", "@deizzen", "@deizzen001",
             "@owner_one (ID 8001)",
         ):
-            assert expected in first, (name, expected)
+            assert expected in metadata, (name, expected)
+        assert "DOCUMENT INFORMATION" not in all_xml
         # Data sheets exist and carry a real header row without branding rows.
         assert len([n for n in names if n.startswith("xl/worksheets/")]) >= 2
-        assert "DOCUMENT INFORMATION" not in all_xml.replace(first, "", 1)
-        sheet2 = archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
-        assert "<sheetData>" in sheet2
-        assert "DEIZZEN HOSTINTEL" not in sheet2
+        data_sheet = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
+        assert "<sheetData>" in data_sheet
+        assert "DEIZZEN HOSTINTEL" not in data_sheet
+        if name == "host":
+            registry_sheet = archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
+            assert "🔢 No." in registry_sheet
+            assert "🌐 Main Host Registry" in workbook
+            assert "<autoFilter " in registry_sheet and 'state="frozen"' in registry_sheet
 
 
 def test_owner_identity_and_contact_branding_on_csv_txt_and_pdf():
@@ -534,6 +546,9 @@ def test_owner_identity_and_contact_branding_on_csv_txt_and_pdf():
     csv_doc = host_scan_csv(scan, job_id="SCAN-brand", owner=owner)
     assert csv_doc.startswith(b"\xef\xbb\xbf")
     csv_text = csv_doc.decode("utf-8-sig")
+    assert csv_text.splitlines()[0].startswith("🔢 No.,")
+    assert "DOCUMENT INFORMATION" not in csv_text
+    assert "DEIZZEN HOSTINTEL" not in csv_text
     pdf = host_scan_pdf(scan, job_id="SCAN-brand", owner=owner)
     assert pdf[:4] == b"%PDF"
     txt = append_branding("Body data example.com", owner=owner, report_type="Host Scanner")
@@ -543,7 +558,6 @@ def test_owner_identity_and_contact_branding_on_csv_txt_and_pdf():
         "@real_owner (ID 8001)",
     )
     for expected in expected_text:
-        assert expected in csv_text
         assert expected in txt
     for expected in (
         b"DEIZZEN HOSTINTEL", b"POWERED BY DEIZZEN 001", b"Prepared by: DEIZZEN",
@@ -861,15 +875,14 @@ async def test_every_core_screen_exposes_back_section_and_dashboard_controls():
     targets_labels = _labels(image_targets_kb(
         {"image_scan_id": "IMG-n", "targets": []},
     ))
-    assert "↩️ Back" in targets_labels
-    assert "↩️ Back to Submenu" in targets_labels
-    assert "🏠 Back to Main Dashboard" in targets_labels
+    assert "↩️ Back to Image Scanner" in targets_labels
+    assert "🏠 Main Dashboard" in targets_labels
     from bot.keyboards.image_kb import image_target_kb
     detail = image_target_kb(
         {"image_scan_id": "IMG-n", "targets": []},
         {"target_number": 1, "normalized": "example.com", "selected": True},
     )
-    assert "↩️ Back to Submenu" in _labels(detail)
+    assert "↩️ Back to Extracted Targets" in _labels(detail)
 
     # Discovery candidate detail: Back, Back to Submenu, Back to Section, Dashboard.
     from bot.handlers import discover_ops

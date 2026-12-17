@@ -69,6 +69,24 @@ _CHAR_MAP = {
     "\u2022": "*", "\u2264": "<=", "\u2265": ">=", "\u00a0": " ",
 }
 
+# A missing icon is replaced with a supported icon of the same meaning, or
+# omitted while its text label stays readable.  It never becomes a broken box
+# or a stray dash.
+_EMOJI_FALLBACK = {
+    "\U0001f4e4": "\U0001f4e5",  # outbox tray -> inbox tray
+    "\u21a9": "\u2b05",          # back arrow -> left arrow
+    "\u2b06": "\U0001f680",       # up arrow -> rocket
+    "\U0001f4d7": "\U0001f4ca",  # green book -> bar chart
+    "\U0001f4bb": "\U0001f5a5",  # laptop -> desktop computer
+    "\U0001f9e9": "\U0001f9f0",  # puzzle piece -> toolbox
+    "\U0001f4c9": "\U0001f4ca",  # decreasing chart -> bar chart
+    "\U0001f5d3": "\U0001f4c5",  # spiral calendar -> calendar
+    "\u2709": "\U0001f4e7",       # envelope -> email
+    "\u2757": "\u26a0",          # exclamation -> warning
+    "\U0001f3c1": "\U0001f680",  # finish flag -> rocket
+    "\u25c6": "\U0001f4cc",      # diamond -> pin
+}
+
 
 def _register_font():
     """Register the bundled emoji font once."""
@@ -98,6 +116,16 @@ def _supports(ch):
     return ord(ch) in getattr(face, "charToGlyph", {})
 
 
+def _fallback_glyph(ch):
+    """Return a supported glyph for an emoji, or an empty string."""
+    if _supports(ch):
+        return ch
+    fallback = _EMOJI_FALLBACK.get(ch, "")
+    if fallback and _supports(fallback):
+        return fallback
+    return ""
+
+
 def _clean(text):
     text = str(text).translate({ord(k): v for k, v in _CHAR_MAP.items()})
     out = []
@@ -125,20 +153,22 @@ def _fit_text(text, font, size, max_width):
 
 
 def _rich(text, emoji_size=None):
-    """Escape text for ReportLab markup and wrap supported emoji in the emoji font.
+    """Escape text for ReportLab markup and wrap emoji in the emoji font.
 
-    Icons missing from the bundled subset font are omitted so their text label
-    stays clean.  They never become a blank square or a stray dash.
+    An icon in the subset font renders directly.  An unsupported icon uses a
+    supported fallback of the same meaning, or is omitted while its text label
+    stays clean.  It never becomes a blank square or a stray dash.
     """
+    translated = str(text).translate({ord(k): v for k, v in _CHAR_MAP.items()})
     parts = []
-    for chunk in _EMOJI_TOKEN.split(str(text)):
+    for chunk in _EMOJI_TOKEN.split(translated):
         if not chunk:
             continue
         if _EMOJI_TOKEN.fullmatch(chunk):
-            if _supports(chunk[0]):
+            glyph = _fallback_glyph(chunk)
+            if glyph:
                 size = f' size="{emoji_size}"' if emoji_size else ""
-                parts.append(f'<font name="{EMOJI_FONT}"{size}>{chunk}</font>')
-            # Unsupported decorative icon: drop it, keep the text label.
+                parts.append(f'<font name="{EMOJI_FONT}"{size}>{glyph}</font>')
             continue
         parts.append(escape(_clean(chunk)))
     return "".join(parts)
@@ -275,15 +305,16 @@ def _header(canvas, doc):
 def _draw_rich(canvas, x, y, text, font="Helvetica", size=9, color=NAVY):
     """Draw a string that mixes normal characters and emoji."""
     canvas.setFillColor(color)
-    for chunk in _EMOJI_TOKEN.split(str(text)):
+    translated = str(text).translate({ord(k): v for k, v in _CHAR_MAP.items()})
+    for chunk in _EMOJI_TOKEN.split(translated):
         if not chunk:
             continue
         if _EMOJI_TOKEN.fullmatch(chunk):
-            if _supports(chunk[0]):
+            glyph = _fallback_glyph(chunk)
+            if glyph:
                 canvas.setFont(EMOJI_FONT, size)
-                canvas.drawString(x, y, chunk)
-                x += pdfmetrics.stringWidth(chunk, EMOJI_FONT, size)
-            # Unsupported icon is omitted; neighbouring text stays aligned.
+                canvas.drawString(x, y, glyph)
+                x += pdfmetrics.stringWidth(glyph, EMOJI_FONT, size)
             continue
         safe = _clean(chunk)
         canvas.setFont(font, size)

@@ -736,8 +736,18 @@ async def build_document(prepared, owner=None):
         )
     elif fmt == "csv":
         from reports.csv_report import branded_csv
+        tables = list(prepared["tables"] or [])
+        # Keep report identifiers and selected sections in the same clean
+        # field/value data table.  Branding and contact details stay out of CSV.
+        if tables and all(list(item[1]) == ["Type", "Field", "Value"] for item in tables):
+            safe_meta = [
+                ("meta", label, value) for label, value in meta
+                if label not in ("Contact", "Footer")
+            ]
+            if safe_meta:
+                tables.insert(0, ("📄 REPORT METADATA", ["Type", "Field", "Value"], safe_meta))
         doc = branded_csv(
-            prepared["tables"] or [("Report Data", ["Message"], [["No recorded data."]])],
+            tables or [("Report Data", ["Message"], [["No recorded data."]])],
             owner=owner if template.get("branding", True) else None,
             report_type=title, report_meta=meta,
         )

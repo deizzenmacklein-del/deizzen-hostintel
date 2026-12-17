@@ -1,10 +1,9 @@
 """Genuine Excel ``.xlsx`` exports for DEIZZEN HOSTINTEL.
 
-The workbook is written with the OOXML format directly (zip + XML), so it
-needs no optional Excel package.  The first sheet is a clean Document
-Information sheet with the shared brand and contact details; every data sheet
-starts with a real header row, so structured data is never mixed with branding
-rows.  Files open in Microsoft Excel and LibreOffice.
+The workbook is written directly in OOXML (zip + XML), so it needs no optional
+Excel package.  Operational data uses horizontal tables with a real header row,
+frozen headers, filters and readable widths.  Branding and export metadata live
+on a dedicated ``🏷️ Metadata`` worksheet; they are never mixed into data rows.
 """
 import io
 import re
@@ -13,13 +12,18 @@ from datetime import datetime, timezone
 from xml.sax.saxutils import escape
 
 from reports.branding import branding_rows
-from reports.branding import branding_rows as _branding_rows
 from reports.csv_report import (
     DISCOVERY_HEADERS,
+    HOST_REGISTRY_HEADERS,
+    _friendly_time,
+    _status_mark,
+    _status_text,
     discovery_candidate_table,
     discovery_category_items,
     discovery_inspection_table,
     discovery_table,
+    host_registry_row,
+    host_registry_table,
     host_scan_tables,
     image_scan_tables,
 )
@@ -63,15 +67,21 @@ def _sheet_name(title, used):
 
 
 def _cell_xml(ref, value, style=0):
+    raw = value
     value = _clean(value)
     if value == "":
         return '<c r="%s" s="%d"/>' % (ref, style)
-    # Numeric values stay numeric so Excel can sum and format them.
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return '<c r="%s" s="%d"><v>%s</v></c>' % (ref, style, value)
+    # Numeric values stay numeric so Excel can sum and format them.  A code
+    # such as 001 stays text so the leading zeros are never lost.
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return '<c r="%s" s="%d"><v>%s</v></c>' % (ref, style, raw)
     text = str(value)
     try:
-        if re.fullmatch(r"-?\d+(?:\.\d+)?", text) and len(text) < 16:
+        if (
+            re.fullmatch(r"-?\d+(?:\.\d+)?", text)
+            and len(text) < 16
+            and not re.match(r"^-?0\d", text)
+        ):
             return '<c r="%s" s="%d"><v>%s</v></c>' % (ref, style, text)
     except Exception:
         pass
@@ -122,11 +132,25 @@ def _worksheet_xml(rows, bold_rows=(), header_row=False):
             ))
         lines.append('<row r="%d">%s</row>' % (row_index, "".join(cells)))
     lines.append("</sheetData>")
-    if header_row and rows and max_cols > 1:
+    if header_row and rows and max_cols >= 1:
         last = "%s%d" % (_col_name(max_cols - 1), len(rows))
         lines.append('<autoFilter ref="A1:%s"/>' % last)
     lines.append("</worksheet>")
     return "".join(lines).encode("utf-8")
+
+
+def _metadata_sheet_rows(owner, report_type, generated_at, report_meta=None,
+                         extra=None):
+    rows = [("🏷️ Field", "Value")]
+    rows.append(("🏷️ Branding", "⚡ POWERED BY DEIZZEN 001"))
+    rows.append(("🏷️ Prepared by line", "Prepared by: DEIZZEN"))
+    for key, value in branding_rows(owner, report_type, generated_at):
+        rows.append(("🏷️ %s" % key, value))
+    for key, value in (report_meta or []):
+        rows.append(("🏷️ %s" % key, value))
+    for key, value in (extra or []):
+        rows.append(("🏷️ %s" % key, value))
+    return rows
 
 
 def build_workbook(sheets, owner=None, report_type=None, generated_at=None,
@@ -160,7 +184,6 @@ def build_workbook(sheets, owner=None, report_type=None, generated_at=None,
         sheet_defs.append((name, [["No data was recorded."]], {1}, False))
     if document_info:
         info_name = _sheet_name("Document Information", used)
-        # Document Information stays first so the brand is visible on open.
         sheet_defs.insert(0, (info_name, info_rows, {1}, False))
 
     content_types = [
@@ -231,9 +254,12 @@ def build_workbook(sheets, owner=None, report_type=None, generated_at=None,
         '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
         '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
         '<cellXfs count="3">'
-        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
-        '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
-        '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1">'
+        '<alignment vertical="top" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1">'
+        '<alignment vertical="top" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1">'
+        '<alignment vertical="top" wrapText="1"/></xf>'
         "</cellXfs>"
         '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
         "</styleSheet>"
@@ -263,35 +289,279 @@ def branded_xlsx(sheets, owner=None, report_type=None, generated_at=None,
     )
 
 
+def _dns_detail_sheet(scan):
+    dns = scan.get("dns") if isinstance(scan.get("dns"), dict) else {}
+    if not dns:
+        return None
+    rows = []
+    for rtype in ("A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA", "PTR"):
+        record = dns.get(rtype)
+        if not isinstance(record, dict):
+            continue
+        values = record.get("values") or []
+        ttl = record.get("ttl")
+        error = record.get("error")
+        texts = []
+        for value in values:
+            if isinstance(value, dict):
+                inner = value.get("values") or []
+                if inner:
+                    texts.append(", ".join(str(item) for item in inner))
+                elif value.get("ip"):
+                    texts.append(str(value.get("ip")))
+            else:
+                texts.append(str(value))
+        if texts:
+            for text in texts:
+                rows.append((rtype, text, ttl if ttl is not None else "", "✅ Record"))
+        elif error:
+            rows.append((rtype, "", "", f"⚠️ {error}"))
+        else:
+            rows.append((rtype, "", "", "⚪ No Record"))
+    if not rows:
+        return None
+    return (
+        "📡 DNS Records",
+        ["📡 Record Type", "🔤 Value", "⏱️ TTL", "📌 Status"],
+        rows,
+    )
+
+
+def _tls_detail_sheet(scan):
+    try:
+        from bot.ui.host_report import CERT_UNAVAILABLE, certificate_state
+        state = certificate_state(scan)
+    except Exception:
+        return None
+    observed = bool(
+        state.get("state") != CERT_UNAVAILABLE
+        or scan.get("tls_version") or scan.get("cert_not_after")
+        or scan.get("certificate_error")
+    )
+    if not observed:
+        return None
+    headers = [
+        "🔐 Certificate Status", "🪪 Subject", "🏛️ Issuer",
+        "📅 Valid From", "📅 Valid To", "🔑 TLS Version",
+        "🔑 Cipher Suite", "📡 SNI", "✅ Verification",
+    ]
+    row = (
+        _status_mark(state.get("state")),
+        scan.get("cert_subject") or "Not Recorded",
+        scan.get("cert_issuer") or "Not Recorded",
+        _friendly_time(scan.get("cert_not_before")) or str(scan.get("cert_not_before") or "Not Recorded"),
+        _friendly_time(scan.get("cert_not_after")) or str(scan.get("cert_not_after") or "Not Recorded"),
+        scan.get("tls_version") or "Not Recorded",
+        scan.get("cipher_suite") or "Not Recorded",
+        scan.get("sni") or "Not Recorded",
+        scan.get("tls_verification") or scan.get("trust_status") or "Not Recorded",
+    )
+    return ("🔐 TLS Certificate", headers, [row])
+
+
+def _ports_detail_sheet(scan):
+    ports = scan.get("ports")
+    if not isinstance(ports, list) or not ports:
+        return None
+    rows = []
+    for item in ports:
+        if not isinstance(item, dict):
+            continue
+        rows.append((
+            item.get("port"),
+            item.get("protocol") or "TCP",
+            _status_mark(item.get("status") or "UNKNOWN"),
+            item.get("service") or item.get("service_id") or "Not Detected",
+            item.get("banner") or item.get("evidence") or "Not Recorded",
+        ))
+    if not rows:
+        return None
+    return (
+        "🔌 Open Ports",
+        ["🚪 Port", "🔌 Protocol", "📊 Status", "🏷️ Service", "📝 Banner"],
+        rows,
+    )
+
+
+def _headers_detail_sheet(scan):
+    http = scan.get("http") if isinstance(scan.get("http"), dict) else {}
+    headers = http.get("headers") if isinstance(http.get("headers"), dict) else {}
+    if not headers:
+        return None
+    rows = [
+        (f"🏷️ {str(key)}", str(value))
+        for key, value in headers.items()
+    ]
+    return ("🧾 Response Headers", ["🏷️ Header", "🔤 Value"], rows)
+
+
+def _redirect_detail_sheet(scan):
+    http = scan.get("http") if isinstance(scan.get("http"), dict) else {}
+    rows = []
+    redirects = http.get("redirects")
+    if isinstance(redirects, dict):
+        for scheme in ("https", "http"):
+            data = redirects.get(scheme) or {}
+            for index, hop in enumerate(data.get("hops") or [], start=1):
+                if not isinstance(hop, dict):
+                    continue
+                rows.append((
+                    f"{scheme.upper()} {index}",
+                    _status_text(hop.get("status")) or "",
+                    hop.get("location") or "",
+                    hop.get("elapsed_ms") if hop.get("elapsed_ms") is not None else "",
+                ))
+    intel = http.get("redirect")
+    if not rows and isinstance(intel, dict) and intel.get("redirected"):
+        rows.append((
+            "1",
+            _status_text(intel.get("status")) or "",
+            intel.get("destination") or intel.get("final_url") or "",
+            "",
+        ))
+    if not rows:
+        return None
+    return (
+        "↪️ Redirect Chain",
+        ["↪️ Hop", "🌍 Status", "🎯 Location", "⚡ Time (ms)"],
+        rows,
+    )
+
+
+def _subdomains_detail_sheet(scan):
+    block = scan.get("subdomains")
+    if not isinstance(block, dict):
+        return None
+    candidates = [item for item in block.get("candidates") or [] if isinstance(item, dict)]
+    if not candidates:
+        return None
+    rows = []
+    for index, item in enumerate(candidates, start=1):
+        addresses = item.get("addresses") or []
+        rows.append((
+            f"{index:03d}",
+            item.get("host") or "-",
+            _status_mark(item.get("status") or "UNKNOWN"),
+            ", ".join(str(value) for value in addresses) if addresses else "Not Resolved",
+            item.get("error") or (item.get("priority_evidence") or {}).get("reason") or "None",
+        ))
+    return (
+        "🔎 Subdomain Discovery",
+        ["🔢 No.", "🌐 Host / Domain", "📊 Status", "📡 IP Address", "📌 Reason"],
+        rows,
+    )
+
+
 def host_scan_xlsx(scan, job_id=None, owner=None, scan_type="HOST_SCAN",
                    generated_at=None):
+    """Horizontal host registry workbook with Overview and Metadata sheets."""
+    scan = scan if isinstance(scan, dict) else {}
+    generated = generated_at or _now()
     sections, meta, report_type = host_scan_tables(scan, job_id, scan_type)
-    # Host scan data is split into readable sheets by section name.
-    grouped = {}
-    order = []
-    for title, headers, rows in sections:
-        for row in rows:
-            section_name = str(row[0] if row else "Scan Data")
-            sheet_title = ("%s %s" % ("Scan Data", section_name)).strip()
-            if sheet_title not in grouped:
-                grouped[sheet_title] = []
-                order.append(sheet_title)
-            grouped[sheet_title].append(row)
-    sheets = []
-    if order:
-        for title in order:
-            sheets.append((title, ["Section", "Record type", "Field", "Value"], grouped[title]))
-    else:
-        for title, headers, rows in sections:
-            sheets.append((title, headers, rows))
+    headers, registry_rows = host_registry_table(scan, job_id=job_id, scan_type=scan_type)
+    target = (
+        scan.get("host") or scan.get("target") or scan.get("hostname")
+        or scan.get("endpoint") or "-"
+    )
+    http = scan.get("http") if isinstance(scan.get("http"), dict) else {}
+    addresses = [
+        str(value) for rtype in ("A", "AAAA")
+        for value in ((scan.get("dns") or {}).get(rtype) or {}).get("values") or []
+    ] if isinstance(scan.get("dns"), dict) else []
+    if not addresses and scan.get("ip"):
+        addresses = [str(scan.get("ip"))]
+    status = scan.get("status") or "UNKNOWN"
+    try:
+        from bot.handlers.scan_nav import host_classification, host_is_dead
+        classification = host_classification(scan)
+        dead = host_is_dead(scan)
+        verified = classification == "WORKING / REACHABLE"
+    except Exception:
+        classification = str(scan.get("classification") or status)
+        dead = False
+        verified = bool(http.get("http_status") or http.get("https_status"))
+    sub_block = scan.get("subdomains") if isinstance(scan.get("subdomains"), dict) else {}
+    sub_candidates = [item for item in sub_block.get("candidates") or [] if isinstance(item, dict)]
+    total_hosts = 1 + len({str(item.get("host")) for item in sub_candidates if item.get("host")} - {str(target)})
+    scanned_verified = 1 if verified else 0
+    sub_verified = sum(
+        1 for item in sub_candidates
+        if str(item.get("status") or "").upper() == "LIVE"
+    )
+    priority_hosts = sum(
+        1 for item in sub_candidates
+        if str(item.get("status") or "").upper() == "LIVE" and (
+            item.get("priority") or item.get("priority_evidence")
+        )
+    )
+    unverified = max(0, total_hosts - scanned_verified - sub_verified - (1 if dead else 0))
+    rejected = 1 if dead else sum(
+        1 for item in sub_candidates
+        if str(item.get("status") or "").upper() == "UNRESOLVED"
+    )
+    summary = (
+        f"Target {target} · HTTP {_status_text(http.get('http_status')) or 'Not Tested'}"
+        f" · HTTPS {_status_text(http.get('https_status')) or 'Not Tested'}"
+        f" · {classification} · {len(addresses)} address(es)"
+        f" · {len(sub_candidates)} related subdomain candidate(s)"
+    )
+    overview_rows = [
+        ("🎯 Scan target", target),
+        ("🆔 Scan ID", job_id or scan.get("job_id") or "-"),
+        ("📅 Scan start time", _friendly_time(
+            scan.get("started_at") or scan.get("timestamp") or scan.get("created_at")
+        ) or "Not Recorded"),
+        ("📅 Scan completion time", _friendly_time(
+            scan.get("completed_at") or scan.get("finished_at")
+        ) or "Not Recorded"),
+        ("📋 Scan status", _status_mark(status)),
+        ("📊 Total discovered hosts", total_hosts),
+        ("✅ Verified hosts", scanned_verified + sub_verified),
+        ("⭐ Priority hosts", priority_hosts),
+        ("⚠️ Unverified hosts", unverified),
+        ("❌ Rejected hosts", rejected),
+        ("📈 Scan summary", summary),
+        ("📊 Classification", classification),
+    ]
+    sheets = [
+        ("📊 Overview", ["🏷️ Field", "Value"], overview_rows),
+        ("🌐 Main Host Registry", headers, registry_rows),
+    ]
+    for optional in (
+        _dns_detail_sheet(scan),
+        _tls_detail_sheet(scan),
+        _ports_detail_sheet(scan),
+        _headers_detail_sheet(scan),
+        _redirect_detail_sheet(scan),
+        _subdomains_detail_sheet(scan),
+    ):
+        if optional is not None:
+            sheets.append(optional)
+    metadata = _metadata_sheet_rows(
+        owner, report_type, generated, report_meta=meta,
+        extra=[
+            ("Export date and time", generated),
+            ("Scan ID", job_id or scan.get("job_id") or "-"),
+            ("Field definitions",
+             "Column A is the sequential record number (001, 002, ...). "
+             "Each row is one host. Column B is the hostname or domain; "
+             "C is the resolved IP address; D is the HTTP status; E is the "
+             "web server; F is the operating system indicator; G is the CDN "
+             "or proxy; H lists discovered subdomains; I is the scan date. "
+             "Columns J onward hold additional observed host intelligence."),
+            ("Source", "DEIZZEN HOSTINTEL Host Scanner"),
+            ("Report", "Prepared by DEIZZEN"),
+        ],
+    )
+    sheets.append(("🏷️ Metadata", ["🏷️ Field", "Value"], metadata))
     return branded_xlsx(
         sheets, owner=owner, report_type=report_type,
-        generated_at=generated_at or _now(), report_meta=meta,
+        generated_at=generated, document_info=False,
     )
 
 
 def discovery_workbook_sheets(payload, owner=None, generated_at=None):
-    """The agreed six-sheet discovery dataset.  Data first, Metadata last."""
+    """The agreed six-sheet discovery dataset.  Overview first, Metadata last."""
     payload = payload or {}
     result = payload.get("discovery") or {}
     observed = payload.get("timestamp") or result.get("observed_at") or "-"
@@ -302,31 +572,38 @@ def discovery_workbook_sheets(payload, owner=None, generated_at=None):
     priority = discovery_category_items(payload, "priority")
     unverified = discovery_category_items(payload, "unverified")
     rejected = discovery_category_items(payload, "rejected")
+    target = result.get("domain") or payload.get("domain") or "-"
     overview = [
-        ("🎯 Original target", result.get("domain") or payload.get("domain") or "-"),
+        ("🎯 Scan target", target),
         ("🆔 Scan ID", payload.get("job_id") or "-"),
-        ("▶️ Scan start time", observed),
-        ("⏱️ Scan completion time", finished),
-        ("📋 Scan status", status),
-        ("🔎 Total discovered", len(candidates)),
-        ("✅ Verified count", len(verified)),
-        ("⭐ Priority count", len(priority)),
-        ("⚠️ Unverified count", len(unverified)),
-        ("❌ Rejected count", len(rejected)),
-        ("🧠 Scan summary",
+        ("📅 Scan start time", _friendly_time(observed) or str(observed)),
+        ("📅 Scan completion time", _friendly_time(finished) or str(finished)),
+        ("📋 Scan status", _status_mark(status)),
+        ("📊 Total discovered hosts", len(candidates)),
+        ("✅ Verified hosts", len(verified)),
+        ("⭐ Priority hosts", len(priority)),
+        ("⚠️ Unverified hosts", len(unverified)),
+        ("❌ Rejected hosts", len(rejected)),
+        ("📈 Scan summary",
          "Target %s · %d candidates checked · %d verified · %d priority · %d unverified · %d rejected" % (
-             result.get("domain") or payload.get("domain") or "-",
-             len(candidates), len(verified), len(priority), len(unverified), len(rejected),
+             target, len(candidates), len(verified), len(priority),
+             len(unverified), len(rejected),
          )),
     ]
-    metadata = [
-        ("Brand", "DEIZZEN HOSTINTEL"),
-        ("Powered by", "DEIZZEN 001"),
-        ("Report type", "Subdomain Discovery Report"),
-        ("Prepared at", generated_at or _now()),
-    ]
-    for key, value in _branding_rows(owner, "Subdomain Discovery Report", generated_at or _now()):
-        metadata.append((key, value))
+    generated = generated_at or _now()
+    metadata = _metadata_sheet_rows(
+        owner, "Subdomain Discovery Report", generated,
+        report_meta=[
+            ("Export date and time", generated),
+            ("Scan ID", payload.get("job_id") or "-"),
+            ("Field definitions",
+             "Column A is the sequential record number (001, 002, ...). "
+             "Each row is one discovered host. Columns B-I hold the host "
+             "registry baseline and later columns hold full discovery evidence."),
+            ("Source", "DEIZZEN HOSTINTEL Subdomain Discovery"),
+            ("Report", "Prepared by DEIZZEN"),
+        ],
+    )
     return [
         ("📊 Overview", ["🏷️ Field", "Value"], overview),
         ("✅ Verified Hosts", DISCOVERY_HEADERS, verified),
@@ -349,65 +626,104 @@ def discovery_xlsx(payload, owner=None, generated_at=None):
 def admin_xlsx(sheets, title, owner=None, generated_at=None, report_meta=None):
     """Shared Admin Panel workbook: Overview first, Metadata last, data only."""
     prepared = list(sheets or [])
-    meta_rows = [("🏷️ Field", "Value")]
-    for key, value in _branding_rows(owner, title, generated_at or _now()):
-        meta_rows.append(("🏷️ %s" % key, value))
-    for key, value in (report_meta or []):
-        meta_rows.append(("🏷️ %s" % key, value))
+    generated = generated_at or _now()
+    meta_rows = _metadata_sheet_rows(
+        owner, title, generated, report_meta=report_meta,
+        extra=[
+            ("Export date and time", generated),
+            ("Report", "Prepared by DEIZZEN"),
+            ("Field definitions",
+             "Each operational worksheet is one table with a header row; "
+             "each row is one record from the matching Admin Panel section."),
+        ],
+    )
     prepared.append(("🏷️ Metadata", ["🏷️ Field", "Value"], meta_rows))
     return branded_xlsx(
         prepared, owner=owner, report_type=title,
-        generated_at=generated_at or _now(), document_info=False,
+        generated_at=generated, document_info=False,
     )
 
 
 def discovery_candidate_xlsx(payload, number, owner=None, generated_at=None):
     rows, meta = discovery_candidate_table(payload, number)
+    generated = generated_at or _now()
+    metadata = _metadata_sheet_rows(
+        owner, "Subdomain Discovery Candidate Report", generated,
+        report_meta=meta,
+        extra=[("Export date and time", generated), ("Report", "Prepared by DEIZZEN")],
+    )
     return branded_xlsx(
-        [("Candidate Evidence", ["Field", "Value"], rows)],
+        [
+            ("🔍 Candidate Evidence", ["🏷️ Field", "🔤 Value"], rows),
+            ("🏷️ Metadata", ["🏷️ Field", "Value"], metadata),
+        ],
         owner=owner, report_type="Subdomain Discovery Candidate Report",
-        generated_at=generated_at or _now(), report_meta=meta,
+        generated_at=generated, document_info=False,
     )
 
 
 def discovery_inspection_xlsx(payload, batch, scans=None, owner=None,
                               generated_at=None):
     headers, rows, meta = discovery_inspection_table(payload, batch, scans)
+    generated = generated_at or _now()
+    metadata = _metadata_sheet_rows(
+        owner, "Discovery Inspection Report", generated,
+        report_meta=meta,
+        extra=[("Export date and time", generated), ("Report", "Prepared by DEIZZEN")],
+    )
     return branded_xlsx(
-        [("Host Inspections", headers, rows)],
+        [
+            ("🧪 Host Inspections", headers, rows),
+            ("🏷️ Metadata", ["🏷️ Field", "Value"], metadata),
+        ],
         owner=owner, report_type="Discovery Inspection Report",
-        generated_at=generated_at or _now(), report_meta=meta,
+        generated_at=generated, document_info=False,
     )
 
 
 def image_scan_xlsx(scan, owner=None, generated_at=None):
     sections, meta = image_scan_tables(scan)
+    generated = generated_at or _now()
     sheets = []
     for title, headers, rows in sections:
         clean_title = title.replace("🖼️ ", "").replace("🔗 ", "").strip() or "Image Data"
-        sheets.append((clean_title, headers, rows))
+        emoji = "🖼️" if "TARGET" in title.upper() else "🔗"
+        sheets.append((f"{emoji} {clean_title.title()}", headers, rows))
+    metadata = _metadata_sheet_rows(
+        owner, "Image Scanner Report", generated, report_meta=meta,
+        extra=[("Export date and time", generated), ("Report", "Prepared by DEIZZEN")],
+    )
+    sheets.append(("🏷️ Metadata", ["🏷️ Field", "Value"], metadata))
     return branded_xlsx(
         sheets, owner=owner, report_type="Image Scanner Report",
-        generated_at=generated_at or _now(), report_meta=meta,
+        generated_at=generated, document_info=False,
     )
 
 
 def history_xlsx(rows, owner=None, generated_at=None):
     """Scan and image history as a structured spreadsheet."""
-    headers = ["Reference", "Type", "Target", "Status", "Created at"]
+    headers = ["🆔 Reference", "🗂️ Type", "🎯 Target", "📋 Status", "🕒 Created At"]
     data = [
         (
             row.get("ref") or row.get("reference") or "",
             row.get("kind") or row.get("type") or "",
             row.get("target") or "",
-            row.get("status") or "",
-            row.get("created_at") or "",
+            _status_mark(row.get("status") or "UNKNOWN"),
+            _friendly_time(row.get("created_at")),
         )
         for row in (rows or [])
     ]
-    meta = [("Records", len(data))]
+    generated = generated_at or _now()
+    metadata = _metadata_sheet_rows(
+        owner, "Scan History Export", generated,
+        report_meta=[("Records", len(data))],
+        extra=[("Export date and time", generated), ("Report", "Prepared by DEIZZEN")],
+    )
     return branded_xlsx(
-        [("Scan History", headers, data)],
+        [
+            ("📚 Scan History", headers, data),
+            ("🏷️ Metadata", ["🏷️ Field", "Value"], metadata),
+        ],
         owner=owner, report_type="Scan History Export",
-        generated_at=generated_at or _now(), report_meta=meta,
+        generated_at=generated, document_info=False,
     )

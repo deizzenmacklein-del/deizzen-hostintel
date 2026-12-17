@@ -1306,6 +1306,7 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
         "http_to_https_redirect": False,
         "page_title": None,
         "canonical": None,
+        "websocket": None,
         "protocol_version": None,
         "timings": {},
         "body_snippet": None,
@@ -1455,6 +1456,20 @@ async def http_analyze(host, original_target, normalized_url, parsed=None):
         result["cookies"] = (
             primary.get("cookies") or _parse_set_cookie(h.get("set-cookie"))
         )
+        # WebSocket upgrade detection from the actual response.  HTTP 101 is
+        # direct evidence; an Upgrade/Connection pair is an advertised
+        # capability, not a completed handshake.
+        upgrade = str(h.get("upgrade") or "").lower()
+        connection = str(h.get("connection") or "").lower()
+        status_code = result.get("https_status")
+        if status_code is None:
+            status_code = result.get("http_status")
+        if status_code == 101:
+            result["websocket"] = "HTTP 101 Switching Protocols"
+        elif "websocket" in upgrade and "upgrade" in connection:
+            result["websocket"] = "Upgrade advertised · WebSocket"
+        else:
+            result["websocket"] = "Not Detected"
 
         # OPTIONS and HEAD use the same pinned transport as GET.  Both probes
         # are independent, so they run together.
