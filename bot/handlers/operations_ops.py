@@ -475,6 +475,8 @@ async def show_scan_detail(q, tg_id, job_id):
         kb.append([
             InlineKeyboardButton((_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data="export:%s:pdf" % row.get("job_id")),
             InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data="export:%s:txt" % row.get("job_id")),
+        ])
+        kb.append([
             InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data="export:%s:csv" % row.get("job_id")),
             InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data="export:%s:xlsx" % row.get("job_id")),
         ])

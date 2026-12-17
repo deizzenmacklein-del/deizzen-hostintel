@@ -53,6 +53,18 @@ def _now():
     return datetime.now(timezone.utc)
 
 
+def _emoji_text(text, event_type=None):
+    """Ensure one delivered notification starts with a relevant emoji."""
+    value = str(text or "").strip()
+    if value and not (value[0].isalnum() or value[0] in "([{</"):
+        return value
+    glyph = {
+        "APPROVAL": "✅", "REJECTION": "❌", "REQUEST": "📝",
+        "BROADCAST": "📢", "REPORT": "📄", "ALERT": "⚠️",
+    }.get(str(event_type or "").upper(), "🔔")
+    return (glyph + " " + value).strip()
+
+
 def _parse(ts):
     """Parse an ISO format timestamp string; return None on failure."""
     if not ts:
@@ -87,6 +99,57 @@ def _backoff_delay(attempt):
     return delay
 
 
+def _serialize_markup(value):
+    """Make Telegram inline markup JSON-safe before it enters the outbox."""
+    if value is None:
+        return None
+    rows = value.inline_keyboard if hasattr(value, "inline_keyboard") else value
+    result = []
+    for row in rows or []:
+        out = []
+        for button in row:
+            if isinstance(button, dict):
+                item = dict(button)
+            else:
+                item = {
+                    "text": getattr(button, "text", ""),
+                    "callback_data": getattr(button, "callback_data", None),
+                }
+                if item["callback_data"] is None:
+                    item.pop("callback_data")
+            out.append(item)
+        result.append(out)
+    return result
+
+
+def _markup_from_payload(payload):
+    """Rebuild reply markup stored in an outbox payload."""
+    raw = payload.get("reply_markup") if isinstance(payload, dict) else None
+    if not raw:
+        return None
+    if hasattr(raw, "inline_keyboard"):
+        return raw
+    if isinstance(raw, dict):
+        raw = raw.get("inline_keyboard")
+    if not raw:
+        return None
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    rows = []
+    for row in raw:
+        buttons = []
+        for item in row or []:
+            if isinstance(item, dict):
+                kwargs = {"text": item.get("text") or ""}
+                if item.get("callback_data") is not None:
+                    kwargs["callback_data"] = item["callback_data"]
+                if item.get("url") is not None:
+                    kwargs["url"] = item["url"]
+                buttons.append(InlineKeyboardButton(**kwargs))
+        if buttons:
+            rows.append(buttons)
+    return InlineKeyboardMarkup(rows) if rows else None
+
+
 async def enqueue_notification(owner_telegram_id, event_type, payload, notification_id=None):
     """Insert a new notification row into the outbox.
 
@@ -94,10 +157,22 @@ async def enqueue_notification(owner_telegram_id, event_type, payload, notificat
     if a duplicate was detected and skipped).
     """
     db = await get_db()
+    if isinstance(payload, dict) and payload.get("reply_markup") is not None:
+        payload = dict(payload)
+        payload["reply_markup"] = _serialize_markup(payload["reply_markup"])
     if notification_id is None:
         # Deterministic ID based on event_type + target so duplicates dedupe correctly
         target = payload.get("target") if isinstance(payload, dict) else None
         notification_id = f"{event_type}:{str(target or ''):<20}:{now_iso()}"
+
+    # An explicit id is an idempotency key.  A repeated scheduler tick or a
+    # callback retry must reuse the existing row, including after delivery.
+    existing_id = await db.fetchone(
+        "SELECT notification_id FROM notification_outbox WHERE notification_id=?",
+        (notification_id,),
+    )
+    if existing_id:
+        return existing_id["notification_id"]
 
     # dedup: skip if a pending/retrying/sending already exists for same event+target
     target = payload.get("target") if isinstance(payload, dict) else None
@@ -216,9 +291,24 @@ async def process_outbox(bot, max_batch=20):
         try:
             payload = json.loads(row["payload"]) if row["payload"] else {}
             text = payload.get("text") or payload.get("message") or str(payload)
+            text = _emoji_text(text, row.get("event_type"))
+            parse_mode = payload.get("parse_mode") if isinstance(payload, dict) else None
+            if str(parse_mode or "").upper() == "HTML" and "<" not in text:
+                from bot.ui.formatting import render
+                text = render(text)
+            markup = _markup_from_payload(payload)
+            kwargs = {}
+            if parse_mode:
+                kwargs["parse_mode"] = parse_mode
+            if markup is not None:
+                kwargs["reply_markup"] = markup
 
             # Attempt delivery
-            await bot.send_message(chat_id=row["owner_telegram_id"], text=text[:4000])
+            sent = await bot.send_message(
+                chat_id=row["owner_telegram_id"], text=text[:4000], **kwargs,
+            )
+            raw_message_id = getattr(sent, "message_id", None)
+            message_id = raw_message_id if isinstance(raw_message_id, int) else None
 
             # Success — mark DELIVERED and increment attempts
             attempts = row["attempts"] + 1
@@ -228,6 +318,7 @@ async def process_outbox(bot, max_batch=20):
                     "status": "DELIVERED",
                     "delivered_at": now_iso(),
                     "attempts": attempts,
+                    "telegram_message_id": message_id,
                 },
                 "notification_id=?",
                 (nid,),
@@ -266,7 +357,7 @@ async def process_outbox(bot, max_batch=20):
                 try:
                     await bot.send_message(
                         chat_id=row["owner_telegram_id"],
-                        text=f"Your notification ({row['event_type']}) could not be delivered permanently.",
+                        text=f"⚠️ Your notification ({row['event_type']}) could not be delivered permanently.",
                     )
                 except Exception:
                     pass
@@ -314,7 +405,7 @@ async def process_outbox(bot, max_batch=20):
                 # This may also fail; suppress errors
                 await bot.send_message(
                     chat_id=row["owner_telegram_id"],
-                    text="Your notification could not be delivered (recipient may have blocked the bot).",
+                    text="⚠️ Your notification could not be delivered (recipient may have blocked the bot).",
                 )
             except Exception:
                 pass

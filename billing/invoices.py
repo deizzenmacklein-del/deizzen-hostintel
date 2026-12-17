@@ -787,13 +787,13 @@ def invoice_text(invoice):
     lines = [
         "🧾 DEIZZEN HOSTINTEL INVOICE",
         "━━━━━━━━━━━━━━━━━━━━━━━━",
-        "Invoice number: %s" % (invoice.get("invoice_number") or "Not issued"),
-        "Invoice reference: %s" % (invoice.get("invoice_id") or "-"),
-        "Status: %s" % status,
-        "Customer: %s" % owner_label(customer),
-        "Issue date: %s" % (invoice.get("issue_date") or "-"),
-        "Due date: %s" % (invoice.get("due_date") or "-"),
-        "Currency: %s" % currency,
+        "🆔 Invoice number: %s" % (invoice.get("invoice_number") or "Not issued"),
+        "🔖 Invoice reference: %s" % (invoice.get("invoice_id") or "-"),
+        "📊 Status: %s" % status,
+        "👤 Customer: %s" % owner_label(customer),
+        "📅 Issue date: %s" % (invoice.get("issue_date") or "-"),
+        "📅 Due date: %s" % (invoice.get("due_date") or "-"),
+        "💱 Currency: %s" % currency,
         "",
         "📋 LINE ITEMS",
     ]
@@ -808,18 +808,18 @@ def invoice_text(invoice):
     lines += [
         "",
         "💵 TOTALS",
-        "Subtotal: %s %s" % (currency, _money(invoice.get("subtotal"))),
-        "Discount%s: %s %s" % (
+        "💰 Subtotal: %s %s" % (currency, _money(invoice.get("subtotal"))),
+        "🏷️ Discount%s: %s %s" % (
             (" (%s%%" % invoice.get("discount_value")) if invoice.get("discount_type") == "PERCENT"
              else (" (%s)" % invoice.get("discount_value")) if invoice.get("discount_type") == "FIXED" else "",
             currency, _money(invoice.get("discount_amount")),
         ),
-        "Tax (%s%%): %s %s" % (
+        "🧾 Tax (%s%%): %s %s" % (
             invoice.get("tax_rate") or 0, currency, _money(invoice.get("tax_amount")),
         ),
-        "Total: %s %s" % (currency, _money(invoice.get("total"))),
-        "Amount paid: %s %s" % (currency, _money(invoice.get("amount_paid"))),
-        "Outstanding balance: %s %s" % (currency, _money(invoice.get("balance"))),
+        "💰 Total: %s %s" % (currency, _money(invoice.get("total"))),
+        "✅ Amount paid: %s %s" % (currency, _money(invoice.get("amount_paid"))),
+        "⏳ Outstanding balance: %s %s" % (currency, _money(invoice.get("balance"))),
     ]
     if invoice.get("notes"):
         lines += ["", "📝 Notes", str(invoice.get("notes"))]

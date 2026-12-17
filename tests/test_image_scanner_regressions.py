@@ -402,25 +402,30 @@ def test_results_menu_pairs_reports_history_and_navigation():
     ]
 
 
-def test_post_image_scan_report_menu_has_the_six_actions_in_three_pairs():
+def test_post_image_scan_report_menu_has_only_image_controls():
     from bot.keyboards.scan_nav_kb import scan_result_menu
 
     origin = {"image_scan_id": "IMG-abc12345", "back_callback": "image:open:IMG-abc12345"}
     menu = scan_result_menu("SCAN-img", "HOST_SCAN", image=origin)
-    assert [len(row) for row in menu.inline_keyboard] == [2, 2, 2]
+    assert [len(row) for row in menu.inline_keyboard] == [2, 2, 2, 1]
     calls = callbacks_in(menu)
     assert calls == [
-        "scanview:SCAN-img:related",
-        "scanview:SCAN-img:rescan",
+        "image:targets:IMG-abc12345:1",
+        "image:roots:IMG-abc12345",
         "scanview:SCAN-img:full",
         "export:SCAN-img:menu",
+        "image:results:IMG-abc12345",
         "user:image",
         "user:menu",
     ]
+    assert "scanview:SCAN-img:related" not in calls
+    assert "scanview:SCAN-img:rescan" not in calls
     labels = labels_in(menu)
-    for word in ("Subdomains", "Rescan", "View Full Report", "Download Report",
-                 "Back to Image Scanner", "Main Dashboard"):
+    for word in ("Extracted Targets", "Discover Subdomains", "View Full Report",
+                 "Download Report", "Image Scan Results", "Back to Image Scanner",
+                 "Main Dashboard"):
         assert any(word in label for label in labels)
+    assert not any("Rescan" in label for label in labels)
 
 
 def test_section_nav_keeps_image_context_and_never_adds_host_scanner():
@@ -612,13 +617,15 @@ async def test_completed_image_host_scan_shows_image_report_menu(monkeypatch):
     messages = update.effective_message.replies
     assert any("HOST INTELLIGENCE REPORT" in visible(text) for text, _ in messages)
     calls = callbacks_in(messages[-1][1])
-    assert len(calls) == 6
-    assert calls[4] == "user:image"
-    assert calls[5] == "user:menu"
+    assert len(calls) == 7
+    assert calls[5] == "user:image"
+    assert calls[6] == "user:menu"
     assert not any(":dns" in value or ":security" in value or ":ports" in value
                    for value in calls)
+    assert not any(value.endswith(":rescan") or value.endswith(":related")
+                   for value in calls)
     assert "user:host_scanner" not in calls
-    job_id = calls[0].split(":")[1]
+    job_id = calls[2].split(":")[1]
     cached = await load_scan(job_id)
     assert cached["result"]["image_origin"] == origin
 
@@ -644,13 +651,16 @@ async def test_scanview_with_image_origin_keeps_context_and_rescan(monkeypatch):
     calls = callbacks_in((update.callback_query.message.edits
                           + update.callback_query.message.replies)[-1][1])
     assert calls == [
-        "scanview:SCAN-imgmenu:related",
-        "scanview:SCAN-imgmenu:rescan",
+        "image:targets:IMG-abc12345:1",
+        "image:roots:IMG-abc12345",
         "scanview:SCAN-imgmenu:full",
         "export:SCAN-imgmenu:menu",
+        "image:results:IMG-abc12345",
         "user:image",
         "user:menu",
     ]
+    assert "scanview:SCAN-imgmenu:related" not in calls
+    assert "scanview:SCAN-imgmenu:rescan" not in calls
 
     seen = []
 
@@ -659,9 +669,17 @@ async def test_scanview_with_image_origin_keeps_context_and_rescan(monkeypatch):
         seen.append((target, image_origin))
 
     monkeypatch.setattr(scan_run, "run_single_scan", fake_scan)
-    update = FakeUpdate("scanview:SCAN-imgmenu:rescan", 1001)
-    await callbacks.callback_router(update, FakeContext())
-    assert seen == [("www.example.com", origin)]
+    for blocked in ("scanview:SCAN-imgmenu:rescan", "scanview:SCAN-imgmenu:related",
+                    "scanview:SCAN-imgmenu:dns", "scanview:SCAN-imgmenu:ip"):
+        update = FakeUpdate(blocked, 1001)
+        await callbacks.callback_router(update, FakeContext())
+        last = (update.callback_query.message.edits
+                + update.callback_query.message.replies)[-1]
+        assert "Host Scanner section is not available" in last[0]
+        blocked_calls = callbacks_in(last[1])
+        assert "scanview:SCAN-imgmenu:rescan" not in blocked_calls
+        assert "scanview:SCAN-imgmenu:related" not in blocked_calls
+    assert seen == []
 
 
 # --- 5/6. emoji and formatting ----------------------------------------------
@@ -922,7 +940,8 @@ async def test_result_text_does_not_claim_extraction_only_after_host_scan():
     assert "no host scan or discovery has run yet" not in text
     assert "SCANNED TARGETS: 1" in text
     assert "SUCCESSFUL RESULTS: 1" in text
-    assert "REMAINING SELECTED TARGETS: 2" in text
+    assert "TARGETS AWAITING SCANNING: 2" in text
+    assert "REMAINING SELECTED TARGETS" not in text
     assert "DISCOVERY OPERATIONS: 0" in text
 
 

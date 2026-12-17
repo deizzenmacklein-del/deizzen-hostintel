@@ -146,8 +146,13 @@ async def route_admin(q, context, tg_id, data):
             )
         except Exception:
             pass
+        from bot.ui.delivery import send_document_with_controls
         try:
-            await q.message.reply_document(document=doc, filename=filename)
+            await send_document_with_controls(
+                q.message, doc, filename,
+                controls=back_to_admin_menu(),
+                info_text=admin_export_message(export_meta),
+            )
         except Exception:
             logger.exception("Admin export delivery failed for %s/%s", section, view)
             await _screen(q, "\n".join([
@@ -158,16 +163,6 @@ async def route_admin(q, context, tg_id, data):
                 design.note("Try again later, or choose another format."),
             ]), back_to_admin_menu())
             return True
-        try:
-            await q.message.reply_text(
-                render(admin_export_message(export_meta)), parse_mode="HTML",
-            )
-        except Exception:
-            # The document was already accepted; only the confirmation failed.
-            logger.exception(
-                "Admin export completion message failed after delivery for %s/%s",
-                section, view,
-            )
         return True
 
     # ---- Features menu & six sections ----

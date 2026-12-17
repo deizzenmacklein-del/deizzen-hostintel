@@ -159,7 +159,7 @@ def test_four_categories_and_unverified_view():
 
 def test_hostname_columns_and_no_truncation():
     from bot.handlers import discover_ops
-    assert discover_ops.host_columns(["a.io"]) == 3
+    assert discover_ops.host_columns(["a.io"]) == 2
     assert discover_ops.host_columns(["www.example.com"]) == 2
     assert discover_ops.host_columns(["a-very-long-hostname-that-must-stay-readable.example.com"]) == 1
     long_host = "a-very-long-hostname-that-must-stay-readable.example.com"
@@ -271,8 +271,9 @@ def test_discovery_xlsx_columns_and_csv_status_column():
     )
     assert "<autoFilter " in all_xml
     assert "state=\"frozen\"" in all_xml
-    assert "Discovered hostname" in all_xml
-    assert "IPv4" in all_xml and "HTTPS status" in all_xml
+    assert "🌐 Host" in all_xml
+    assert "Discovered hostname" not in all_xml
+    assert "✅ Status" in all_xml and "📌 Reason" in all_xml
     assert "DEIZZEN HOSTINTEL" in archive.read("xl/worksheets/sheet6.xml").decode("utf-8")
     assert "DEIZZEN HOSTINTEL" not in archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
     csv_text = discovery_csv(payload).decode("utf-8-sig")
@@ -281,8 +282,9 @@ def test_discovery_xlsx_columns_and_csv_status_column():
     assert "DOCUMENT INFORMATION" not in csv_text
     assert "DEIZZEN HOSTINTEL" not in csv_text
     assert any("Status" in header for header in DISCOVERY_HEADERS)
-    assert any("Discovered hostname" in header for header in DISCOVERY_HEADERS)
+    assert not any("Discovered hostname" in header for header in DISCOVERY_HEADERS)
     assert "🔢 No." in DISCOVERY_HEADERS
+    assert "🌐 Host" in DISCOVERY_HEADERS
     assert header_line.startswith("🔢 No.,")
     assert "Status" in header_line
 

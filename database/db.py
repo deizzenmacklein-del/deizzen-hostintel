@@ -98,6 +98,7 @@ class Database:
             ("scheduled_reports", "claim_token", "TEXT"),
             ("scheduled_reports", "claimed_at", "TEXT"),
             ("scheduled_reports", "lock_expires_at", "TEXT"),
+            ("notification_outbox", "telegram_message_id", "INTEGER"),
         )
         for table, column, ddl in migrations:
             await self._ensure_column(table, column, ddl)

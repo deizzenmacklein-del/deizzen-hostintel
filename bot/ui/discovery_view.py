@@ -29,12 +29,12 @@ REJECTED = "rejected"
 INCONCLUSIVE = "inconclusive"
 
 CATEGORY_TITLES = {
-    VERIFIED: ((_emoji_get('ui.glyph_white_medium_star_eaff63', '⭐')), "Verified Subdomains"),
-    PRIORITY: ((_emoji_get('ui.glyph_fire_d8f26c', '🔥')), "Qualified Priority"),
-    UNVERIFIED: ((_emoji_get('ui.glyph_warning_b67de3', '⚠️')), "Unverified Subdomains"),
-    LIMITED: ((_emoji_get('ui.glyph_large_blue_square_0da72e', '🟦')), "Working — Limited Evidence"),
-    REJECTED: ((_emoji_get('ui.glyph_cross_mark_dc95ab', '❌')), "Rejected / Not Working"),
-    INCONCLUSIVE: ((_emoji_get('ui.glyph_large_orange_circle_0cb1b6', '🟠')), "Inconclusive"),
+    VERIFIED: ("✅", "Verified Subdomains"),
+    PRIORITY: ("⭐", "Qualified Priority"),
+    UNVERIFIED: ("⚠️", "Unverified Subdomains"),
+    LIMITED: ("🟦", "Working — Limited Evidence"),
+    REJECTED: ("❌", "Rejected / Not Working"),
+    INCONCLUSIVE: ("🟠", "Inconclusive"),
 }
 
 CATEGORY_FALLBACK = {
@@ -232,12 +232,44 @@ def candidate_category(candidate):
 
 def category_mark(candidate):
     return {
-        VERIFIED: (_emoji_get('ui.glyph_white_medium_star_eaff63', '⭐')),
-        PRIORITY: (_emoji_get('ui.glyph_fire_d8f26c', '🔥')),
-        LIMITED: (_emoji_get('ui.glyph_large_blue_square_0da72e', '🟦')),
-        REJECTED: G["failed"],
-        INCONCLUSIVE: (_emoji_get('ui.glyph_large_orange_circle_0cb1b6', '🟠')),
+        VERIFIED: "✅",
+        PRIORITY: "⭐",
+        LIMITED: "🟦",
+        REJECTED: "❌",
+        INCONCLUSIVE: "🟠",
     }.get(candidate_category(candidate), G["inconclusive"])
+
+
+def candidate_reason(candidate):
+    """One evidence-derived verification reason used by every view and export."""
+    item = candidate if isinstance(candidate, dict) else {}
+    category = candidate_category(item)
+    evidence = item.get("priority_evidence") or {}
+    reason = safe_text(evidence.get("reason")) if isinstance(evidence, dict) else ""
+    if category == PRIORITY and reason:
+        return reason
+    statuses = []
+    for attempt in _attempts(item):
+        scheme = str(attempt.get("scheme") or "").upper()
+        status = attempt.get("status")
+        if scheme and isinstance(status, int):
+            statuses.append("%s %s" % (scheme, _status_text(status)))
+    if category in (VERIFIED, PRIORITY):
+        if statuses:
+            return "Verified by real HTTP/HTTPS response (%s)" % ", ".join(statuses)
+        return "Verified by real HTTP/HTTPS response"
+    if category == LIMITED:
+        if statuses:
+            return "HTTP response observed (%s); attribution evidence is incomplete" % ", ".join(statuses)
+        return "HTTP response observed; attribution evidence is incomplete"
+    error = safe_text(item.get("error")) if item.get("error") else ""
+    if category == REJECTED:
+        return "DNS negative answer: %s" % (error or "no DNS record")
+    if reason:
+        return reason
+    if error:
+        return error
+    return status_word(item.get("status") or "UNVERIFIED")
 
 
 def category_name(candidate):
@@ -281,9 +313,10 @@ def candidate_block(number, candidate, payload=None):
         design.bullet(f"{G['tls']} HTTPS: {scheme_result(candidate, 'https')}"),
         design.bullet(
             f"{G['ip']} IP: "
-            + (", ".join(str(value) for value in addresses[:3]) if addresses else "No record")
+            + (", ".join(str(value) for value in addresses) if addresses else "No record")
         ),
         design.bullet(f"{G['security']} Classification: {candidate_label(candidate)}"),
+        design.bullet(f"📌 Reason: {candidate_reason(candidate)}"),
     ]
     if candidate.get("namespace"):
         lines.append(design.bullet(f"{G['network']} Namespace: {candidate.get('namespace')}"))
@@ -463,6 +496,37 @@ def dashboard(payload):
     return "\n".join(lines)
 
 
+def image_dashboard(payload):
+    """Image-origin discovery dashboard with the four required categories."""
+    payload = _payload(payload)
+    result = discovery_result(payload)
+    domain = result.get("domain") or payload.get("domain") or "-"
+    counts = _counts(payload)
+    lines = [
+        design.category("🔎", "SUBDOMAIN DISCOVERY"),
+        "",
+        design.field("Target", domain),
+        "",
+        design.category("📊", "Discovery Summary"),
+        design.field("🔢 Total Checked", counts["candidates"]),
+        design.field("✅ Verified", counts["verified"]),
+        design.field("⭐ Priority", counts["priority"]),
+        design.field("⚠️ Unverified", counts["unverified"]),
+        design.field("❌ Rejected", counts["rejected"]),
+        "",
+        design.note(
+            "Select a category to view its hosts. Priority hosts are also "
+            "included in Verified."
+        ),
+    ]
+    origin = payload.get("origin") if isinstance(payload.get("origin"), dict) else {}
+    if origin.get("image_scan_id"):
+        lines.append(design.field("Image scan", origin.get("image_scan_id")))
+    lines.append("")
+    lines.extend(design.footer())
+    return "\n".join(lines)
+
+
 def category_text(payload, category, page=1, per_page=8):
     """One primary category: numbered verified, priority, rejected or uncertain rows."""
     payload = _payload(payload)
@@ -515,10 +579,10 @@ def category_text(payload, category, page=1, per_page=8):
     lines.append("")
     if not shown:
         lines.append(design.note("No candidates in this category."))
-    for number, item in shown:
+    for offset, (number, item) in enumerate(shown, start=start + 1):
         if lines and lines[-1] != "":
             lines.append("")
-        lines.extend(candidate_block(number, item, payload))
+        lines.extend(candidate_block(offset, item, payload))
     lines.append("")
     if total_pages > 1:
         lines.append(design.field(f"{G['info']} Page", f"{page} of {total_pages}"))
@@ -547,14 +611,19 @@ def _response_evidence_lines(candidate, limit=5):
     return lines
 
 
-def _engine_lines(candidate, limit=3):
+def _engine_lines(candidate, limit=3, include_empty=False):
     """Which HTTP engine measured this candidate, and where they disagreed."""
     rows = [item for item in (candidate or {}).get("engines") or []
             if isinstance(item, dict)]
     findings = [item for item in (candidate or {}).get("engine_disagreements") or []
                 if isinstance(item, dict)]
     if not rows and not findings:
-        return []
+        if not include_empty:
+            return []
+        return [
+            "", design.category(G["tech"], "Investigation Engines"),
+            design.note("No engine comparison was recorded for this candidate."),
+        ]
     lines = ["", design.category(G["tech"], "Investigation Engines")]
     for item in rows[:limit]:
         status = item.get("status")
@@ -717,8 +786,8 @@ def candidate_full_report(payload, number):
     """One complete report for a selected discovered host.
 
     All available discovery evidence is placed in one report.  It uses the
-    same canonical candidate record as the dashboard, Telegram and exports, so
-    a value is never invented when the scan did not record it.
+    same canonical candidate record and classifier as the dashboard, category
+    counts and exports, so values and conclusions never contradict each other.
     """
     rows = numbered_candidates(payload)
     matches = [(n, item) for n, item in rows if n == number]
@@ -733,14 +802,34 @@ def candidate_full_report(payload, number):
     ipv6 = [value for value in addresses if ":" in value]
     http = item.get("http") or {}
     attempts = [a for a in (http.get("attempts") or []) if isinstance(a, dict)]
+    https_attempts = [a for a in attempts if str(a.get("scheme") or "").lower() == "https"]
+    tls_default = "Not available from source" if (https_attempts or item.get("cert_expiry") or item.get("sni")) else "Not tested"
+    server_seen = next((str(a.get("server")) for a in reversed(attempts) if a.get("server")), None)
+    cdn_seen = item.get("cdn_proxy") or item.get("cdn") or item.get("proxy")
+    if not cdn_seen and server_seen and "cloudflare" in server_seen.lower():
+        cdn_seen = "Cloudflare (HTTP server/CDN indicator)"
+    hosting = item.get("hosting") or item.get("provider")
+    dns_block = item.get("dns") if isinstance(item.get("dns"), dict) else {}
+    nameservers = item.get("nameservers")
+    if not nameservers and dns_block:
+        ns_value = dns_block.get("NS") or dns_block.get("ns")
+        if isinstance(ns_value, dict):
+            ns_value = ns_value.get("values") or ns_value.get("value")
+        if isinstance(ns_value, (list, tuple, set)):
+            nameservers = ", ".join(str(value) for value in ns_value if value)
+        elif ns_value:
+            nameservers = str(ns_value)
     lines = [
         design.BRAND,
         design.RULE,
         f"{G['discovery']} SUBDOMAIN HOST REPORT",
-        design.note(f"TARGET {host}"),
+        "",
+        design.field("Target", original),
         "",
         design.category(G["host"], "Host Identity"),
+        design.field("Brand", original.split(".")[0] if "." in str(original) else original),
         design.field("Hostname", host),
+        design.field("Host type", host_type(item, payload)),
         design.field("Original target", original),
         design.field("Parent/root domain", result.get("registrable_domain") or host_type(item, payload)),
         design.field("Discovery classification", candidate_label(item)),
@@ -750,11 +839,11 @@ def candidate_full_report(payload, number):
         design.category(G["ip"], "IP and DNS"),
         design.field("IPv4 addresses", ", ".join(ipv4) or "Not resolved"),
         design.field("IPv6 addresses", ", ".join(ipv6) or "Not resolved"),
-        design.field("Resolver result", safe_text(item.get("error")).upper() if item.get("error") else "No error recorded"),
-        design.field("Reverse DNS", item.get("ptr") or "Not recorded"),
+        design.field("Resolver result", safe_text(item.get("error")).upper() if item.get("error") else "No resolver error recorded"),
+        design.field("Reverse DNS", item.get("ptr") or "Not available from source"),
     ]
     for record_type in ("A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA"):
-        value = (item.get("dns") or {}).get(record_type) if isinstance(item.get("dns"), dict) else None
+        value = dns_block.get(record_type)
         if value:
             lines.append(design.field(f"DNS {record_type}", value))
     lines += [
@@ -771,8 +860,6 @@ def candidate_full_report(payload, number):
         status = attempt.get("status")
         if status is not None:
             lines.append(design.field(f"{scheme} response", f"{status} {_reason(status)}".strip()))
-            if int(status) == 200:
-                lines.append(design.field(f"{scheme} result", f"{G['verified']} 200 OK"))
         if attempt.get("final_url"):
             lines.append(design.field(f"{G['destination']} {scheme} final URL", safe_url(attempt.get("final_url"))))
         if attempt.get("content_type"):
@@ -782,13 +869,30 @@ def candidate_full_report(payload, number):
         if attempt.get("server"):
             lines.append(design.field(f"{G['server']} {scheme} server", attempt.get("server")))
         hops = [hop for hop in (attempt.get("redirects") or []) if isinstance(hop, dict)]
-        if hops:
-            lines.append(design.field(f"{G['redirect']} {scheme} redirect count", len(hops)))
+        redirect_hops = [
+            hop for hop in hops
+            if _int_status(hop.get("status")) in (301, 302, 303, 307, 308)
+        ]
+        if hops or redirect_hops:
+            lines.append(design.field(
+                f"{G['redirect']} {scheme} redirect count",
+                str(len(redirect_hops)),
+            ))
             for hop in hops:
-                lines.append(design.bullet(
-                    f"hop {hop.get('status') or '?'} -> "
-                    f"{safe_url(hop.get('location')) or 'no destination'}"
-                ))
+                hop_status = _int_status(hop.get("status"))
+                if hop_status in (301, 302, 303, 307, 308):
+                    lines.append(design.bullet(
+                        f"redirect hop {hop_status} -> "
+                        f"{safe_url(hop.get('location')) or 'no destination'}"
+                    ))
+                else:
+                    destination = safe_url(hop.get("url")) or safe_url(attempt.get("final_url")) or "response URL not recorded"
+                    lines.append(design.bullet(
+                        f"final response {hop.get('status') or '?'} {_reason(hop_status) if hop_status else ''}".strip()
+                        + f" · {destination}"
+                    ))
+            if not redirect_hops:
+                lines.append(design.note("No redirect occurred; the final response is not a redirect hop."))
         if attempt.get("error"):
             lines.append(design.field(f"{G['failed']} {scheme} error", safe_text(attempt.get("error"))))
         elapsed = attempt.get("elapsed_ms") or attempt.get("response_time_ms")
@@ -797,39 +901,42 @@ def candidate_full_report(payload, number):
     lines += [
         "",
         design.category(G["provider"], "Hosting and Infrastructure"),
-        design.field("Hosting provider", item.get("hosting") or item.get("provider") or "Not recorded"),
-        design.field("ASN", item.get("asn") or "Not recorded"),
-        design.field("Organization", item.get("org") or "Not recorded"),
-        design.field("Country", item.get("country") or "Not recorded"),
-        design.field("CDN / proxy", item.get("cdn_proxy") or item.get("cdn") or "Not recorded"),
-        design.field("Server / technology", item.get("server_tech") or item.get("server") or (http.get("server") or "Not recorded")),
+        design.field("Hosting provider", hosting or "Not available from source"),
+        design.field("ASN", item.get("asn") or "Not available from source"),
+        design.field("Organization", item.get("org") or "Not available from source"),
+        design.field("Country", item.get("country") or "Not available from source"),
+        design.field("CDN / proxy", cdn_seen or "Not detected"),
+        design.field("Server / technology", item.get("server_tech") or item.get("server") or server_seen or http.get("server") or "Not available from source"),
         "",
         design.category(G["tls"], "TLS and WebSocket"),
-        design.field("SNI", item.get("sni") or "Not recorded"),
-        design.field("Certificate subject", item.get("cert_subject") or "Not recorded"),
-        design.field("Certificate issuer", item.get("cert_issuer") or "Not recorded"),
-        design.field("Certificate SAN", item.get("cert_san") or "Not recorded"),
-        design.field("Certificate expiry", item.get("cert_expiry") or "Not recorded"),
-        design.field("WebSocket", item.get("websocket") or "Not recorded"),
+        design.field("SNI", item.get("sni") or tls_default),
+        design.field("Certificate subject", item.get("cert_subject") or tls_default),
+        design.field("Certificate issuer", item.get("cert_issuer") or tls_default),
+        design.field("Certificate SAN", item.get("cert_san") or tls_default),
+        design.field("Certificate expiry", item.get("cert_expiry") or tls_default),
+        design.field("WebSocket", item.get("websocket") or "Not tested"),
         "",
-        design.category("ℹ️", "Registration and Discovery Evidence"),
+        design.category("🧾", "Registration and Discovery Evidence"),
         design.field("WHOIS / RDAP", item.get("whois") or item.get("rdap") or "Not recorded"),
         design.field("Registrar", item.get("registrar") or "Not recorded"),
-        design.field("Nameservers", item.get("nameservers") or "Not recorded"),
-        design.field("Kind", CHECK_LABELS.get(str(item.get("kind")), item.get("kind"))),
+        design.field("Nameservers", nameservers or "Not available from source"),
+        design.field("Discovery kind", CHECK_LABELS.get(str(item.get("kind")), item.get("kind"))),
         design.field("Source", item.get("source")),
         design.field("Sources", item.get("sources")),
         design.field("Discovery level", item.get("level")),
         design.field("Discovered at", item.get("discovered_at") or "Not recorded"),
         design.field("Verification observed at", item.get("observed_at") or "Not recorded"),
-        design.field("Verification reason", item.get("error") or (item.get("priority_evidence") or {}).get("reason") or "Verified by real HTTP/HTTPS evidence"),
+        design.field("Verification reason", candidate_reason(item)),
         "",
-        design.category("ℹ️", "Final Classification"),
+        design.category("⭐", "Final Classification"),
         design.field("Category", category_name(item)),
+        design.field("Classification label", candidate_label(item)),
+        design.field("Verification status", f"{category_mark(item)} {category_name(item)}"),
         design.field(
             "Verification rule",
             "A candidate is verified only by a real HTTP/HTTPS response; DNS alone "
-            "is not enough. A wildcard default stays unverified.",
+            "is not enough. A wildcard default stays unverified unless the distinct "
+            "response rule is met.",
         ),
         design.field(
             "Ownership note",
@@ -837,16 +944,40 @@ def candidate_full_report(payload, number):
             "third-party infrastructure separately.",
         ),
     ]
-    lines.extend(_engine_lines(item))
-    lines.extend(_response_evidence_lines(item))
-    lines.append("")
+    lines.extend(_engine_lines(item, include_empty=True))
+    # Diagnostics: report actual errors and limits, never invent a finding.
+    diagnostics = []
+    raw_errors = item.get("errors") or []
+    if isinstance(raw_errors, (list, tuple)):
+        diagnostics.extend(safe_text(str(err))[:200] for err in raw_errors if str(err).strip())
+    elif str(raw_errors).strip():
+        diagnostics.append(safe_text(str(raw_errors))[:200])
+    if item.get("error"):
+        diagnostics.append(safe_text(str(item.get("error")))[:200])
+    if item.get("engine_note"):
+        diagnostics.append(safe_text(str(item.get("engine_note")))[:200])
+    if item.get("response_intel_error"):
+        diagnostics.append(safe_text(str(item.get("response_intel_error")))[:200])
+    lines += ["", design.category("📝", "Diagnostics")]
+    if diagnostics:
+        for detail in list(dict.fromkeys(diagnostics))[:8]:
+            lines.append(design.bullet(detail))
+    else:
+        lines.append(design.note("No diagnostic errors were recorded for this discovery probe."))
     lines.append(design.note(
-        "Run Host Scan for live port, header and service evidence on this host."
+        "This is a discovery verification probe. Run Host Scan for live port, "
+        "header and service evidence on this host."
     ))
     lines.append("")
-    lines.extend(design.footer())
+    lines.append("⚡ POWERED BY DEIZZEN 001")
     return "\n".join(lines)
 
+
+def _int_status(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 def _reason(code):
     from http import HTTPStatus

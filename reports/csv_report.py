@@ -187,46 +187,47 @@ def _flatten_mapping(data, prefix=""):
 
 HOST_REGISTRY_BASE_HEADERS = [
     "🔢 No.",
-    "🌐 Host / Domain",
-    "📡 IP Address",
-    "🌍 HTTP Status",
-    "🖥️ Web Server",
-    "💻 Operating System",
-    "☁️ CDN / Proxy",
-    "🔎 Discovered Subdomains",
-    "📅 Scan Date",
+    "🌐 Host",
+    "📡 IP",
+    "🌍 HTTP",
+    "🖥️ Server",
+    "💻 System",
+    "☁️ CDN",
+    "🔎 Subdomains",
+    "📅 Date",
 ]
 
+# Detailed host fields belong on the Host Details worksheet, not in the main
+# registry.  They remain available for exports and reports.
 HOST_REGISTRY_EXTRA_HEADERS = [
-    "🔐 HTTPS status",
-    "🌐 IPv4 Address",
-    "🌐 IPv6 Address",
-    "🔒 TLS Status",
-    "🏢 Hosting Provider",
+    "🔐 HTTPS",
+    "🔒 TLS",
+    "🏢 Hosting",
     "🧩 ASN",
-    "↪️ Redirect Destination",
+    "↪️ Redirect",
     "⚡ Response Time",
     "🔌 Open Ports",
-    "🛡️ Security Indicators",
+    "🛡️ Security",
     "📊 Classification",
-    "📝 Scan Result",
+    "📝 Result",
     "🗺️ Final URL",
     "📄 Page Title",
     "🔗 Canonical URL",
     "🌍 Country",
-    "🧭 DNS Records",
+    "🏷️ DNS",
     "⏱️ DNS TTL",
     "🧪 DNSSEC",
     "🍪 Cookies",
     "📡 SNI",
     "🔌 WebSocket",
-    "🧾 Response Headers",
-    "⚙️ Server Technologies",
+    "🧾 Headers",
+    "⚙️ Technologies",
     "📊 Coverage",
     "⚠️ Diagnostics",
 ]
 
-HOST_REGISTRY_HEADERS = HOST_REGISTRY_BASE_HEADERS + HOST_REGISTRY_EXTRA_HEADERS
+# The main registry is intentionally compact: columns A-I only.
+HOST_REGISTRY_HEADERS = list(HOST_REGISTRY_BASE_HEADERS)
 
 
 def _scan_addresses(scan, dns):
@@ -264,9 +265,7 @@ def _scan_subdomains(scan, host):
                     names.append(str(name))
     unique = list(dict.fromkeys(names))
     if unique:
-        return ", ".join(unique[:30]) + (
-            f" (+{len(unique) - 30} more)" if len(unique) > 30 else ""
-        )
+        return ", ".join(unique)
     if isinstance(block, dict) or isinstance(intel, dict):
         return "None"
     return "Not Tested"
@@ -500,7 +499,7 @@ def host_registry_row(scan, number=1, job_id=None, scan_type=None):
     redirect_dest = _redirect_info(scan, http)
     tls = _tls_text(scan)
     classification = _classification_text(scan)
-    return [
+    base_row = [
         f"{int(number):03d}" if str(number).isdigit() else str(number),
         host,
         ", ".join(addresses) if addresses else "Not Resolved",
@@ -512,35 +511,46 @@ def host_registry_row(scan, number=1, job_id=None, scan_type=None):
         cdn_text,
         _scan_subdomains(scan, host),
         _friendly_time(scan_date) or "Not Recorded",
-        _status_text(https_status) if https_status is not None else (
-            "Not Tested" if not http_tested else "No Response"
-        ),
-        ", ".join(value for value in addresses if ":" not in value) or "None",
-        ", ".join(value for value in addresses if ":" in value) or "None",
-        tls,
-        hosting,
-        _text(asn) or "Not Detected",
-        redirect_dest,
-        response or "Not Recorded",
-        _port_text(scan),
-        _security_text(scan, http),
-        classification,
-        _result_text(scan),
-        _first(http.get("final_url")) or "Not Tested",
-        _first(http.get("page_title")) or "Not Detected",
-        _first(http.get("canonical")) or "Not Detected",
-        _first(ipi.get("country")) or "Not Detected",
-        dns_records,
-        dns_ttl,
-        dnssec_text,
-        cookie_text,
-        sni or "Not Detected",
-        websocket_text,
-        header_text or "Not Recorded",
-        technologies,
-        coverage_text,
-        diagnostics,
     ]
+    # Keep the compact registry in the returned row.  Detailed values stay
+    # available through host_detail_rows() for the Host Details worksheet.
+    host_registry_row.last_detail = [
+        ("🔐 HTTPS", _status_text(https_status) if https_status is not None else (
+            "Not Tested" if not http_tested else "No Response"
+        )),
+        ("🌐 IPv4", ", ".join(value for value in addresses if ":" not in value) or "None"),
+        ("🌐 IPv6", ", ".join(value for value in addresses if ":" in value) or "None"),
+        ("🔒 TLS", tls),
+        ("🏢 Hosting", hosting),
+        ("🧩 ASN", _text(asn) or "Not Detected"),
+        ("↪️ Redirect", redirect_dest),
+        ("⚡ Response Time", response or "Not Recorded"),
+        ("🔌 Open Ports", _port_text(scan)),
+        ("🛡️ Security", _security_text(scan, http)),
+        ("📊 Classification", classification),
+        ("📝 Result", _result_text(scan)),
+        ("🗺️ Final URL", _first(http.get("final_url")) or "Not Tested"),
+        ("📄 Page Title", _first(http.get("page_title")) or "Not Detected"),
+        ("🔗 Canonical URL", _first(http.get("canonical")) or "Not Detected"),
+        ("🌍 Country", _first(ipi.get("country")) or "Not Detected"),
+        ("🏷️ DNS", dns_records),
+        ("⏱️ DNS TTL", dns_ttl),
+        ("🧪 DNSSEC", dnssec_text),
+        ("🍪 Cookies", cookie_text),
+        ("📡 SNI", sni or "Not Detected"),
+        ("🔌 WebSocket", websocket_text),
+        ("🧾 Headers", header_text or "Not Recorded"),
+        ("⚙️ Technologies", technologies),
+        ("📊 Coverage", coverage_text),
+        ("⚠️ Diagnostics", diagnostics),
+    ]
+    return base_row
+
+
+def host_detail_rows(scan, job_id=None, scan_type=None):
+    """Detailed field/value rows for the supplementary Excel worksheet."""
+    host_registry_row(scan, 1, job_id=job_id, scan_type=scan_type)
+    return list(getattr(host_registry_row, "last_detail", []) or [])
 
 
 def host_registry_table(scan, job_id=None, scan_type=None):
@@ -597,17 +607,9 @@ def generic_scan_csv(scan, job_id=None, owner=None, scan_type="SCAN",
     )
 
 
-DISCOVERY_HEADERS = list(HOST_REGISTRY_HEADERS) + [
-    "🎯 Original Target",
-    "✅ Verification Status",
-    "📌 Verification Reason",
-    "⭐ Priority",
-    "📚 Discovery Source",
-    "🔎 Discovered hostname",
-    "🕒 Discovery Timestamp",
-    "🕒 Verification Timestamp",
-    "🕒 Scan Timestamp",
-    "📊 Status",
+DISCOVERY_HEADERS = list(HOST_REGISTRY_BASE_HEADERS) + [
+    "✅ Status",
+    "📌 Reason",
 ]
 
 
@@ -683,9 +685,12 @@ def discovery_record(item, payload, number, category=None, status=None, reason=N
         category_of = str(item.get("status") or "UNKNOWN").lower()
     status_text = status or item.get("status") or "UNKNOWN"
     reason_text = reason if reason is not None else (
-        item.get("error")
-        or ((item.get("priority_evidence") or {}).get("reason"))
-        or ("Verified by HTTP/HTTPS evidence" if str(status_text).upper() == "LIVE" else "Not verified")
+        discovery_view.candidate_reason(item) if discovery_view is not None and hasattr(discovery_view, "candidate_reason")
+        else (
+            item.get("error")
+            or ((item.get("priority_evidence") or {}).get("reason"))
+            or ("Verified by real HTTP/HTTPS response" if str(status_text).upper() == "LIVE" else "Not verified")
+        )
     )
     tls_parts = [
         str(part) for part in (
@@ -752,43 +757,9 @@ def discovery_record(item, payload, number, category=None, status=None, reason=N
         _first(item.get("os"), item.get("os_indicator")) or "Not Detected",
         _first(item.get("cdn"), item.get("cdn_provider"), item.get("proxy")) or "Not Detected",
         _first(item.get("subdomains"), item.get("discovered_subdomains")) or "None",
-        discovered_at or "Not Recorded",
-        scheme_status("https"),
-        ", ".join(value for value in addresses if ":" not in value) or "None",
-        ", ".join(value for value in addresses if ":" in value) or "None",
-        tls_text,
-        hosting,
-        _first(item.get("asn")) or "Not Detected",
-        redirect_destination,
-        response_ms or "Not Recorded",
-        ports_text,
-        security,
-        str(category_of).upper(),
+        discovered_at or scan_at or "Not Recorded",
         _status_mark(status_text),
-        final_url or "Not Tested",
-        page_title or "Not Detected",
-        canonical or "Not Detected",
-        _first(item.get("country")) or "Not Detected",
-        _text(dns_info, " | "),
-        _first(item.get("dns_ttl")) or "Not Recorded",
-        _first(item.get("dnssec")) or "Not Tested",
-        _first(item.get("cookies")) or "Not Recorded",
-        _first(item.get("sni")) or "Not Detected",
-        _first(item.get("websocket")) or "Not Tested",
-        headers,
-        _first(item.get("server_tech"), item.get("server")) or server,
-        _first(item.get("coverage")) or "Not Recorded",
-        _text(item.get("error")) or "None",
-        result.get("domain") or payload.get("domain") or "-",
-        str(status_text).upper(),
         reason_text,
-        "YES" if item.get("priority") else "NO",
-        ", ".join(str(value) for value in sources if value) or "Not Recorded",
-        item.get("host") or "-",
-        _friendly_time(item.get("discovered_at")) or discovered_at or "Not Recorded",
-        _friendly_time(item.get("observed_at")) or verified_at or "Not Recorded",
-        scan_at or "Not Recorded",
-        str(status_text).upper(),
     ]
     if len(row) < _discovery_headers_count():
         row.extend([""] * (_discovery_headers_count() - len(row)))

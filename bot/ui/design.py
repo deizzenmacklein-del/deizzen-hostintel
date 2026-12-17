@@ -180,9 +180,17 @@ _BOLD_SANS = {
 }
 
 
-def display(text):
-    """Return a heading in the DEIZZEN display face (capitals only)."""
+def _display_face(text):
     return "".join(_BOLD_SANS.get(c, c) for c in str(text or "").upper())
+
+
+def display(text):
+    """Return a heading in the DEIZZEN display face with its agreed emoji."""
+    from bot.ui import presentation
+    raw = str(text or "")
+    if raw.strip() and not presentation._has_leading_emoji(raw):
+        raw = presentation.field_label(raw)
+    return _display_face(raw)
 
 
 _UNSTYLE = {value: key for key, value in _BOLD_SANS.items()}
@@ -254,15 +262,16 @@ def category(emoji, title):
         mark = known
     elif mark in PLACEHOLDER_MARKS:
         mark = DEFAULT_CATEGORY_GLYPH
-    return f"{mark} {display(key)}"
+    return f"{mark} {_display_face(key)}"
 
 
 category_line = category
 
 
 def field(label, value, mono=True):
-    """Level 3/4 compact field: label and value on one line."""
-    label = str(label or "").strip().rstrip(":")
+    """Level 3/4 compact field: emoji label and value on one line."""
+    from bot.ui import presentation
+    label = presentation.field_label(str(label or "").strip().rstrip(":"))
     text = value
     if isinstance(text, (list, tuple, set)):
         text = ", ".join(str(v) for v in text)
@@ -328,8 +337,9 @@ def status_word(value):
 
 
 def status_field(label, value):
+    from bot.ui import presentation
     glyph, word = status_word(value)
-    return f"{str(label).upper()}: {glyph} {word}"
+    return f"{presentation.field_label(str(label)).upper()}: {glyph} {word}"
 
 
 def flag(value):

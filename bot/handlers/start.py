@@ -186,18 +186,19 @@ def panel_text(admin, admin_username=None, contact_link=None,
             (_emoji_get('ui.administrator_access_only_84def4', '🔐') + " Administrator access only."),
             (_emoji_get('ui.all_administrative_actions_recorded_f2d035', '📋') + " All administrative actions are recorded."),
             "",
-            (_emoji_get('ui.admin_d07b0b', '👤') + " Admin: ") + _admin_username_display(admin_username),
+            (_emoji_get('ui.admin_d07b0b', '👤') + " Admin: ")
+            + _admin_username_display(admin_username),
+            "",
         ]
         lines.extend(_identity_lines(user_identity, stats))
         if contact_link:
-            lines.append((_emoji_get('ui.contact_ec54aa', '📩') + " Contact → ") + contact_link)
+            lines.append((_emoji_get('ui.contact_ec54aa', '📩') + " Contact: ") + contact_link)
         return render("\n".join(lines))
     lines = [
         (_emoji_get('ui.user_panel_deizzen_hostintel_user_781ab7', '👤') + " USER PANEL · DEIZZEN HOSTINTEL · USER ACCESS"),
         design.RULE,
         design.OWNER_LINE,
         design.DEV_LINE,
-        design.SIGNATURE,
         "",
         design.note("Choose a tool. Your completed reports stay available."),
         "",
@@ -266,10 +267,10 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(
             f"{status_line}\n\n"
             + (_emoji_get('ui.your_access_request_has_been_73d4f2', '💙') + " Your access request has been received!\n\n")
-            + "Our administrator will review your request shortly.\n\n"
+            + "📩 Our administrator will review your request shortly.\n\n"
             + (_emoji_get('ui.thank_you_your_patience_you_2a7e15', '⏳') + " Thank you for your patience. You'll be notified when access is approved.\n\n")
-            + "Your registration has been submitted and is pending approval.\n"
-            + f"Contact: {Config.CONTACT_USERNAME}"
+            + "📝 Your registration has been submitted and is pending approval.\n"
+            + f"📩 Contact: {Config.CONTACT_USERNAME}"
         )
         await log_audit(tg_id, "registration_submitted", "user", tg_id)
         return

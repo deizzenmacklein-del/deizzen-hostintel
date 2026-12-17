@@ -1,4 +1,5 @@
 """Small user commands."""
+from bot.ui.emoji import get as _emoji_get
 import logging
 from bot.middleware.auth_middleware import check_user_access
 from bot.ui import design
@@ -105,22 +106,22 @@ async def engines_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"priority {item.get('priority')}",
         ))
         if item.get("role"):
-            lines.append(design.bullet(f"Role: {item.get('role')}"))
+            lines.append(design.bullet(f"{_emoji_get('ui.status_312cf8', '🏷️')} Role: {item.get('role')}"))
         if item.get("pinned") is True:
             lines.append(design.bullet(
-                "Connection address: pinned"
+                f"{_emoji_get('ui.network_intelligence_0e44d2', '🧠')} Connection address: pinned"
                 + (f" ({item['pin_method']})" if item.get("pin_method") else "")
             ))
         elif item.get("pinned") is False:
-            lines.append(design.bullet("Connection address: not asserted by this tool"))
+            lines.append(design.bullet(f"{_emoji_get('ui.network_intelligence_0e44d2', '🧠')} Connection address: not asserted by this tool"))
         if item.get("last_checked_at"):
             lines.append(design.bullet(
-                f"Last check: {item.get('last_checked_at')} · "
+                f"{_emoji_get('ui.time_6b1d8e', '🕒')} Last check: {item.get('last_checked_at')} · "
                 f"{'operational' if item.get('last_operational') else 'failed'}"
             ))
         if item.get("capabilities"):
             lines.append(design.bullet(
-                "Capabilities: " + ", ".join(item["capabilities"][:4])
+                f"{_emoji_get('ui.status_312cf8', '🏷️')} Capabilities: " + ", ".join(item["capabilities"][:4])
             ))
         lines.append("")
     try:

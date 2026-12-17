@@ -70,6 +70,6 @@ def category_buttons(prefix="notif", with_nav=False):
         )])
     rows.append([InlineKeyboardButton((_emoji_get('notifications.center', '🔔') + " All Notifications"), callback_data="%s:MENU" % prefix)])
     if with_nav:
-        from bot.keyboards.user_kb import nav_row
-        rows.append(nav_row("user:usermenu", include_back=True))
+        from bot.keyboards.user_kb import nav_rows
+        rows.extend(nav_rows("user:usermenu", include_back=True))
     return InlineKeyboardMarkup(rows)

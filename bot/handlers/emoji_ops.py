@@ -113,6 +113,8 @@ async def list_mappings(q, tg_id, page=1, query=None, category=None, status=None
     kb.append([
         InlineKeyboardButton((_emoji_get('ui.categories_c76f1d', '🗂️') + " Categories"), callback_data="admin:sys:emoji:cats"),
         InlineKeyboardButton((_emoji_get('ui.search_f8298a', '🔍') + " Search"), callback_data="admin:sys:emoji:search"),
+    ])
+    kb.append([
         InlineKeyboardButton((_emoji_get('ui.add_364889', '➕') + " Add"), callback_data="admin:sys:emoji:add"),
     ])
     await _screen(q, "\n".join(lines), _nav(kb))

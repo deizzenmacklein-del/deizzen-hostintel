@@ -81,8 +81,8 @@ def _user_nav(parent="user:usermenu"):
             ],
             [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
         ])
-    return InlineKeyboardMarkup([nav_row(parent, include_back=True,
-                                        dashboard="user:menu")])
+    return InlineKeyboardMarkup(nav_rows(parent, BACK_SECTION,
+                                         dashboard="user:menu", include_back=True))
 
 
 async def _screen(q, text, markup=None):
@@ -141,7 +141,7 @@ async def show_user_invoices(q, tg_id, page=1, history=False):
         InlineKeyboardButton((_emoji_get('ui.my_invoices_3acb84', '🧾') + " My Invoices"), callback_data="user:invoices"),
         InlineKeyboardButton((_emoji_get('ui.invoice_history_d76925', '📜') + " Invoice History"), callback_data="user:invoices:history"),
     ])
-    buttons.append(nav_row("user:usermenu", include_back=True))
+    buttons.extend(nav_rows("user:usermenu", BACK_SECTION, include_back=True))
     await _screen(q, "\n".join(lines), InlineKeyboardMarkup(buttons))
 
 
@@ -171,9 +171,13 @@ def _user_invoice_markup(invoice):
 async def show_invoice_view(q, invoice, admin=False):
     lines = inv.invoice_text(invoice).splitlines()
     if admin:
-        lines.insert(1, "Administrator view · %s" % status_label(invoice.get("status")))
+        lines.insert(1, "%s Administrator view · %s" % (
+            _emoji_get('ui.glyph_crown_798373', '👑'), status_label(invoice.get("status")),
+        ))
     else:
-        lines.insert(1, "Status: %s" % status_label(invoice.get("status")))
+        lines.insert(1, "%s Status: %s" % (
+            _emoji_get('status.approved', '✅'), status_label(invoice.get("status")),
+        ))
     if admin:
         invoice_id = invoice.get("invoice_id")
         status = str(invoice.get("status") or "").upper()
@@ -1313,8 +1317,8 @@ async def set_payment_info_command(update: Update, context: ContextTypes.DEFAULT
     if not text:
         from config.settings import Config
         await update.effective_message.reply_text(
-            "Usage: /setpaymentinfo <configured payment details>. "
-            "This text appears in user payment information. No credentials are invented.",
+            (_emoji_get('ui.glyph_warning_sign_76e163', '⚠️') + " Usage: /setpaymentinfo <configured payment details>. "
+             "This text appears in user payment information. No credentials are invented."),
         )
         return
     db = await get_db()

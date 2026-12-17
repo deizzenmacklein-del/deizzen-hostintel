@@ -6,6 +6,7 @@ in the grammar of ``bot.ui.design``; ``bot.ui.formatting`` adds the Telegram
 hierarchy.
 """
 from http import HTTPStatus
+from bot.ui.emoji import get as _emoji_get
 
 from bot.ui import design
 from bot.ui.design import GLYPH, bullet, category, field, note
@@ -225,7 +226,7 @@ def scan_completion_summary(scan):
         "",
         "Your scan information is ready. Save it as PDF or TXT below.",
         "",
-        f"Status: {host_state_line(scan)}",
+        f"{GLYPH['status']} Status: {host_state_line(scan)}",
         f"{GLYPH['ip']} IP: {ip_text}",
         f"{GLYPH['http']} HTTP: {http_text}",
         f"{GLYPH['start']} URL: {final_url}",
@@ -483,7 +484,7 @@ def section_text(scan, section):
             lines.append(field("Cipher", scan.get("cipher_suite")))
             if scan.get("certificate_error"):
                 lines.append("")
-                lines.append(design.warning(f"Certificate error: {scan.get('certificate_error')}"))
+                lines.append(design.warning(f"{_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')} Certificate error: {scan.get('certificate_error')}"))
             return "\n".join(lines)
         if scan.get("tls_version") or scan.get("certificate_status"):
             lines = [category(GLYPH["tls"], "TLS & Certificates")]
@@ -533,25 +534,25 @@ def section_pages(scan, section, cached=None):
                 from scanner.host_scanner.host_scanner import format_host_report
                 text = format_host_report(scan)
             except Exception as e:
-                text = f"Error generating report: {e}"
+                text = f"{_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')} Error generating report: {e}"
         elif kind == "SNI_SCAN":
             try:
                 from scanner.sni_analyzer.sni_analyzer import format_sni_report
                 text = format_sni_report(scan)
             except Exception as e:
-                text = f"Error generating report: {e}"
+                text = f"{_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')} Error generating report: {e}"
         elif kind == "WS_TEST":
             try:
                 from scanner.websocket_tester.websocket_tester import format_ws_report
                 text = format_ws_report(scan)
             except Exception as e:
-                text = f"Error generating report: {e}"
+                text = f"{_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')} Error generating report: {e}"
         elif kind == "PORT_SCAN":
             try:
                 from scanner.port_scanner.port_scanner import format_port_report
                 text = format_port_report(scan.get("host"), scan.get("ports") or [], scan.get("allowlist"))
             except Exception as e:
-                text = f"Error generating report: {e}"
+                text = f"{_emoji_get('ui.glyph_warning_sign_76e163', '⚠️')} Error generating report: {e}"
         else:
             text = cached.get("report") or section_text(scan, section)
     elif section == "menu":

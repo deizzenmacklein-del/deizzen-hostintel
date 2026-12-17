@@ -8,6 +8,7 @@ Scanner never contains a second scanner implementation.
 from bot.ui.emoji import get as _emoji_get
 import asyncio
 import logging
+import time
 
 from PIL import Image
 
@@ -508,14 +509,20 @@ def _target(scan, number):
     return None
 
 
-def _roots_selection(context, scan):
+def _roots_selection(context, scan, selected_only=True):
     key = "image_roots:%s" % scan.get("image_scan_id")
-    roots = discovery_roots(scan.get("targets") or [])
+    targets = scan.get("targets") or []
+    roots = discovery_roots(targets)
+    applicable = roots
+    if selected_only:
+        chosen = [item for item in targets if item.get("selected")]
+        if chosen:
+            applicable = discovery_roots(chosen)
     data = _user_data(context)
     selected = data.get(key) if data is not None else None
     if not isinstance(selected, set):
-        selected = set(roots)
-    selected = {root for root in selected if root in roots}
+        selected = set(applicable)
+    selected = {root for root in selected if root in applicable}
     if data is not None:
         data[key] = selected
     return selected
@@ -611,14 +618,22 @@ def _batch_status(value):
     return "FAILED"
 
 
-async def _batch_progress(message, scan, index, total, target):
+async def _batch_progress(message, scan, index, total, target,
+                          operation="In progress", started=None, counts=None):
+    counts = counts or {}
+    elapsed = int(time.monotonic() - started) if started is not None else 0
     try:
         await message.edit_text(
             render("\n".join([
                 design.category((_emoji_get('ui.glyph_frame_with_picture_91a642', '🖼️')), "Image Scan · Investigation"), "",
                 design.field("Scan reference", scan.get("image_scan_id")),
-                design.field("Progress", "%d of %d" % (index, total)),
+                design.field("Current operation", operation),
+                design.field("Progress", "%d of %d" % (index - 1, total)),
                 design.field("Current target", target),
+                design.field("Completed operations", counts.get("completed", index - 1)),
+                design.field("Failed operations", counts.get("failed", 0)),
+                design.field("Elapsed time", "%ds" % elapsed),
+                design.field("Completion status", "RUNNING"),
                 design.note("Each item runs the existing selected workflow."),
             ])),
             parse_mode="HTML",
@@ -720,13 +735,18 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
     fake = _ScanUpdate(q)
     completed = failed = partial = cancelled = 0
     processed = 0
+    started = time.monotonic()
     for index, item in enumerate(targets, start=1):
         if await _is_cancelled(scan_id):
             break
         host = item.get("normalized")
         job_id = new_scan_ref()
         await store.link_reference(scan_id, "HOST_SCAN", job_id, host, "RUNNING")
-        await _batch_progress(batch_message, scan, index, len(targets), host)
+        await _batch_progress(
+            batch_message, scan, index, len(targets), host,
+            operation="Host Scanner", started=started,
+            counts={"completed": completed + partial, "failed": failed},
+        )
         if await _is_cancelled(scan_id):
             await store.update_link(scan_id, "HOST_SCAN", job_id, "CANCELLED")
             break
@@ -842,17 +862,29 @@ async def _discover_roots(q, context, tg_id, scan, roots):
     fake = _ScanUpdate(q)
     completed = failed = partial = cancelled = 0
     processed = 0
+    started = time.monotonic()
     for index, root in enumerate(roots, start=1):
         if await _is_cancelled(scan_id):
             break
         job_id = new_scan_ref()
         await store.link_reference(scan_id, "DISCOVERY", job_id, root, "RUNNING")
-        await _batch_progress(batch_message, scan, index, len(roots), root)
+        await _batch_progress(
+            batch_message, scan, index, len(roots), root,
+            operation="Subdomain Discovery", started=started,
+            counts={"completed": completed + partial, "failed": failed},
+        )
         if await _is_cancelled(scan_id):
             await store.update_link(scan_id, "DISCOVERY", job_id, "CANCELLED")
             break
         try:
             from bot.handlers.discover_ops import run_discovery
+            user_data = _user_data(context)
+            if user_data is not None:
+                user_data["discovery_origin:%s" % job_id] = {
+                    "origin": "image",
+                    "image_scan_id": scan_id,
+                    "back_callback": "user:image",
+                }
             await run_discovery(fake, context, root, job_id=job_id)
             row = await (await get_db()).fetchone(
                 "SELECT status FROM scan_jobs WHERE job_id=?", (job_id,),
@@ -1002,6 +1034,7 @@ async def _automatic_run(update, context, tg_id, progress, scan,
     step = 0
     processed_hosts = 0
     processed_roots = 0
+    started = time.monotonic()
     for item in batch_targets:
         if await _is_cancelled(scan_id):
             break
@@ -1009,7 +1042,11 @@ async def _automatic_run(update, context, tg_id, progress, scan,
         host = item.get("normalized")
         job_id = new_scan_ref()
         await store.link_reference(scan_id, "HOST_SCAN", job_id, host, "RUNNING")
-        await _batch_progress(batch_message, scan, step, max(1, total_steps), host)
+        await _batch_progress(
+            batch_message, scan, step, max(1, total_steps), host,
+            operation="Host Scanner", started=started,
+            counts={"completed": completed + partial, "failed": failed},
+        )
         try:
             from bot.handlers.scan_run import run_single_scan
             result = await run_single_scan(
@@ -1045,9 +1082,20 @@ async def _automatic_run(update, context, tg_id, progress, scan,
         step += 1
         job_id = new_scan_ref()
         await store.link_reference(scan_id, "DISCOVERY", job_id, root, "RUNNING")
-        await _batch_progress(batch_message, scan, step, max(1, total_steps), root)
+        await _batch_progress(
+            batch_message, scan, step, max(1, total_steps), root,
+            operation="Subdomain Discovery", started=started,
+            counts={"completed": completed + partial, "failed": failed},
+        )
         try:
             from bot.handlers.discover_ops import run_discovery
+            user_data = _user_data(context)
+            if user_data is not None:
+                user_data["discovery_origin:%s" % job_id] = {
+                    "origin": "image",
+                    "image_scan_id": scan_id,
+                    "back_callback": "user:image",
+                }
             await run_discovery(fake, context, root, job_id=job_id)
             row = await (await get_db()).fetchone(
                 "SELECT status FROM scan_jobs WHERE job_id=?", (job_id,),
@@ -1228,7 +1276,18 @@ async def _export(q, tg_id, scan_id, fmt):
         ]), markup=image_reports_kb(scan_id))
         return
     try:
-        sent = await q.message.reply_document(document=doc, filename=filename)
+        from bot.ui.delivery import send_document_with_controls
+        sent = await send_document_with_controls(
+            q.message, doc, filename,
+            controls=image_reports_kb(scan_id),
+            info_text="\n".join([
+                design.category("📥", "Image Report Download"),
+                design.field("Scan reference", scan_id),
+                design.field("Format", fmt.upper()),
+                design.field("File", filename),
+                design.note("The report document follows this notification with controls attached."),
+            ]),
+        )
     except Exception as e:
         logger.exception("image export delivery failed")
         sent = None
@@ -1480,7 +1539,13 @@ async def handle_image_callback(q, context, tg_id, data):
         return
 
     if action == "roots":
-        await _show_roots(q, context, scan)
+        selected_roots = sorted(_roots_selection(context, scan))
+        if selected_roots:
+            # Use the selected extracted targets directly: identify their root
+            # domains and start discovery without asking for a hostname again.
+            await _discover_roots(q, context, tg_id, scan, selected_roots)
+        else:
+            await _show_roots(q, context, scan)
         return
 
     if action == "roottoggle":

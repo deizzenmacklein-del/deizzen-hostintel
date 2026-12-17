@@ -850,15 +850,11 @@ async def handle_wizard_callback(q, tg_id, ud, parts):
                 [InlineKeyboardButton((_emoji_get('ui.report_archive_569898', '🗄️') + " Report Archive"), callback_data="admin:rep:archive:1")],
             ]))
             return
-        delivery_error = None
-        try:
-            await q.message.reply_document(
-                document=result["doc"], filename=result["filename"],
-            )
-        except Exception:
-            logger.exception("report delivery failed after generation")
-            delivery_error = "Telegram did not accept the report file. Try again later."
-        lines = [
+        controls = submenu_kb("admin:sec:reports", [
+            [InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Generate Another Report"), callback_data="admin:rep:generate")],
+            [InlineKeyboardButton((_emoji_get('ui.report_archive_569898', '🗄️') + " Report Archive"), callback_data="admin:rep:archive:1")],
+        ])
+        info_lines = [
             design.admin_signature("Report Generated")[0], design.ADMIN_RULE,
             design.display("REPORT GENERATED"), "",
             design.field("Report reference", result["report_id"]),
@@ -866,15 +862,36 @@ async def handle_wizard_callback(q, tg_id, ud, parts):
             design.field("Format", result["format"].upper()),
             design.field("File name", result["filename"]),
             design.field("Source reference", result["reference"]),
+            design.note("The report document follows this notification with action controls attached."),
         ]
+        # Notification/report information first, with no controls in front of
+        # the file.  The document then carries the action controls itself.
+        await _screen(q, "\n".join(info_lines), InlineKeyboardMarkup([]))
+        delivery_error = None
+        try:
+            await q.message.reply_document(
+                document=result["doc"], filename=result["filename"],
+                reply_markup=controls,
+            )
+        except TypeError:
+            try:
+                await q.message.reply_document(
+                    document=result["doc"], filename=result["filename"],
+                )
+                await q.message.reply_text(
+                    render("📥 <b>Report File Ready</b>\n📄 Choose the next action below."),
+                    parse_mode="HTML", reply_markup=controls,
+                )
+            except Exception:
+                logger.exception("report delivery failed after generation")
+                delivery_error = "Telegram did not accept the report file. Try again later."
+        except Exception:
+            logger.exception("report delivery failed after generation")
+            delivery_error = "Telegram did not accept the report file. Try again later."
         if delivery_error:
-            lines.append(design.warning("File delivery failed: %s" % delivery_error))
-        else:
-            lines.append(design.note("The generated report was sent to this chat and recorded in the archive."))
-        await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [
-            [InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Generate Another Report"), callback_data="admin:rep:generate")],
-            [InlineKeyboardButton((_emoji_get('ui.report_archive_569898', '🗄️') + " Report Archive"), callback_data="admin:rep:archive:1")],
-        ]))
+            await _screen(q, "\n".join(info_lines + [
+                design.warning("File delivery failed: %s" % delivery_error),
+            ]), controls)
         return
     return await _wizard_type_screen(q, tg_id, state)
 
@@ -934,7 +951,23 @@ async def generate_export(q, tg_id, fmt, reference, image=False):
         ]))
         return None, None
     try:
-        await q.message.reply_document(document=result["doc"], filename=result["filename"])
+        await q.message.reply_text(
+            render("\n".join([
+                design.category("📥", "Report File Ready"),
+                design.field("File", result["filename"]),
+                design.field("Format", result["format"].upper()),
+            ])),
+            parse_mode="HTML",
+        )
+    except Exception:
+        pass
+    try:
+        await q.message.reply_document(
+            document=result["doc"], filename=result["filename"],
+            reply_markup=submenu_kb("admin:sec:reports", [
+                [InlineKeyboardButton((_emoji_get('ui.export_management_3e1754', '📤') + " Export Management"), callback_data="admin:rep:exports:1")],
+            ]),
+        )
     except Exception as exc:
         logger.error("report file send failed: %s", exc)
     return result["doc"], result["filename"]
@@ -1290,6 +1323,8 @@ async def show_schedules(q, tg_id):
                 callback_data="admin:rep:schedule:toggle:%s" % row.get("schedule_id"),
             ),
             InlineKeyboardButton((_emoji_get('ui.edit_d7a706', '✏️') + " Edit"), callback_data="admin:rep:schedule:edit:%s" % row.get("schedule_id")),
+        ])
+        kb.append([
             InlineKeyboardButton((_emoji_get('ui.delete_7e639f', '🗑️') + " Delete"), callback_data="admin:rep:schedule:delete:%s" % row.get("schedule_id")),
         ])
     kb.append([InlineKeyboardButton((_emoji_get('ui.add_schedule_50a654', '➕') + " Add Schedule"), callback_data="admin:rep:schedule:add")])

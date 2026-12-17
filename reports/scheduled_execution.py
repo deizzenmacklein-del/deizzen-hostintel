@@ -381,22 +381,67 @@ async def _deliver_report(row, run, result, recipients, now, bot=None):
         try:
             sent = await bot.send_document(
                 chat_id=recipient, document=result["doc"], filename=filename,
-                caption=("%s report · %s" % (result["prepared"]["label"], result["reference"]))[:1024],
+                caption=_scheduled_caption(row, run, result, filename),
+                parse_mode="HTML", reply_markup=_scheduled_markup(),
             )
+            message_id = getattr(sent, "message_id", None)
             await update_delivery(
                 delivery_id, "DELIVERED",
-                telegram_message_id=getattr(sent, "message_id", None),
+                telegram_message_id=message_id,
             )
+            try:
+                from notifications.centre import SYSTEM, add
+                await add(
+                    recipient, SYSTEM, "report_ready",
+                    subject="%s · %s" % (
+                        row.get("name") or result["prepared"]["label"],
+                        result["reference"],
+                    ),
+                    detail="Scheduled report delivered with attached controls.",
+                    dedupe_key="scheduled_report:%s:%s" % (run_id, recipient),
+                    ref_type="report", ref_id=report_id,
+                )
+            except Exception:
+                pass
             delivered += 1
             details.append({"recipient": recipient, "status": "DELIVERED",
                             "delivery_id": delivery_id,
-                            "message_id": getattr(sent, "message_id", None)})
+                            "message_id": message_id})
         except Exception as exc:
             await update_delivery(delivery_id, "FAILED", error=str(exc)[:400])
             failed += 1
             details.append({"recipient": recipient, "status": "FAILED",
                             "delivery_id": delivery_id, "error": str(exc)[:300]})
     return delivered, failed, details
+
+
+def _scheduled_caption(row, run, result, filename):
+    """Emoji notification caption attached to the report document."""
+    from bot.ui import design
+    from bot.ui.formatting import render
+    daily = str(row.get("frequency") or "").upper() == "DAILY"
+    lines = [
+        design.category("🔔", "Daily Report Notification" if daily else "Scheduled Report Notification"),
+        design.field("📊 Report", row.get("name") or result["prepared"]["label"]),
+        design.field("📄 Type", result["prepared"]["label"]),
+        design.field("🆔 Reference", result["reference"]),
+        design.field("📅 Scheduled for", run.get("scheduled_for")),
+        design.field("📄 File", filename),
+        design.note("📋 Report action buttons are attached to this document."),
+    ]
+    return render("\n".join(lines))[:1024]
+
+
+def _scheduled_markup():
+    """Working existing report actions attached to the scheduled document."""
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("📚 My Reports", callback_data="user:reports"),
+            InlineKeyboardButton("🏠 Main Dashboard", callback_data="user:menu"),
+        ],
+        [InlineKeyboardButton("🔔 Notifications", callback_data="notif:MENU")],
+    ])
 
 
 def _bot_available(bot):

@@ -369,8 +369,8 @@ async def test_category_callback_opens_the_selected_list(monkeypatch):
         button.callback_data
         for row in kwargs["reply_markup"].inline_keyboard for button in row
     ]
-    # Rejected names are evidence, not selectable working hosts.
-    assert not any(":inspect:2:rejected:1" in value for value in callbacks)
+    # Rejected names open their read-only complete report, never a scan.
+    assert any(":inspect:2:rejected:1" in value for value in callbacks)
     assert not any(":scan:2" in value for value in callbacks)
     assert any(value.startswith("dscan:SCAN-boundary:menu") for value in callbacks)
     assert "user:menu" in callbacks

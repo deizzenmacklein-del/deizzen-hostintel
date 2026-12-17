@@ -25,7 +25,7 @@ def test_display_face_keeps_technical_values_plain():
     heading = design.display("Target Intelligence")
     assert "𝗧𝗔𝗥𝗚𝗘𝗧" in heading
     line = design.field("Host", "example.com")
-    assert line == "HOST: example.com"
+    assert line == "🌐 HOST: example.com"
     assert "example.com" in plain(render(line))
 
 

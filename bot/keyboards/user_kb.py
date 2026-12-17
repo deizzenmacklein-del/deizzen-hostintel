@@ -32,10 +32,12 @@ def back_row():
 
 def nav_row(parent_callback, parent_label=BACK_SECTION, dashboard="user:menu",
             include_back=False):
-    """The two standard navigation options, plus optional Back."""
-    row = []
-    if include_back:
-        row.append(InlineKeyboardButton(back_text(), callback_data="nav:back"))
+    """Return one navigation row with at most two buttons.
+
+    ``include_back`` is kept for older callers: it returns Back beside the
+    parent control.  New callers that need Back, the parent and the dashboard
+    use :func:`nav_rows`, which puts them on separate rows.
+    """
     label = parent_label
     if label == BACK_SECTION:
         label = back_section_text()
@@ -45,9 +47,15 @@ def nav_row(parent_callback, parent_label=BACK_SECTION, dashboard="user:menu",
         label = dashboard_text()
     elif label == BACK:
         label = back_text()
-    row.append(InlineKeyboardButton(label, callback_data=parent_callback))
-    row.append(InlineKeyboardButton(dashboard_text(), callback_data=dashboard))
-    return row
+    if include_back:
+        return [
+            InlineKeyboardButton(back_text(), callback_data="nav:back"),
+            InlineKeyboardButton(label, callback_data=parent_callback),
+        ]
+    return [
+        InlineKeyboardButton(label, callback_data=parent_callback),
+        InlineKeyboardButton(dashboard_text(), callback_data=dashboard),
+    ]
 
 
 def nav_rows(parent_callback, parent_label=BACK_SECTION, dashboard="user:menu",
@@ -130,8 +138,7 @@ def full_user_menu():
             _btn("user.invoices", "My Invoices", "user:invoices", (_emoji_get('ui.glyph_receipt_633592', '🧾'))),
         ],
         back_row(),
-        [InlineKeyboardButton(back_section_text(), callback_data="user:menu"),
-         InlineKeyboardButton(dashboard_text(), callback_data="user:menu")],
+        [InlineKeyboardButton(dashboard_text(), callback_data="user:menu")],
     ])
 
 
@@ -146,7 +153,7 @@ def scan_mode_kb():
             InlineKeyboardButton((_emoji_get('ui.custom_scan_d2b135', '🎛️') + " Custom Scan"), callback_data="scan:custom"),
         ],
         [InlineKeyboardButton((_emoji_get('ui.bulk_scan_5809a1', '📦') + " Bulk Scan"), callback_data="scan:bulk")],
-        nav_row("user:usermenu", BACK_SECTION, include_back=True),
+        *nav_rows("user:usermenu", BACK_SECTION, include_back=True),
     ])
 
 
@@ -179,7 +186,7 @@ def custom_scan_categories_kb(selected=None):
             row.append(InlineKeyboardButton(f"{mark}{label}", callback_data=f"scan:cat:{key}"))
         rows.append(row)
     rows.append([InlineKeyboardButton((_emoji_get('ui.run_custom_scan_682d34', '🔄') + " Run Custom Scan"), callback_data="scan:custom:run")])
-    rows.append(nav_row("user:host_scanner", BACK_SECTION, include_back=True))
+    rows.extend(nav_rows("user:host_scanner", BACK_SECTION, include_back=True))
     return InlineKeyboardMarkup(rows)
 
 
@@ -202,29 +209,59 @@ def main_panel_kb(admin=False, approved=False):
 
 
 def image_report_kb(job_id, image_origin=None):
-    """The six agreed actions below an Image Scanner host report.
+    """Image-only controls below an Image Scanner host report.
 
-    The Image Scanner keeps its own navigation context: no Host Scanner,
-    DNS, IP or server submenus are added here.  Actions use two columns.
+    No Host Scanner technical section, Rescan, DNS/IP/server control or
+    on-demand host submenu is included.  Every action returns to the Image
+    Scanner workflow and every row has one or two buttons.
     """
     origin = image_origin or {}
-    back_callback = origin.get("back_callback") or "user:image"
-    if str(back_callback).startswith("image:open:"):
-        back_callback = "user:image"
-    return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton((_emoji_get('ui.subdomains_cf87f0', '🌐') + " Subdomains"), callback_data=f"scanview:{job_id}:related"),
-            InlineKeyboardButton((_emoji_get('ui.rescan_f606d8', '🔄') + " Rescan"), callback_data=f"scanview:{job_id}:rescan"),
-        ],
-        [
-            InlineKeyboardButton((_emoji_get('ui.view_full_report_c9ebc9', '📄') + " View Full Report"), callback_data=f"scanview:{job_id}:full"),
-            InlineKeyboardButton((_emoji_get('reports.download', '📥') + " Download Report"), callback_data=f"export:{job_id}:menu"),
-        ],
-        [
-            InlineKeyboardButton((_emoji_get('navigation.back', '↩️') + " Back to Image Scanner"), callback_data="user:image"),
-            InlineKeyboardButton((_emoji_get('navigation.dashboard', '🏠') + " Main Dashboard"), callback_data="user:menu"),
-        ],
+    scan_id = origin.get("image_scan_id")
+    rows = []
+    if scan_id:
+        rows.append([
+            InlineKeyboardButton(
+                (_emoji_get('ui.extracted_targets_63a043', '🎯') + " Extracted Targets"),
+                callback_data=f"image:targets:{scan_id}:1",
+            ),
+            InlineKeyboardButton(
+                (_emoji_get('ui.subdomains_cf87f0', '🔎') + " Discover Subdomains"),
+                callback_data=f"image:roots:{scan_id}",
+            ),
+        ])
+    rows.append([
+        InlineKeyboardButton(
+            (_emoji_get('ui.view_full_report_c9ebc9', '📄') + " View Full Report"),
+            callback_data=f"scanview:{job_id}:full",
+        ),
+        InlineKeyboardButton(
+            (_emoji_get('reports.download', '📥') + " Download Report"),
+            callback_data=f"export:{job_id}:menu",
+        ),
     ])
+    if scan_id:
+        rows.append([
+            InlineKeyboardButton(
+                (_emoji_get('ui.scan_results_4b0589', '📊') + " Image Scan Results"),
+                callback_data=f"image:results:{scan_id}",
+            ),
+            InlineKeyboardButton(
+                (_emoji_get('navigation.back', '↩️') + " Back to Image Scanner"),
+                callback_data="user:image",
+            ),
+        ])
+    else:
+        rows.append([
+            InlineKeyboardButton(
+                (_emoji_get('navigation.back', '↩️') + " Back to Image Scanner"),
+                callback_data="user:image",
+            ),
+        ])
+    rows.append([InlineKeyboardButton(
+        (_emoji_get('navigation.dashboard', '🏠') + " Main Dashboard"),
+        callback_data="user:menu",
+    )])
+    return InlineKeyboardMarkup(rows)
 
 
 def handoff_report_kb(job_id, back_callback="user:usermenu",

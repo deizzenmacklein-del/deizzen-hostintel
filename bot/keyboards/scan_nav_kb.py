@@ -23,8 +23,8 @@ def _file_rows(job_id):
 def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None,
                      provider=False, dead=False, image=None):
     kind = kind or "HOST_SCAN"
-    # An Image Scanner host report keeps only the six agreed actions in
-    # three pairs.  It never shows the general Host Scanner section menu.
+    # An Image Scanner host report keeps only Image Scanner actions.
+    # It never shows the general Host Scanner section menu.
     if kind == "HOST_SCAN" and image and not discovery:
         return image_report_kb(job_id, image)
     # A conclusively dead host has no reachable service to investigate.  Its
@@ -34,7 +34,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None
         return InlineKeyboardMarkup([
             [InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Full Report"), callback_data=f"scanview:{job_id}:full")],
             _file_rows(job_id),
-            [InlineKeyboardButton((_emoji_get('ui.subdomain_discovery_d83260', '🔎') + " Subdomain Discovery"), callback_data="user:discovery")],
+            [InlineKeyboardButton((_emoji_get('ui.subdomain_discovery_d83260', '🔎') + " Subdomain Discovery"), callback_data=f"scan_discover:{job_id}")],
             [InlineKeyboardButton((_emoji_get('ui.full_user_menu_b57459', '👥') + " Full User Menu"), callback_data="user:usermenu")],
             back_row(),
             [InlineKeyboardButton((_emoji_get('navigation.dashboard', '🏠') + " Back to Main Dashboard"), callback_data="user:menu")],
@@ -109,6 +109,10 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None
             InlineKeyboardButton((_emoji_get('ui.subdomains_cf87f0', '🔍') + " Subdomains"), callback_data=f"scanview:{job_id}:related"),
             InlineKeyboardButton((_emoji_get('ui.redirects_c5857c', '🔗') + " Redirects"), callback_data=f"scanview:{job_id}:redirect"),
         ],
+        [InlineKeyboardButton(
+            (_emoji_get('ui.discover_subdomains_56e0f1', '🔎') + " Discover Subdomains"),
+            callback_data=f"scan_discover:{job_id}",
+        )],
     ]
     if provider:
         rows.append([InlineKeyboardButton(
@@ -150,15 +154,18 @@ def section_nav(job_id, section, page=1, total=1, discovery=None, image=None):
         ])
         return InlineKeyboardMarkup(rows)
     rows = []
-    nav = []
     if total and total > 1:
+        rows.append([InlineKeyboardButton(
+            (_emoji_get('reports.generate', '📄') + " Page %d of %d") % (page, total),
+            callback_data=f"scanview:{job_id}:{section}:{page}",
+        )])
+        nav = []
         if page > 1:
             nav.append(InlineKeyboardButton((_emoji_get('navigation.previous', '⬅️') + " Prev"), callback_data=f"scanview:{job_id}:{section}:{page-1}"))
-        nav.append(InlineKeyboardButton(f"{page}/{total}", callback_data=f"scanview:{job_id}:{section}:{page}"))
         if page < total:
             nav.append(InlineKeyboardButton((_emoji_get('navigation.next', '➡️') + " Next"), callback_data=f"scanview:{job_id}:{section}:{page+1}"))
-    if nav:
-        rows.append(nav)
+        if nav:
+            rows.append(nav)
     rows.append([InlineKeyboardButton((_emoji_get('ui.view_full_report_c9ebc9', '📜') + " View Full Report"), callback_data=f"scanview:{job_id}:full")])
     rows.extend(back_row() for _ in (0,))
     rows.append(nav_row(f"scanview:{job_id}:menu"))

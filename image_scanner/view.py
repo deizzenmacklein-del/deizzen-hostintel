@@ -57,7 +57,7 @@ def processing_text(scan_id, filename, percent, stage):
         design.field("Scan reference", scan_id),
         design.field("Image", filename or "image"),
         f"{design.progress_bar(percent)}  {percent}%",
-        design.note("Current activity: %s" % stage),
+        design.field("Current activity", stage),
     ])
 
 
@@ -119,6 +119,8 @@ def result_text(scan):
             "FAILED", "PARTIAL", "CANCELLED", "INTERRUPTED",
         )
     ])
+    scanned_targets = {str(link.get("target") or "") for link in scanned}
+    awaiting_scan = max(0, len(selected) - len(scanned_targets))
     remaining_selected = max(0, len(selected) - len(scanned))
     hostnames = len([item for item in targets if item.get("host_type") in (
         "hostname", "subdomain", "root domain",
@@ -137,18 +139,20 @@ def result_text(scan):
         "",
         design.category("🎯", "Target Selection"),
         design.field("Selected targets", "%d / %d" % (len(selected), len(targets))),
-        design.field("Remaining selected targets", remaining_selected),
+        *([design.field("Remaining selected targets", remaining_selected)] if not scanned and not discovered else []),
         "",
         design.category("🖥️", "Host Scan Progress"),
-        design.field("Scanned targets", len(scanned)),
+        design.field("Scan operations completed", len(scanned)),
+        design.field("Scanned targets", len(scanned_targets)),
         design.field("Successful results", completed),
         design.field("Failed or inconclusive", failed),
-        design.field("Remaining selected targets", remaining_selected),
+        design.field("Targets awaiting scanning", awaiting_scan),
         "",
         design.category("🔎", "Discovery Progress"),
         design.field("Discovery operations", len(discovered)),
-        design.field("Successful discovery", discovery_completed),
+        design.field("Completed discovery operations", discovery_completed),
         design.field("Failed or inconclusive discovery", discovery_failed),
+        design.field("Discovery candidates awaiting", max(0, len(discovered) - discovery_completed - discovery_failed)),
         design.field("Linked investigations", len(links)),
     ]
     if not scan.get("ip_count") and not scanned and not discovered:
@@ -443,7 +447,7 @@ def summary_report(scan):
     ipv6 = len([t for t in targets if t.get("host_type") == "ipv6"])
     lines = [
         "🖼️ DEIZZEN HOSTINTEL",
-        "IMAGE INTELLIGENCE REPORT",
+        "🖼️ IMAGE INTELLIGENCE REPORT",
         design.SIGNATURE,
         design.RULE,
         "",
@@ -473,66 +477,64 @@ def summary_report(scan):
         design.category("🌐", "Extracted domains and URLs"),
     ]
     if not targets:
-        lines.append("- No host, URL or IP address was extracted.")
+        lines.append("- ❔ No host, URL or IP address was extracted.")
     for item in targets:
         lines += [
-            "%s. %s" % (item.get("target_number"), item.get("normalized")),
-            "   Original: %s" % (item.get("original") or "-"),
-            "   Type: %s | Root: %s | Path: %s" % (
+            "🎯 %s. %s" % (item.get("target_number"), item.get("normalized")),
+            "   🔤 Original: %s" % (item.get("original") or "-"),
+            "   🧩 Type: %s | 🌐 Root: %s | 🗺️ Path: %s" % (
                 item.get("host_type") or "-", item.get("root_domain") or "-",
                 item.get("path") or "-",
             ),
-            "   Confidence: %s | Validation: %s | Classification: %s" % (
+            "   📊 Confidence: %s | ✅ Validation: %s | 🏷️ Classification: %s" % (
                 _confidence(item.get("confidence")), item.get("validation") or "-",
                 item.get("classification") or "-",
             ),
         ]
     lines += ["", design.category("🏷️", "Root-domain classification")]
     if not grouped:
-        lines.append("- No public root domain groups.")
+        lines.append("- ❔ No public root domain groups.")
     for root, hosts in grouped.items():
-        lines.append("- %s: %s" % (root, ", ".join(str(h.get("normalized")) for h in hosts)))
+        lines.append("- 🌐 %s: %s" % (root, ", ".join(str(h.get("normalized")) for h in hosts)))
     lines += ["", design.category("🖥️", "Section 4 - Host Investigation")]
     host_links = [l for l in links if l.get("kind") == "HOST_SCAN"]
     if not host_links:
-        lines.append("- Not investigated.")
+        lines.append("- ❔ Not investigated.")
     for link in host_links:
-        lines.append("- %s | Reference: %s | Status: %s" % (
+        lines.append("- 🖥️ %s | 🆔 Reference: %s | 📋 Status: %s" % (
             link.get("target") or "-", link.get("reference"), link.get("status"),
         ))
     lines += ["", design.category("🔎", "Section 5 - Subdomain Discovery")]
     discovery_links = [l for l in links if l.get("kind") == "DISCOVERY"]
     if not discovery_links:
-        lines.append("- Not investigated.")
+        lines.append("- ❔ Not investigated.")
     for link in discovery_links:
-        lines.append("- Root domain: %s | Reference: %s | Status: %s" % (
+        lines.append("- 🔎 Root domain: %s | 🆔 Reference: %s | 📋 Status: %s" % (
             link.get("target") or "-", link.get("reference"), link.get("status"),
         ))
     lines += [
         "",
         design.category("🏢", "Section 6 - Provider Intelligence"),
-        "- Provider relationships are reported inside each linked investigation; unverified candidates are not provider findings.",
+        "- ℹ️ Provider relationships are reported inside each linked investigation; unverified candidates are not provider findings.",
         "",
         design.category("⚠️", "Section 7 - Failed and Partial Investigations"),
     ]
     problem = [l for l in links if str(l.get("status")).upper() in ("FAILED", "PARTIAL", "CANCELLED", "INTERRUPTED")]
     if not problem:
-        lines.append("- None recorded.")
+        lines.append("- ✅ None recorded.")
     for link in problem:
-        lines.append("- %s | %s | %s | %s" % (
+        lines.append("- ⚠️ %s | 🎯 %s | 🆔 %s | 📋 %s" % (
             link.get("kind"), link.get("target") or "-",
             link.get("reference"), link.get("status"),
         ))
-    lines += [
-        "",
-        design.category("🏁", "Section 8 - Final Summary"),
+    lines += ["", design.category("🏁", "Section 8 - Final Summary"),
         design.field("Overall result", scan.get("status")),
         design.field("Extracted targets", len(targets)),
-        design.field("Verified usable hosts", len([l for l in host_links if l.get("status") == "COMPLETED"])),
+        design.field("Completed host investigations", len([l for l in host_links if l.get("status") == "COMPLETED"])),
         design.field("Outstanding investigations", len([l for l in links if str(l.get("status")).upper() in ("RUNNING", "PENDING", "PARTIAL", "INTERRUPTED")])),
-        "- Recommended next action: open a linked investigation report for its evidence, or run Host Scanner on selected targets.",
+        design.note("Recommended next action: open a linked investigation report for its evidence, or run Host Scanner on selected targets."),
     ]
-    text_label = "EXTRACTED OCR TEXT"
+    text_label = "📝 EXTRACTED OCR TEXT"
     if len(text) > 6000:
         text_label += " (FIRST 6000 CHARACTERS)"
     lines += ["", text_label, text[:6000] or "-"]
