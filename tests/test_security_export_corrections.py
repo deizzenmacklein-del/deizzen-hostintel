@@ -340,7 +340,7 @@ async def test_archive_truncation_is_explicit_in_screen_and_exports(monkeypatch)
     name, text = await _export("admin:export:reports:archive:csv:all")
     assert name == "admin-reports-archive.csv"
     # CSV is a clean single table with the real header on row 1.
-    assert text.splitlines()[0].startswith("🆔 Report ID,")
+    assert text.splitlines()[0].startswith("Report ID,")
     assert "DOCUMENT INFORMATION" not in text
     assert "CAP-OLD" not in text
 
@@ -414,4 +414,4 @@ async def test_csv_is_explicitly_primary_sheet_while_xlsx_keeps_all_sheets():
         "admin:export:reports:reports:csv:all", "csv",
     )
     assert single_name == "admin-reports-reports.csv"
-    assert single_text.splitlines()[0].startswith("🆔 Report ID,")
+    assert single_text.splitlines()[0].startswith("Report ID,")

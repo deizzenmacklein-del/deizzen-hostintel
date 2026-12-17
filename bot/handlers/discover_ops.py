@@ -1031,7 +1031,7 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
         try:
             discovery = await probe_candidates(
                 discovery, _probe_subdomain,
-                limit=min(20, len(discovery.get("candidates") or [])),
+                limit=None,
                 cancel_check=cancel_event.is_set,
             )
         finally:

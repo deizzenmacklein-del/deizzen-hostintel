@@ -247,9 +247,8 @@ async def test_csv_exports_have_bom_crlf_columns_branding_and_owner():
         assert rows and len(rows[0]) >= 3
         # The first row is the actual column header row, not branding rows.
         header = rows[0]
-        assert any(
-            cell.startswith(("🔢", "🌐", "🏷️", "📂", "🖼️"))
-            for cell in header
+        assert header and all(
+            not any(ord(ch) > 127 for ch in cell) for cell in header
         ), header
         joined = "\n".join(" | ".join(row) for row in rows)
         assert "DOCUMENT INFORMATION" not in joined
@@ -303,7 +302,7 @@ async def test_export_builder_uses_scan_owner_identity():
         },
     )
     assert filename == "SCAN-owner1.csv"
-    assert doc.decode("utf-8-sig").splitlines()[0].startswith("🔢 No.,")
+    assert doc.decode("utf-8-sig").splitlines()[0].startswith("No.,")
     assert b"owner.example" in doc
     assert "owner.example" in text
 

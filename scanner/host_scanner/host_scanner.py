@@ -1005,7 +1005,9 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
 
 
 SUBDOMAIN_LABELS = [
-    "www", "mail", "api", "dev", "staging", "admin", "blog", "shop", "app", "cdn",
+    "www", "login", "captive", "portal", "mail", "webmail", "api", "app",
+    "admin", "dev", "staging", "test", "blog", "shop", "cdn", "static",
+    "vpn", "gateway", "proxy", "support", "docs", "status", "auth", "sso",
 ]
 
 # A mandated priority check may not hold a scan open; an unfinished check is
@@ -1085,7 +1087,7 @@ async def _subdomain_lookup(host):
             discover_working_subdomains(
                 host, labels=SUBDOMAIN_LABELS, probe=_probe_subdomain,
             ),
-            timeout=30,
+            timeout=60,
         )
     except asyncio.TimeoutError:
         return {

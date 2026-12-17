@@ -15,7 +15,7 @@ import json
 from datetime import datetime, timezone
 from http import HTTPStatus
 
-from reports.branding import branding_rows  # re-exported for compatibility
+from reports.branding import branding_rows, export_text  # re-exported for compatibility
 
 
 def _now():
@@ -27,12 +27,12 @@ def _cell(value):
         return ""
     if isinstance(value, (dict, list, tuple, set)):
         try:
-            return json.dumps(value, ensure_ascii=False, default=str)
+            return export_text(json.dumps(value, ensure_ascii=False, default=str))
         except Exception:
-            return str(value)
+            return export_text(value)
     if isinstance(value, bool):
         return "YES" if value else "NO"
-    return str(value)
+    return export_text(value)
 
 
 def _writer():
@@ -95,17 +95,9 @@ def _first(*values):
 
 
 def _status_mark(value):
-    """Status value with a clear mark; never invent a negative finding."""
+    """Plain status value for downloadable files; no emoji."""
     word = str(value or "").strip().upper()
-    marks = {
-        "LIVE": "✅", "SUCCESS": "✅", "SUCCESSFUL": "✅", "COMPLETED": "✅",
-        "READY": "✅", "VERIFIED": "✅", "ACTIVE": "✅", "APPROVED": "✅",
-        "UNVERIFIED": "⚠️", "PARTIAL": "⚠️", "INCONCLUSIVE": "⚠️",
-        "PENDING": "⏳", "QUEUED": "⏳", "RUNNING": "🔄", "PROCESSING": "🔄",
-        "UNRESOLVED": "❌", "REJECTED": "❌", "FAILED": "❌", "ERROR": "❌",
-        "BLOCKED": "🚫", "CANCELLED": "🛑", "UNKNOWN": "❔",
-    }
-    return f"{marks.get(word, '⚪')} {word or 'UNKNOWN'}"
+    return word or "UNKNOWN"
 
 
 def branded_csv(sections, owner=None, report_type=None, generated_at=None,
@@ -120,12 +112,12 @@ def branded_csv(sections, owner=None, report_type=None, generated_at=None,
     """
     prepared = []
     for title, headers, rows in sections or []:
-        hdrs = [str(header) for header in (headers or [])]
+        hdrs = [export_text(header) for header in (headers or [])]
         clean_rows = [[_cell(value) for value in row] for row in (rows or [])]
-        prepared.append((str(title or ""), hdrs, clean_rows))
+        prepared.append((export_text(title), hdrs, clean_rows))
     out, writer = _writer()
     if not prepared:
-        writer.writerow(["📄 Message"])
+        writer.writerow(["Message"])
         writer.writerow(["No recorded data."])
         return ("\ufeff" + out.getvalue()).encode("utf-8")
     if len(prepared) == 1:
@@ -134,7 +126,7 @@ def branded_csv(sections, owner=None, report_type=None, generated_at=None,
     else:
         # Multiple sections stay in one consistent table and keep their
         # section name, even when they share the same field/value headers.
-        headers = ["📂 Section"]
+        headers = ["Section"]
         for _title, hdrs, _rows in prepared:
             for header in hdrs:
                 if header not in headers:
@@ -186,44 +178,44 @@ def _flatten_mapping(data, prefix=""):
 # --- Horizontal host registry -------------------------------------------------
 
 HOST_REGISTRY_BASE_HEADERS = [
-    "🔢 No.",
-    "🌐 Host",
-    "📡 IP",
-    "🌍 HTTP",
-    "🖥️ Server",
-    "💻 System",
-    "☁️ CDN",
-    "🔎 Subdomains",
-    "📅 Date",
+    "No.",
+    "Host",
+    "IP",
+    "HTTP",
+    "Server",
+    "System",
+    "CDN",
+    "Subdomains",
+    "Date",
 ]
 
 # Detailed host fields belong on the Host Details worksheet, not in the main
 # registry.  They remain available for exports and reports.
 HOST_REGISTRY_EXTRA_HEADERS = [
-    "🔐 HTTPS",
-    "🔒 TLS",
-    "🏢 Hosting",
-    "🧩 ASN",
-    "↪️ Redirect",
-    "⚡ Response Time",
-    "🔌 Open Ports",
-    "🛡️ Security",
-    "📊 Classification",
-    "📝 Result",
-    "🗺️ Final URL",
-    "📄 Page Title",
-    "🔗 Canonical URL",
-    "🌍 Country",
-    "🏷️ DNS",
-    "⏱️ DNS TTL",
-    "🧪 DNSSEC",
-    "🍪 Cookies",
-    "📡 SNI",
-    "🔌 WebSocket",
-    "🧾 Headers",
-    "⚙️ Technologies",
-    "📊 Coverage",
-    "⚠️ Diagnostics",
+    "HTTPS",
+    "TLS",
+    "Hosting",
+    "ASN",
+    "Redirect",
+    "Response Time",
+    "Open Ports",
+    "Security",
+    "Classification",
+    "Result",
+    "Final URL",
+    "Page Title",
+    "Canonical URL",
+    "Country",
+    "DNS",
+    "DNS TTL",
+    "DNSSEC",
+    "Cookies",
+    "SNI",
+    "WebSocket",
+    "Headers",
+    "Technologies",
+    "Coverage",
+    "Diagnostics",
 ]
 
 # The main registry is intentionally compact: columns A-I only.
@@ -579,13 +571,13 @@ def host_scan_tables(scan, job_id=None, scan_type="HOST_SCAN"):
     ]
     if str(scan_type or "").upper() == "HOST_SCAN":
         headers, rows = host_registry_table(scan, job_id=job_id, scan_type=scan_type)
-        sections = [("🌐 HOST REGISTRY", headers, rows)]
+        sections = [        ("HOST REGISTRY", headers, rows)]
     else:
         rows = [
             ("Scan result", field, value)
             for field, value in _flatten_mapping(scan)
         ]
-        sections = [("📊 SCAN DATA", ["📂 Section", "🏷️ Field", "🔤 Value"], rows)]
+        sections = [("SCAN DATA", ["Section", "Field", "Value"], rows)]
     return sections, meta, report_type
 
 
@@ -608,8 +600,8 @@ def generic_scan_csv(scan, job_id=None, owner=None, scan_type="SCAN",
 
 
 DISCOVERY_HEADERS = list(HOST_REGISTRY_BASE_HEADERS) + [
-    "✅ Status",
-    "📌 Reason",
+    "Status",
+    "Reason",
 ]
 
 
@@ -775,7 +767,10 @@ def discovery_category_items(payload, category):
     except Exception:  # pragma: no cover
         discovery_view = None
     rows = []
-    candidates = [item for item in (result.get("candidates") or []) if isinstance(item, dict)]
+    numbered = []
+    if discovery_view is not None and hasattr(discovery_view, "numbered_candidates"):
+        numbered = [item for _number, item in discovery_view.numbered_candidates(payload)]
+    candidates = numbered or [item for item in (result.get("candidates") or []) if isinstance(item, dict)]
     for item in candidates:
         if discovery_view is not None:
             actual = discovery_view.candidate_category(item)
@@ -837,7 +832,7 @@ def discovery_csv(payload, owner=None, generated_at=None):
     payload = payload or {}
     headers, rows, meta = discovery_table(payload)
     return branded_csv(
-        [("🌐 SUBDOMAIN DISCOVERY DATASET", headers, rows)],
+        [("SUBDOMAIN DISCOVERY DATASET", headers, rows)],
         owner=owner, report_type="Subdomain Discovery Report",
         generated_at=generated_at or _now(), report_meta=meta,
     )
@@ -864,7 +859,7 @@ def discovery_candidate_table(payload, number):
 def discovery_candidate_csv(payload, number, owner=None, generated_at=None):
     rows, meta = discovery_candidate_table(payload, number)
     return branded_csv(
-        [("🔍 CANDIDATE EVIDENCE", ["🏷️ Field", "🔤 Value"], rows)],
+        [("CANDIDATE EVIDENCE", ["Field", "Value"], rows)],
         owner=owner, report_type="Subdomain Discovery Candidate Report",
         generated_at=generated_at or _now(), report_meta=meta,
     )
@@ -895,9 +890,9 @@ def discovery_inspection_table(payload, batch, scans=None):
             ", ".join(str(value) for value in addresses),
         ))
     headers = [
-        "🌐 Host", "📋 Inspection State", "🆔 Job ID", "📊 Scan Status",
-        "🌍 HTTP Status", "🔐 HTTPS Status", "🗺️ Final URL", "🖥️ Server",
-        "📡 IP Addresses",
+        "Host", "Inspection State", "Job ID", "Scan Status",
+        "HTTP Status", "HTTPS Status", "Final URL", "Server",
+        "IP Addresses",
     ]
     meta = [
         ("Discovery reference", payload.get("job_id") or "-"),
@@ -913,7 +908,7 @@ def discovery_inspection_csv(payload, batch, scans=None, owner=None,
                              generated_at=None):
     headers, rows, meta = discovery_inspection_table(payload, batch, scans)
     return branded_csv(
-        [("🧪 HOST INSPECTIONS", headers, rows)],
+        [("HOST INSPECTIONS", headers, rows)],
         owner=owner, report_type="Discovery Inspection Report",
         generated_at=generated_at or _now(), report_meta=meta,
     )

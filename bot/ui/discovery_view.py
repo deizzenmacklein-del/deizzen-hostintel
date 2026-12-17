@@ -107,6 +107,34 @@ def candidates(payload):
     return rows
 
 
+def special_candidates(payload):
+    """Priority-only hosts kept separate from ordinary discovered subdomains."""
+    result = discovery_result(payload)
+    records = result.get("special_candidate_records")
+    rows = []
+    if isinstance(records, list):
+        for item in records:
+            if isinstance(item, dict) and item.get("host"):
+                rows.append(item)
+        if rows:
+            return rows
+    for item in result.get("special_candidates") or []:
+        if isinstance(item, dict) and item.get("host"):
+            record = dict(item)
+        elif item:
+            record = {"host": str(item), "source": "discovery source"}
+        else:
+            continue
+        record.setdefault("kind", "isp_ledger")
+        record.setdefault("reason", "ISP Ledger service for a .com domain")
+        record.setdefault("sources", [record.get("source") or "priority rule"])
+        record.setdefault("status", "LIVE" if record.get("verified") else "UNVERIFIED")
+        record.setdefault("priority", str(record.get("status") or "").upper() == "LIVE")
+        record["special"] = True
+        rows.append(record)
+    return rows
+
+
 def _attempts(candidate):
     evidence = (candidate or {}).get("http") or {}
     return [item for item in (evidence.get("attempts") or [])
@@ -326,11 +354,17 @@ def candidate_block(number, candidate, payload=None):
 def numbered_candidates(payload):
     """``[(number, candidate)]`` in display order, priority hosts first."""
     rows = candidates(payload)
+    seen = {str(item.get("host") or "").lower() for item in rows}
+    for item in special_candidates(payload):
+        key = str(item.get("host") or "").lower()
+        if key and key not in seen:
+            seen.add(key)
+            rows.append(item)
     ordered = sorted(
         rows,
         key=lambda item: (
-            0 if is_priority(item) else 1,
             0 if str(item.get("kind") or "") in ("priority", "isp_ledger") else 1,
+            0 if is_priority(item) else 1,
             str(item.get("host") or "").lower(),
         ),
     )
@@ -345,9 +379,14 @@ def category_rows(payload, category):
             (n, item) for n, item in rows
             if str(item.get("status") or "").upper() == "LIVE"
             and not item.get("captive")
+            and not (item.get("wildcard") and not item.get("wildcard_distinct"))
         ]
     if category == PRIORITY:
-        return [(n, item) for n, item in rows if is_priority(item)]
+        return [
+            (n, item) for n, item in rows
+            if is_priority(item)
+            or str(item.get("kind") or "") in ("priority", "isp_ledger")
+        ]
     if category == UNVERIFIED:
         # One selectable Unverified list includes working-with-limited-evidence
         # and inconclusive names.  Neither is a verified or rejected host.
@@ -366,7 +405,7 @@ def priority_candidates(payload):
 
 def verified_candidates(payload):
     return [
-        item for item in candidates(payload)
+        item for _number, item in numbered_candidates(payload)
         if str(item.get("status") or "").upper() == "LIVE"
         and not item.get("captive")
         and not (item.get("wildcard") and not item.get("wildcard_distinct"))
@@ -375,7 +414,7 @@ def verified_candidates(payload):
 
 def _counts(payload):
     result = discovery_result(payload)
-    rows = candidates(payload)
+    rows = [item for _number, item in numbered_candidates(payload)]
     provider = _provider_intel(payload)
     verified = [
         item for item in rows

@@ -110,7 +110,7 @@ def test_unsupported_pdf_emoji_falls_back_to_clean_text_not_a_dash_square():
     assert "Verified" in markup
     assert ">-<" not in markup
     assert "📤" not in markup
-    assert "NotoEmoji" in markup  # the supported check mark still renders
+    assert "NotoEmoji" in markup
 
 
 def test_pdf_with_mixed_supported_and_unsupported_icons_is_valid():

@@ -4,14 +4,57 @@ One module owns the brand, signature and contact values.  PDF, TXT and CSV
 writers call these helpers so the same identity appears in every document.
 """
 
-from bot.ui import emoji as _registry
+import re
+import unicodedata
 
 BRAND = "DEIZZEN HOSTINTEL"
-POWERED_BY = "⚡ POWERED BY DEIZZEN 001"
+POWERED_BY = "POWERED BY DEIZZEN 001"
+
+# Downloadable files are plain professional documents: no interface emoji,
+# dingbats, variation selectors or decorative box drawing characters.
+_EMOJI_RE = re.compile(
+    "["
+    "\U0001F000-\U0001FAFF"  # emoji and pictographs
+    "\u2190-\u21FF"          # arrows
+    "\u2300-\u23FF"          # technical symbols
+    "\u2460-\u24FF"          # enclosed numbers and letters
+    "\u25A0-\u27BF"          # geometric shapes, dingbats and check marks
+    "\u2B00-\u2BFF"          # stars and extra symbols
+    "\uFE0F\uFE0E\u200D\u20E3"
+    "]"
+)
+
+
+def export_text(value, arrow="->"):
+    """Return clean text for PDF, TXT, CSV and Excel files."""
+    if value is None:
+        return ""
+    text = str(value)
+    text = text.replace("\u2192", arrow).replace("\u21a9", arrow)
+    text = text.replace("\u27f6", arrow)
+    text = unicodedata.normalize("NFKD", text)
+    out = []
+    for ch in text:
+        if _EMOJI_RE.fullmatch(ch):
+            continue
+        if 0x1D400 <= ord(ch) <= 0x1D7FF:
+            continue
+        if ch in "\ufe0f\ufe0e\u200d":
+            continue
+        out.append(ch)
+    cleaned = "".join(out)
+    cleaned = cleaned.replace("\u2501", "-").replace("\u2500", "-")
+    cleaned = cleaned.replace("\u25ac", "-").replace("\u00b7", "-")
+    cleaned = cleaned.replace("\u2014", "-").replace("\u2013", "-")
+    cleaned = cleaned.replace("\u2264", "<=").replace("\u2265", ">=")
+    cleaned = cleaned.replace("\u00a0", " ")
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = "\n".join(line.strip() for line in cleaned.splitlines())
+    return cleaned.strip()
 
 
 def _powered_by():
-    return _registry.get("brand.signature", "⚡") + " POWERED BY DEIZZEN 001"
+    return POWERED_BY
 
 
 PREPARED_BY = "DEIZZEN"
@@ -68,17 +111,17 @@ def branding_rows(owner=None, report_type=None, generated_at=None):
 
 
 def branding_lines(owner=None, report_type=None, generated_at=None):
-    """Emoji-labelled information block for text documents."""
-    lines = ["", _registry.get("documents.information", "📄") + " DOCUMENT INFORMATION"]
+    """Plain-text information block for downloadable documents."""
+    lines = ["", "DOCUMENT INFORMATION"]
     for key, value in branding_rows(owner, report_type, generated_at):
-        lines.append(_registry.get("documents.field", "🏷️") + " %s: %s" % (key, value))
+        lines.append("%s: %s" % (export_text(key), export_text(value)))
     lines.append(_powered_by())
     return lines
 
 
 def append_branding(text, owner=None, report_type=None, generated_at=None):
-    """Append the full branding block once, preserving the report content."""
-    body = str(text or "").rstrip()
+    """Append one clean branding block and remove interface emoji."""
+    body = export_text(text).rstrip()
     if "DOCUMENT INFORMATION" in body and "Prepared by: DEIZZEN" in body:
         return body
     return "\n".join([body, *branding_lines(owner, report_type, generated_at)])

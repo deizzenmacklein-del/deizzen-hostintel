@@ -91,9 +91,9 @@ async def test_host_workbook_uses_horizontal_registry_and_metadata_last():
     data = host_scan_xlsx(scan, job_id="SCAN-REG-1",
                           owner={"telegram_id": 8001, "username": "owner_one"})
     archive, names = _sheet_names(data)
-    assert names[0] == "📊 Overview"
-    assert names[1] == "🌐 Main Host Registry"
-    assert names[-1] == "🏷️ Metadata"
+    assert names[0] == "Overview"
+    assert names[1] == "Main Host Registry"
+    assert names[-1] == "Metadata"
     assert all(name.split(" ", 1)[0] for name in names)
 
     registry = archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
@@ -101,9 +101,9 @@ async def test_host_workbook_uses_horizontal_registry_and_metadata_last():
     headers = re.findall(r'<is><t xml:space="preserve">([^<]*)</t></is>', registry)
     row_one = headers[:len(HOST_REGISTRY_HEADERS)]
     assert tuple(row_one[:9]) == tuple(HOST_REGISTRY_BASE_HEADERS)
-    assert row_one[0] == "🔢 No."
-    assert row_one[1] == "🌐 Host"
-    assert row_one[8] == "📅 Date"
+    assert row_one[0] == "No."
+    assert row_one[1] == "Host"
+    assert row_one[8] == "Date"
     assert len(row_one) == 9
     # Sequential record number is stored as text with leading zero.
     assert "001" in registry
@@ -126,15 +126,15 @@ async def test_host_workbook_uses_horizontal_registry_and_metadata_last():
     assert "<cols>" in registry and 'customWidth="1"' in registry
 
     overview = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
-    assert "🎯 Scan target" in overview
-    assert "🆔 Scan ID" in overview
-    assert "📈 Scan summary" in overview
+    assert "Scan target" in overview
+    assert "Scan ID" in overview
+    assert "Scan summary" in overview
 
     metadata = archive.read(
         "xl/worksheets/sheet%d.xml" % len(names)
     ).decode("utf-8")
     for expected in (
-        "⚡ POWERED BY DEIZZEN 001", "Prepared by: DEIZZEN",
+        "POWERED BY DEIZZEN 001", "Prepared by: DEIZZEN",
         "Report owner", "@owner_one (ID 8001)", "Export date and time",
         "Field definitions", "SCAN-REG-1",
     ):
@@ -168,20 +168,20 @@ def test_discovery_workbook_has_required_sheets_and_sequential_registry_rows():
     data = discovery_xlsx(_discovery_payload())
     archive, names = _sheet_names(data)
     assert names == [
-        "📊 Overview", "✅ Verified Hosts", "⭐ Priority Hosts",
-        "⚠️ Unverified Hosts", "❌ Rejected Hosts", "🏷️ Metadata",
+        "Overview", "Verified Hosts", "Priority Hosts",
+        "Unverified Hosts", "Rejected Hosts", "Metadata",
     ]
     overview = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
     for expected in (
-        "🎯 Scan target", "🆔 Scan ID", "📅 Scan start time",
-        "📅 Scan completion time", "📊 Total discovered hosts",
-        "✅ Verified hosts", "⭐ Priority hosts", "⚠️ Unverified hosts",
-        "❌ Rejected hosts", "📈 Scan summary", "📋 Scan status",
+        "Scan target", "Scan ID", "Scan start time",
+        "Scan completion time", "Total discovered hosts",
+        "Verified hosts", "Priority hosts", "Unverified hosts",
+        "Rejected hosts", "Scan summary", "Scan status",
     ):
         assert expected in overview, expected
     verified = archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
-    assert "🔢 No." in verified and "🌐 Host" in verified
-    assert "✅ Status" in verified and "📌 Reason" in verified
+    assert "No." in verified and "Host" in verified
+    assert "Status" in verified and "Reason" in verified
     assert "www.example.com" in verified and "api.example.com" in verified
     assert ">001<" in verified and ">002<" in verified
     priority = archive.read("xl/worksheets/sheet3.xml").decode("utf-8")
@@ -207,8 +207,8 @@ def test_csv_outputs_start_with_headers_and_never_contain_branding_rows():
     assert len(rows[1]) == len(rows[0])
     assert "DOCUMENT INFORMATION" not in host_data.decode("utf-8-sig")
     assert "POWERED BY DEIZZEN" not in host_data.decode("utf-8-sig")
-    assert all(header.strip()[0] not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-               for header in rows[0])
+    assert rows[0][:3] == ["No.", "Host", "IP"]
+    assert not any(any(ord(ch) > 127 for ch in header) for header in rows[0])
 
     disc_text = discovery_csv(_discovery_payload()).decode("utf-8-sig")
     disc_rows = list(csv.reader(io.StringIO(disc_text)))
@@ -237,7 +237,7 @@ def test_csv_outputs_start_with_headers_and_never_contain_branding_rows():
         }],
     }).decode("utf-8-sig")
     image_rows = list(csv.reader(io.StringIO(image_text)))
-    assert image_rows[0][0] == "📂 Section"
+    assert image_rows[0][0] == "Section"
     assert len(image_rows) == 3
     assert all(len(row) == len(image_rows[0]) for row in image_rows)
     joined = "\n".join(",".join(row) for row in image_rows)
@@ -249,12 +249,12 @@ def test_csv_outputs_start_with_headers_and_never_contain_branding_rows():
         [["a, b", "✅ ACTIVE", 'quoted "value"']],
     )]).decode("utf-8-sig")
     clean_rows = list(csv.reader(io.StringIO(clean)))
-    assert clean_rows[0] == ["👤 User", "📊 Status", "📝 Note"]
-    assert clean_rows[1] == ["a, b", "✅ ACTIVE", 'quoted "value"']
+    assert clean_rows[0] == ["User", "Status", "Note"]
+    assert clean_rows[1] == ["a, b", "ACTIVE", 'quoted "value"']
     assert "DOCUMENT INFORMATION" not in clean
 
 
-def test_pdf_renders_supported_emoji_and_uses_safe_fallback_for_missing_icons():
+def test_pdf_renders_supported_emoji_and_safe_fallback_for_missing_icons():
     _register_font()
     markup = _rich("📤 Export CSV · ✅ Verified 🔒 TLS")
     assert "Export CSV" in markup and "Verified" in markup
@@ -439,9 +439,9 @@ async def test_admin_export_csv_is_clean_and_xlsx_has_meaningful_sheets():
     assert filename == "admin-users-all.csv"
     text = bytes(doc).decode("utf-8-sig")
     rows = list(csv.reader(io.StringIO(text)))
-    assert rows[0][0] == "🆔 ID"
-    assert "🆔 Telegram ID" in rows[0] and "👤 Username" in rows[0]
-    assert "📊 State" in rows[0]
+    assert rows[0][0] == "ID"
+    assert "Telegram ID" in rows[0] and "Username" in rows[0]
+    assert "State" in rows[0]
     assert "DOCUMENT INFORMATION" not in text
     assert "POWERED BY DEIZZEN" not in text
     assert "clean_export_user" in text
@@ -450,8 +450,8 @@ async def test_admin_export_csv_is_clean_and_xlsx_has_meaningful_sheets():
     xdoc, xfilename = await build_admin_export("users", "all", "xlsx")
     assert xfilename == "admin-users-all.xlsx"
     archive, names = _sheet_names(bytes(xdoc))
-    assert names[0] == "📊 Overview"
-    assert names[-1] == "🏷️ Metadata"
+    assert names[0] == "Overview"
+    assert names[-1] == "Metadata"
     assert any("Users" in name for name in names[1:-1])
     metadata = archive.read(
         "xl/worksheets/sheet%d.xml" % len(names)
