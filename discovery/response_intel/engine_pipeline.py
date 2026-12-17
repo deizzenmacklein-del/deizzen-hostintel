@@ -17,6 +17,7 @@ with no HTTP status.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 
@@ -29,6 +30,13 @@ from intelligence.http_engines.evidence import ENGINE_CURL, sanitize_url
 MAX_TRIAGE = 40
 MAX_DEEP_VERIFY = 8
 MAX_ENRICH = 4
+# These limits keep every triage candidate in the stage while bounding how
+# long a slow batch engine or a blocked deep probe can hold the scan open.
+ENGINE_BATCH_TIMEOUT = 8
+ENGINE_BATCH_CONCURRENCY = 8
+ENGINE_DEEP_TIMEOUT = 8
+ENGINE_DEEP_CONCURRENCY = 4
+ENGINE_ENRICH_CONCURRENCY = 4
 
 UNCONFIRMED = {sd.UNVERIFIED}
 
@@ -122,7 +130,10 @@ async def augment_with_engines(result, *, probe=None, manager=None,
         return result
     if targets:
         await _progress(emit, 20, "triaging candidates with the batch engine")
-        batch = await manager.probe_batch(targets)
+        batch = await manager.probe_batch(
+            targets, timeout=ENGINE_BATCH_TIMEOUT,
+            max_concurrency=ENGINE_BATCH_CONCURRENCY,
+        )
         summary["triage"]["engine"] = batch["meta"].get("engine")
         summary["triage"]["engine_version"] = batch["meta"].get("engine_version")
         summary["triage"]["rejected"] = len(batch.get("rejected") or [])
@@ -150,15 +161,31 @@ async def augment_with_engines(result, *, probe=None, manager=None,
             hits.append(item)
         await _progress(emit, 45, "confirming batch hits with curl")
         deep_rows = []
-        for item in hits[:max(0, max_deep)]:
-            if cancel_check is not None and cancel_check():
-                summary["stage"] = "CANCELLED"
-                break
+        deep_targets = hits[:max(0, max_deep)]
+        if deep_targets and cancel_check is not None and cancel_check():
+            summary["stage"] = "CANCELLED"
+            deep_targets = []
+        deep_semaphore = asyncio.Semaphore(ENGINE_DEEP_CONCURRENCY)
+
+        async def deep_one(item):
             host = sd.normalise_host(item.target)
             candidate = candidates.get(host)
             if candidate is None:
+                return None
+            async with deep_semaphore:
+                deep = await _deep_probe(manager, host, cancel_check=cancel_check)
+            return host, candidate, item, deep
+
+        deep_results = list(await asyncio.gather(*(
+            deep_one(item) for item in deep_targets
+        ))) if deep_targets else []
+        for entry in deep_results:
+            if entry is None:
                 continue
-            deep = await _deep_probe(manager, host)
+            if cancel_check is not None and cancel_check():
+                summary["stage"] = "CANCELLED"
+                break
+            host, candidate, item, deep = entry
             summary["requests"] += 1
             findings = _disagreements(item, deep)
             for finding in findings:
@@ -178,7 +205,35 @@ async def augment_with_engines(result, *, probe=None, manager=None,
             wildcard_state, wildcard_signature = await sd._wildcard_probe(
                 result.get("domain"), probe, wildcard,
             )
-        for host, candidate, item, deep in deep_rows:
+        revalidate_semaphore = asyncio.Semaphore(ENGINE_DEEP_CONCURRENCY)
+
+        async def revalidate_one(entry):
+            host, candidate, _item, deep = entry
+            if not deep.reachable:
+                return host, candidate, deep, None, False
+            if (deep.extra or {}).get("attributed_to_target") is False:
+                return host, candidate, deep, None, False
+            if probe is None:
+                return host, candidate, deep, None, False
+            try:
+                async with revalidate_semaphore:
+                    validated = await sd.validate_candidate(
+                        host, probe, wildcard=wildcard,
+                        wildcard_state=wildcard_state,
+                        wildcard_signature=wildcard_signature,
+                    )
+            except Exception:
+                return host, candidate, deep, None, True
+            return host, candidate, deep, validated, True
+
+        revalidate_targets = deep_rows
+        if cancel_check is not None and cancel_check():
+            summary["stage"] = "CANCELLED"
+            revalidate_targets = []
+        revalidated = list(await asyncio.gather(*(
+            revalidate_one(entry) for entry in revalidate_targets
+        ))) if revalidate_targets else []
+        for host, candidate, deep, validated, attempted in revalidated:
             if cancel_check is not None and cancel_check():
                 summary["stage"] = "CANCELLED"
                 break
@@ -194,13 +249,7 @@ async def augment_with_engines(result, *, probe=None, manager=None,
                 if host not in summary["evidence_only"]:
                     summary["evidence_only"].append(host)
                 continue
-            try:
-                validated = await sd.validate_candidate(
-                    host, probe, wildcard=wildcard,
-                    wildcard_state=wildcard_state,
-                    wildcard_signature=wildcard_signature,
-                )
-            except Exception:
+            if not attempted or validated is None:
                 continue
             summary["requests"] += 1
             if str(validated.get("status") or "").upper() == sd.LIVE:
@@ -229,15 +278,27 @@ async def augment_with_engines(result, *, probe=None, manager=None,
     ][:max(0, max_enrich)]
     if enrichment:
         await _progress(emit, 88, "collecting engine provenance")
-    for candidate in enrichment:
+    if enrichment and cancel_check is not None and cancel_check():
+        summary["stage"] = "CANCELLED"
+        enrichment = []
+    enrich_semaphore = asyncio.Semaphore(ENGINE_ENRICH_CONCURRENCY)
+
+    async def enrich_one(candidate):
+        host = sd.normalise_host(candidate.get("host"))
+        async with enrich_semaphore:
+            record = await manager.curl.probe(
+                "https://" + host, timeout=ENGINE_DEEP_TIMEOUT,
+                follow_redirects=True, max_redirects=3, sample_bytes=32768,
+                cancel_check=cancel_check,
+            )
+        return host, candidate, record
+
+    for host, candidate, record in list(await asyncio.gather(*(
+        enrich_one(candidate) for candidate in enrichment
+    ))) if enrichment else []:
         if cancel_check is not None and cancel_check():
             summary["stage"] = "CANCELLED"
             break
-        host = sd.normalise_host(candidate.get("host"))
-        record = await manager.curl.probe(
-            "https://" + host, timeout=15, follow_redirects=True,
-            max_redirects=5, sample_bytes=32768,
-        )
         summary["requests"] += 1
         _attach(candidate, _engine_record(record, "detail"))
         if host not in summary["enriched"]:
@@ -256,7 +317,7 @@ async def augment_with_engines(result, *, probe=None, manager=None,
         host = sd.normalise_host(candidate.get("host"))
         try:
             record = await manager.probe_api(
-                "https://" + host, timeout=15,
+                "https://" + host, timeout=ENGINE_DEEP_TIMEOUT,
             )
         except Exception:
             continue
@@ -305,7 +366,7 @@ def _is_json_candidate(candidate):
     return any("json" in str(value or "").lower() for value in content_types)
 
 
-async def _deep_probe(manager, host):
+async def _deep_probe(manager, host, cancel_check=None):
     """A curl detail record for a host, trying the scheme that answers.
 
     The batch engine probes both schemes, so the second check must not fail an
@@ -313,9 +374,12 @@ async def _deep_probe(manager, host):
     """
     last = None
     for scheme in ("https", "http"):
+        if cancel_check is not None and cancel_check():
+            return last
         last = await manager.curl.probe(
-            "%s://%s" % (scheme, host), timeout=15, follow_redirects=True,
-            max_redirects=5, sample_bytes=65536,
+            "%s://%s" % (scheme, host), timeout=ENGINE_DEEP_TIMEOUT,
+            follow_redirects=True, max_redirects=3, sample_bytes=65536,
+            cancel_check=cancel_check,
         )
         if last.reachable:
             return last

@@ -73,6 +73,13 @@ class Config:
     MAX_REDIRECTS: int = _int("MAX_REDIRECTS", 5)
     DISCOVERY_DEPTH: int = _int("DISCOVERY_DEPTH", 2)
     MAX_CONCURRENCY: int = _int("MAX_CONCURRENCY", 5)
+    # Subdomain discovery has a wider candidate set.  These limits keep all
+    # candidates checked without letting one slow resolver or host hold up
+    # the full discovery scan.
+    DISCOVERY_CONCURRENCY: int = _int("DISCOVERY_CONCURRENCY", 10)
+    DISCOVERY_DNS_TIMEOUT: int = _int("DISCOVERY_DNS_TIMEOUT", 4)
+    DISCOVERY_PROBE_TIMEOUT: int = _int("DISCOVERY_PROBE_TIMEOUT", 6)
+    DISCOVERY_SOURCE_TIMEOUT: int = _int("DISCOVERY_SOURCE_TIMEOUT", 6)
     QUEUE_CAPACITY: int = _int("QUEUE_CAPACITY", 100)
 
     # Retention
@@ -159,6 +166,10 @@ class Config:
             "MAX_REDIRECTS": cls.MAX_REDIRECTS,
             "DISCOVERY_DEPTH": cls.DISCOVERY_DEPTH,
             "MAX_CONCURRENCY": cls.MAX_CONCURRENCY,
+            "DISCOVERY_CONCURRENCY": cls.DISCOVERY_CONCURRENCY,
+            "DISCOVERY_DNS_TIMEOUT": cls.DISCOVERY_DNS_TIMEOUT,
+            "DISCOVERY_PROBE_TIMEOUT": cls.DISCOVERY_PROBE_TIMEOUT,
+            "DISCOVERY_SOURCE_TIMEOUT": cls.DISCOVERY_SOURCE_TIMEOUT,
             "QUEUE_CAPACITY": cls.QUEUE_CAPACITY,
             "SCAN_RETENTION_DAYS": cls.SCAN_RETENTION_DAYS,
             "AUDIT_RETENTION_DAYS": cls.AUDIT_RETENTION_DAYS,
