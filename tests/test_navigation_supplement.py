@@ -150,7 +150,9 @@ async def test_image_upload_back_returns_to_image_scanner_and_error_has_nav():
     update = _Update("nav:back", 9101)
     await callback_router(update, context)
     calls = _calls(_screen_markup(update.callback_query))
-    assert "image:upload" in calls and "image:host_scanner" in calls
+    assert "image:upload" in calls and "image:results" in calls
+    assert "image:settings" in calls
+    assert "image:host_scanner" not in calls
     assert "user:menu" in calls
 
     # A missing image scan opens an error screen with Back, Section and Dashboard.

@@ -9,7 +9,13 @@ from bot.handlers import (
     system_admin, users_access,
 )
 from bot.handlers.admin_router import route_admin
+from bot.ui import design
+from bot.ui.formatting import plain
 from database.db import get_db, now_iso
+
+
+def _visible(value):
+    return design.unstyle(plain(value))
 
 
 class FakeUser:
@@ -246,3 +252,39 @@ async def test_admin_export_rejects_pdf_and_txt_for_every_section(fmt, admin_dat
         assert handled is True
         assert not q.message.documents, (section, fmt)
         assert q.edits or q.message.replies
+
+
+@pytest.mark.asyncio
+async def test_admin_export_sends_structured_completion_message(admin_data):
+    q = FakeQuery()
+    assert await route_admin(q, None, 1001, "admin:export:users:all:xlsx") is True
+    assert q.message.documents
+    completion = [
+        _visible(text) for text, _markup in q.message.replies
+        if "EXCEL EXPORT COMPLETED" in _visible(text)
+    ]
+    assert completion, q.message.replies
+    text = completion[-1]
+    assert "User Management" in text
+    assert "RECORDS EXPORTED" in text
+    assert "Overview" in text
+    assert "All Users" in text
+    assert "Metadata" in text
+    assert "STATUS" in text and "Completed" in text
+    assert "UNKNOWN" not in text
+
+
+@pytest.mark.asyncio
+async def test_csv_export_completion_message_reports_actual_count(admin_data):
+    q = FakeQuery()
+    assert await route_admin(q, None, 1001, "admin:export:users:all:csv") is True
+    completion = [
+        _visible(text) for text, _markup in q.message.replies
+        if "CSV EXPORT COMPLETED" in _visible(text)
+    ]
+    assert completion
+    text = completion[-1]
+    assert "User Management" in text
+    assert "RECORDS EXPORTED" in text
+    assert "WORKSHEETS" not in text
+    assert "Completed" in text

@@ -168,7 +168,7 @@ async def test_automatic_image_scan_runs_investigations_and_sends_one_summary(mo
     seen_hosts = []
     seen_roots = []
 
-    async def fake_scan(update, context, target, mode, cats, job_id=None):
+    async def fake_scan(update, context, target, mode, cats, job_id=None, **kwargs):
         seen_hosts.append(target)
         return {"status": "FAILED" if target == "api.wattex.com" else "SUCCESS", "job_id": job_id}
 
@@ -252,7 +252,7 @@ async def test_history_identifies_each_scan_by_its_root_domain():
     rows, page, pages, total = await store.history(7101)
     assert rows[0]["root_domains"] == ["wattex.com", "example.com"]
     text = design.unstyle(view.history_text(rows, page, pages, total))
-    assert "Photo — (wattex.com + 1 more)" in text
+    assert "📷 Image Scan — (wattex.com + 1 more)" in text
     assert "1." in text
 
 

@@ -111,8 +111,25 @@ def _discovery_back_markup(origin):
     return InlineKeyboardMarkup(rows)
 
 
+def _image_back_markup(origin):
+    """Failure/cancel navigation for an Image Scanner-originated scan."""
+    back = (origin or {}).get("back_callback") or "user:image"
+    if str(back).startswith("image:open:"):
+        back = "user:image"
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(
+            (_emoji_get('navigation.back', '↩️') + " Back to Image Scanner"),
+            callback_data=back,
+        )],
+        [InlineKeyboardButton(
+            (_emoji_get('navigation.dashboard', '🏠') + " Back to Main Dashboard"),
+            callback_data="user:menu",
+        )],
+    ])
+
+
 async def run_single_scan(update, context, target, mode, cats, job_id=None,
-                          discovery_origin=None):
+                          discovery_origin=None, image_origin=None):
     tg_id = update.effective_user.id
     message = getattr(update, "effective_message", None) or update.message
     job_id = job_id or _job_id()
@@ -197,7 +214,10 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
                     parse_mode="HTML",
                     reply_markup=(
                         _discovery_back_markup(discovery_origin)
-                        if discovery_origin else back_to_user_menu()
+                        if discovery_origin else (
+                            _image_back_markup(image_origin)
+                            if image_origin else back_to_user_menu()
+                        )
                     ),
                 )
             except Exception as e:
@@ -220,7 +240,10 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
                 parse_mode="HTML",
                 reply_markup=(
                     _discovery_back_markup(discovery_origin)
-                    if discovery_origin else back_to_user_menu()
+                    if discovery_origin else (
+                        _image_back_markup(image_origin)
+                        if image_origin else back_to_user_menu()
+                    )
                 ),
             )
             return {"status": "CANCELLED", "job_id": job_id}
@@ -228,6 +251,10 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
             # Persisted with the scan so Rescan and Full Report keep the
             # Discovery parent after a restart.
             scan["discovery_origin"] = dict(discovery_origin)
+        if image_origin and not discovery_origin:
+            # Persisted so the host report, Rescan and Full Report keep the
+            # Image Scanner context after a restart.
+            scan["image_origin"] = dict(image_origin)
         report = format_host_report(scan)
         http = scan.get("http") or {}
         ipi = scan.get("ip_intel") or {}
@@ -303,9 +330,10 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
             await msg.edit_text(render("\n".join(done)), parse_mode="HTML")
         except Exception as e:
             logger.error("progress message update failed: %s", e)
-        if discovery_origin:
-            # A Discovery handoff shows the host report and the six agreed
-            # actions only.  It never presents the Host Scanner section menu.
+        if discovery_origin or image_origin:
+            # A Discovery or Image Scanner handoff shows the host report and
+            # its six agreed actions only.  It never presents the general
+            # Host Scanner section menu.
             summary = exec_summary(scan)
             pages = render_pages(summary)
             for i, page in enumerate(pages):
@@ -314,7 +342,10 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
                     page,
                     parse_mode="HTML",
                     reply_markup=(
-                        scan_result_menu(job_id, discovery=discovery_origin)
+                        scan_result_menu(
+                            job_id, discovery=discovery_origin,
+                            image=image_origin,
+                        )
                         if last else None
                     ),
                     disable_web_page_preview=True,
@@ -356,7 +387,10 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
             parse_mode="HTML",
             reply_markup=(
                 _discovery_back_markup(discovery_origin)
-                if discovery_origin else back_to_user_menu()
+                if discovery_origin else (
+                    _image_back_markup(image_origin)
+                    if image_origin else back_to_user_menu()
+                )
             ),
         )
         return {"status": "FAILED", "job_id": job_id}

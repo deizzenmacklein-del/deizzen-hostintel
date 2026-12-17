@@ -2,7 +2,10 @@
 from bot.ui.emoji import get as _emoji_get
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-from bot.keyboards.user_kb import back_row, handoff_report_kb, nav_row
+from bot.keyboards.user_kb import (
+    back_row, handoff_report_kb, image_report_kb, nav_row,
+    BACK_SECTION, MAIN_DASHBOARD,
+)
 
 
 def download_button_row(job_id):
@@ -18,11 +21,16 @@ def _file_rows(job_id):
 
 
 def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None,
-                     provider=False, dead=False):
+                     provider=False, dead=False, image=None):
+    kind = kind or "HOST_SCAN"
+    # An Image Scanner host report keeps only the six agreed actions in
+    # three pairs.  It never shows the general Host Scanner section menu.
+    if kind == "HOST_SCAN" and image and not discovery:
+        return image_report_kb(job_id, image)
     # A conclusively dead host has no reachable service to investigate.  Its
     # menu keeps the intelligence report and the applicable Full User Menu and
     # Subdomain Discovery actions; host/DNS/IP/server submenus stay hidden.
-    if kind == "HOST_SCAN" and dead and not discovery:
+    if kind == "HOST_SCAN" and dead and not discovery and not image:
         return InlineKeyboardMarkup([
             [InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Full Report"), callback_data=f"scanview:{job_id}:full")],
             _file_rows(job_id),
@@ -118,12 +126,29 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None
     return InlineKeyboardMarkup(rows)
 
 
-def section_nav(job_id, section, page=1, total=1, discovery=None):
+def section_nav(job_id, section, page=1, total=1, discovery=None, image=None):
     if discovery:
         return handoff_report_kb(
             job_id,
             back_callback=discovery.get("back_callback") or "user:usermenu",
         )
+    if image:
+        rows = []
+        if total and total > 1:
+            nav = []
+            if page > 1:
+                nav.append(InlineKeyboardButton((_emoji_get('navigation.previous', '⬅️') + " Prev"), callback_data=f"scanview:{job_id}:{section}:{page-1}"))
+            if page < total:
+                nav.append(InlineKeyboardButton((_emoji_get('navigation.next', '➡️') + " Next"), callback_data=f"scanview:{job_id}:{section}:{page+1}"))
+            if nav:
+                rows.append(nav)
+            rows.append([InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Page %d of %d") % (page, total), callback_data=f"scanview:{job_id}:{section}:{page}")])
+        rows.append([InlineKeyboardButton((_emoji_get('ui.view_full_report_c9ebc9', '📄') + " View Full Report"), callback_data=f"scanview:{job_id}:full")])
+        rows.append([
+            InlineKeyboardButton((_emoji_get('navigation.back', '↩️') + " Back to Image Scanner"), callback_data="user:image"),
+            InlineKeyboardButton((_emoji_get('navigation.dashboard', '🏠') + " Main Dashboard"), callback_data="user:menu"),
+        ])
+        return InlineKeyboardMarkup(rows)
     rows = []
     nav = []
     if total and total > 1:

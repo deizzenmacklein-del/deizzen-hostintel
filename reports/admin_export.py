@@ -316,11 +316,71 @@ async def _fetch(table, where="", params=(), limit=50000):
     return selected, clean
 
 
+# Readable, emoji-labelled column headings for administrative exports.
+_COLUMN_HEADINGS = {
+    "id": "🆔 ID", "telegram_id": "🆔 Telegram ID",
+    "user_telegram_id": "🆔 User Telegram ID",
+    "customer_telegram_id": "🆔 Customer Telegram ID",
+    "owner_telegram_id": "🆔 Owner Telegram ID",
+    "actor_telegram_id": "🆔 Actor Telegram ID",
+    "submitted_by": "👤 Submitted By", "reviewed_by": "👤 Reviewed By",
+    "assigned_to": "👤 Assigned To", "requested_by": "👤 Requested By",
+    "username": "👤 Username", "display_name": "👤 Display Name",
+    "state": "📊 State", "status": "📊 Status",
+    "verification_status": "✅ Verification Status", "health_status": "📊 Health Status",
+    "processing_status": "📊 Processing Status", "severity": "⚠️ Severity",
+    "created_at": "📅 Created At", "updated_at": "📅 Updated At",
+    "started_at": "📅 Started At", "finished_at": "📅 Finished At",
+    "generated_at": "📅 Generated At", "issued_at": "📅 Issued At",
+    "reviewed_at": "📅 Reviewed At", "submitted_at": "📅 Submitted At",
+    "first_discovered": "📅 First Discovered", "last_verified": "📅 Last Verified",
+    "timestamp": "📅 Timestamp", "changed_at": "📅 Changed At",
+    "resolved_at": "📅 Resolved At", "appointed_at": "📅 Appointed At",
+    "removed_at": "📅 Removed At", "read_at": "📅 Read At",
+    "last_activity": "📅 Last Activity", "last_heartbeat": "📅 Last Heartbeat",
+    "last_checked": "📅 Last Checked", "last_success": "📅 Last Success",
+    "last_failure": "📅 Last Failure", "due_date": "📅 Due Date",
+    "issue_date": "📅 Issue Date", "approved_at": "📅 Approved At",
+    "host": "🌐 Host", "target": "🎯 Target", "domain": "🌐 Domain",
+    "resolved_ip": "📡 Resolved IP", "source_ref": "🆔 Source Reference",
+    "registry_number": "🔢 Registry Number", "job_id": "🆔 Job ID",
+    "image_scan_id": "🆔 Image Scan ID", "report_id": "🆔 Report ID",
+    "export_id": "🆔 Export ID", "invoice_id": "🆔 Invoice ID",
+    "invoice_number": "🧾 Invoice Number", "payment_id": "🆔 Payment ID",
+    "evidence_id": "🆔 Evidence ID", "worker_id": "🆔 Worker ID",
+    "failure_id": "🆔 Failure ID", "import_id": "🆔 Import ID",
+    "request_id": "🆔 Request ID", "bulk_id": "🆔 Bulk ID",
+    "scan_type": "🔍 Scan Type", "report_type": "📄 Report Type",
+    "format": "📄 Format", "filename": "📄 Filename",
+    "error": "⚠️ Error", "details": "📝 Details", "message": "📝 Message",
+    "action": "📝 Action", "result": "📊 Result",
+    "total": "🔢 Total", "amount_paid": "💳 Amount Paid",
+    "balance": "💳 Balance", "subtotal": "💳 Subtotal",
+    "discount_amount": "💳 Discount", "tax_amount": "💳 Tax",
+    "currency": "💳 Currency", "amount": "💳 Amount",
+    "permissions": "🔐 Permissions", "role": "👑 Role",
+    "active": "📊 Active", "enabled": "📊 Enabled",
+    "is_primary_owner": "👑 Primary Owner", "is_backup_owner": "👑 Backup Owner",
+    "key": "🏷️ Key", "value": "🔤 Value",
+    "category": "🏷️ Category", "reference": "🆔 Reference",
+    "method": "💳 Method", "note": "📝 Note",
+}
+
+
+def _column_heading(column):
+    key = str(column or "")
+    if key in _COLUMN_HEADINGS:
+        return _COLUMN_HEADINGS[key]
+    label = key.replace("_", " ").strip().title() or "Field"
+    return "🏷️ %s" % label
+
+
 def _as_table(columns, rows):
+    headers = [_column_heading(column) for column in columns]
     data = []
     for row in rows:
         data.append([row.get(column) for column in columns])
-    return columns, data
+    return headers, data
 
 
 async def _users_view(view, query=None):
@@ -918,8 +978,13 @@ async def collect_admin_data(section, view, range_key="all", query=None):
 
 
 async def build_admin_export(section, view, fmt, owner=None, generated_at=None,
-                             range_key="all", query=None):
-    """Build one admin CSV or XLSX export.  Raises ValueError for any other format."""
+                             range_key="all", query=None, return_meta=False):
+    """Build one admin CSV or XLSX export.  Raises ValueError for any other format.
+
+    With ``return_meta=True`` the result is ``(doc, filename, meta)`` where
+    ``meta`` carries the actual record count, worksheet names and timestamp
+    used for the user-facing completion message.
+    """
     fmt = str(fmt or "").lower()
     if fmt not in ADMIN_FORMATS:
         raise ValueError("Admin Panel exports support only Excel XLSX and CSV.")
@@ -927,8 +992,9 @@ async def build_admin_export(section, view, fmt, owner=None, generated_at=None,
         section, view, range_key=range_key, query=query,
     )
     title = "Admin Panel · %s · %s" % (str(section).title(), str(view).title())
+    generated = generated_at or datetime.now(timezone.utc).isoformat()
     meta = [("Section", section), ("View", view),
-            ("Generated at", generated_at or datetime.now(timezone.utc).isoformat())]
+            ("Generated at", generated)]
     if str(section).lower() in ("audit", "reports"):
         meta.append(("Date range", str(range_key or "all")))
     meta_query = query
@@ -948,23 +1014,35 @@ async def build_admin_export(section, view, fmt, owner=None, generated_at=None,
     multi_csv = fmt == "csv" and len(data_sheets) > 1
     if fmt == "xlsx":
         from reports.xlsx_report import admin_xlsx
-        doc = admin_xlsx(sheets, title, owner=owner, generated_at=generated_at,
+        doc = admin_xlsx(sheets, title, owner=owner, generated_at=generated,
                          report_meta=meta)
+        worksheets = ["📊 Overview"] + [item[0] for item in data_sheets] + ["🏷️ Metadata"]
+        record_count = sum(len(item[2]) for item in data_sheets)
     else:
         from reports.csv_report import branded_csv
-        # CSV is one structured table.  Multi-sheet exports state clearly that
-        # only the primary worksheet is in the CSV file.
+        # CSV is one clean tabular dataset with the column header on row 1.
+        # Multi-sheet sections use the primary worksheet; full worksheet
+        # coverage stays in the XLSX workbook and its Metadata sheet.
         primary = data_sheets[0] if data_sheets else sheets[-1]
-        if multi_csv:
-            meta.append((
-                "CSV content",
-                "Primary worksheet only: %s. Use XLSX for all worksheets." % primary[0],
-            ))
         doc = branded_csv(
             [primary], owner=owner, report_type=title,
-            generated_at=generated_at, report_meta=meta,
+            generated_at=generated, report_meta=meta,
         )
+        worksheets = [primary[0]]
+        record_count = len(primary[2])
     filename = "admin-%s-%s.%s" % (section, view, fmt)
     if multi_csv:
         filename = "admin-%s-%s-primary.csv" % (section, view)
+    if return_meta:
+        return doc, filename, {
+            "section": section,
+            "view": view,
+            "format": fmt,
+            "records": record_count,
+            "worksheets": worksheets,
+            "generated_at": generated,
+            "range_key": range_key,
+            "query": query,
+            "filename": filename,
+        }
     return doc, filename

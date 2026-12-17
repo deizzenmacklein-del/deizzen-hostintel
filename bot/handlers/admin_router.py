@@ -8,6 +8,7 @@ from bot.handlers import (
 from bot.keyboards.admin_kb import admin_features_menu, back_to_admin_menu, back_to_features
 from bot.ui import design
 from bot.ui.formatting import render
+from bot.ui.presentation import admin_export_message
 from security.audit import log_audit
 from security.auth import (
     PERM_ADMIN_MGMT, PERM_AUDIT_LOGS, PERM_BACKUPS_RECOVERY,
@@ -120,9 +121,9 @@ async def route_admin(q, context, tg_id, data):
         try:
             query = decode_admin_query(query_token)
             owner = await get_user_identity(tg_id)
-            doc, filename = await build_admin_export(
+            doc, filename, export_meta = await build_admin_export(
                 section, view, fmt, owner=owner, range_key=range_key,
-                query=query,
+                query=query, return_meta=True,
             )
         except AdminExportError as exc:
             await _screen(q, "\n".join([
@@ -145,7 +146,28 @@ async def route_admin(q, context, tg_id, data):
             )
         except Exception:
             pass
-        await q.message.reply_document(document=doc, filename=filename)
+        try:
+            await q.message.reply_document(document=doc, filename=filename)
+        except Exception:
+            logger.exception("Admin export delivery failed for %s/%s", section, view)
+            await _screen(q, "\n".join([
+                design.category(design.GLYPH["bad"], "Export Delivery Failed"), "",
+                design.field("Section", section),
+                design.field("Format", fmt.upper()),
+                design.warning("Telegram did not accept the export file."),
+                design.note("Try again later, or choose another format."),
+            ]), back_to_admin_menu())
+            return True
+        try:
+            await q.message.reply_text(
+                render(admin_export_message(export_meta)), parse_mode="HTML",
+            )
+        except Exception:
+            # The document was already accepted; only the confirmation failed.
+            logger.exception(
+                "Admin export completion message failed after delivery for %s/%s",
+                section, view,
+            )
         return True
 
     # ---- Features menu & six sections ----

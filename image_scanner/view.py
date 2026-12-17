@@ -44,7 +44,7 @@ def auto_upload_text():
         design.category("⚡", "Image Scanner · Automatic Scan"), "",
         design.note("Send one image. OCR extracts the targets, then the bot investigates them."),
         design.note("Selected hosts run through Host Scanner (up to 10 per batch)."),
-        design.note("Each public root domain runs Subdomain Discovery (up to 3 per batch)."),
+        design.note("Root domains come only from those selected hosts (up to 3 per batch)."),
         design.note("You receive one consolidated investigation summary."),
         "",
         design.note("Nothing is assumed alive: each host needs real evidence."),
@@ -103,16 +103,72 @@ def result_text(scan):
         emoji, title = design.GLYPH["warning"], "Image Scan Found No Targets"
     else:
         emoji, title = design.GLYPH["done"], "Image Scan Completed"
+    links = scan.get("links") or []
+    selected = [item for item in targets if item.get("selected")]
+    scanned = [link for link in links if link.get("kind") == "HOST_SCAN"]
+    discovered = [link for link in links if link.get("kind") == "DISCOVERY"]
+    completed = len([link for link in scanned if str(link.get("status")).upper() == "COMPLETED"])
+    failed = len([link for link in scanned if str(link.get("status")).upper() in (
+        "FAILED", "PARTIAL", "CANCELLED", "INTERRUPTED",
+    )])
+    discovery_completed = len([
+        link for link in discovered if str(link.get("status")).upper() == "COMPLETED"
+    ])
+    discovery_failed = len([
+        link for link in discovered if str(link.get("status")).upper() in (
+            "FAILED", "PARTIAL", "CANCELLED", "INTERRUPTED",
+        )
+    ])
+    remaining_selected = max(0, len(selected) - len(scanned))
+    hostnames = len([item for item in targets if item.get("host_type") in (
+        "hostname", "subdomain", "root domain",
+    )])
     lines = [
         design.category(emoji, title), "",
+        design.category("🧾", "Extraction Summary"),
         design.field("Scan reference", scan.get("image_scan_id")),
         design.field("Image", scan.get("filename") or "image"),
-        design.field("Status", status),
-        design.field("Targets", len(targets)),
-        design.field("Root domains", len(roots)),
-        design.field("IP addresses", scan.get("ip_count") or 0),
+        design.status_field("Status", status),
+        design.field("OCR extraction", "COMPLETED" if scan.get("extracted_text") else "NO TEXT"),
         design.field("OCR characters", len(scan.get("extracted_text") or "")),
+        design.field("Extracted hostnames", hostnames),
+        design.field("Root domains", len(roots)),
+        design.field("IP addresses extracted", scan.get("ip_count") or 0),
+        "",
+        design.category("🎯", "Target Selection"),
+        design.field("Selected targets", "%d / %d" % (len(selected), len(targets))),
+        design.field("Remaining selected targets", remaining_selected),
+        "",
+        design.category("🖥️", "Host Scan Progress"),
+        design.field("Scanned targets", len(scanned)),
+        design.field("Successful results", completed),
+        design.field("Failed or inconclusive", failed),
+        design.field("Remaining selected targets", remaining_selected),
+        "",
+        design.category("🔎", "Discovery Progress"),
+        design.field("Discovery operations", len(discovered)),
+        design.field("Successful discovery", discovery_completed),
+        design.field("Failed or inconclusive discovery", discovery_failed),
+        design.field("Linked investigations", len(links)),
     ]
+    if not scan.get("ip_count") and not scanned and not discovered:
+        lines.append(design.note(
+            "Zero IP addresses extracted. Host resolution is not part of OCR; "
+            "select targets and run a host scan to resolve them."
+        ))
+    if not scanned and not discovered:
+        if status in ("PROCESSING", "RUNNING"):
+            lines.append(design.note(
+                "An investigation is still running; results may be incomplete."
+            ))
+        else:
+            lines.append(design.note(
+                "Extraction only: no host scan or discovery has run yet."
+            ))
+    elif discovered and not scanned:
+        lines.append(design.note(
+            "Discovery has run. Host scanning has not run yet."
+        ))
     if status == "CANCELLED":
         lines.append(design.note(
             "Partial evidence only; the extraction did not complete."
@@ -134,11 +190,11 @@ def result_text(scan):
             lines.append(design.note(
                 "Showing 12 of %d targets. Open Extracted Hosts for the full list." % len(targets)
             ))
-        selected = [item for item in targets if item.get("selected")]
         lines += [
             "",
-            design.field("Selected for scanning", len(selected)),
-            design.note("Choose Scan Selected Hosts, Scan All Hosts, or Discover Subdomains."),
+            design.field("Selected for scanning", "%d / %d" % (len(selected), len(targets))),
+            design.note("Open Extracted Targets to select the hosts you want to investigate."),
+            design.note("Choose Scan Selected, Scan All, or Discover Subdomains."),
             design.note("One batch inspects up to 10 hosts; discovery handles 3 roots."),
         ]
     return "\n".join(lines)
@@ -167,7 +223,7 @@ def targets_text(scan, page=1, per_page=8):
         design.field("URLs", urls),
         design.field("IPv4", ipv4),
         design.field("IPv6", ipv6),
-        design.field("Selected", selected),
+        design.field("Selected", "%d / %d" % (selected, len(targets))),
         design.field("Page", "%d/%d" % (page, total)),
         "",
     ]
@@ -255,35 +311,57 @@ def roots_text(scan):
 
 def _history_title(row):
     roots = list(row.get("root_domains") or [])
-    name = "Photo" if str(row.get("filename") or "").lower() in ("", "photo.jpg", "image") else "Photo"
     if not roots:
-        return "%s — (no public domain)" % name
+        return "Image Scan — (no public domain)"
     if len(roots) == 1:
-        return "%s — (%s)" % (name, roots[0])
-    return "%s — (%s + %d more)" % (name, roots[0], len(roots) - 1)
+        return "Image Scan — (%s)" % roots[0]
+    return "Image Scan — (%s + %d more)" % (roots[0], len(roots) - 1)
+
+
+def _friendly_date(value):
+    raw = str(value or "").strip()
+    if not raw:
+        return design.UNKNOWN
+    months = (
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
+    )
+    try:
+        from datetime import datetime
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return "%d %s %d" % (parsed.day, months[parsed.month - 1], parsed.year)
+    except (ValueError, TypeError):
+        return raw[:10]
+
+
+def _status_line(status):
+    key = str(status or "UNKNOWN").upper()
+    glyph = {
+        "COMPLETED": "✅", "PARTIAL": "⚠️", "FAILED": "❌",
+        "CANCELLED": "⛔", "INTERRUPTED": "⚠️", "NO_TARGETS": "⚠️",
+        "RUNNING": "⏳", "PROCESSING": "⏳",
+    }.get(key, "ℹ️")
+    return glyph, key
 
 
 def history_text(rows, page, pages, total):
     lines = [
-        design.category(design.GLYPH["history"], "Image Scan History"), "",
+        design.category("🗂️", "Image Scan History"), "",
         design.field("Scans", "%d · page %d/%d" % (total, page, pages)),
         "",
     ]
     if not rows:
         lines.append(design.note("No image scans yet. Send a screenshot to start one."))
     for index, row in enumerate(rows, start=1):
-        lines.append(design.bullet("%d. 🖼️ %s" % (index, _history_title(row))))
-        lines.append(design.note(
-            "  %s · Status: %s · Targets: %s" % (
-                row.get("image_scan_id"), row.get("status") or "UNKNOWN",
-                row.get("target_count") or 0,
-            )
-        ))
-        if row.get("created_at"):
-            lines.append(design.note(
-                "  Date: %s" % str(row.get("created_at"))[:10]
-            ))
-    return "\n".join(lines)
+        glyph, status = _status_line(row.get("status"))
+        count = int(row.get("target_count") or 0)
+        targets_word = "target" if count == 1 else "targets"
+        lines.append("%d. 📷 %s" % (index, _history_title(row)))
+        lines.append("   %s %s · %d %s" % (glyph, status, count, targets_word))
+        lines.append("   📅 %s" % _friendly_date(row.get("created_at")))
+        lines.append(design.note("   Ref: %s" % row.get("image_scan_id")))
+        lines.append("")
+    return "\n".join(lines).rstrip()
 
 
 def results_text(scan):
@@ -292,15 +370,17 @@ def results_text(scan):
     lines = [
         design.category("📊", "Scan Results"), "",
         design.field("Scan reference", scan.get("image_scan_id")),
-        design.field("Image status", scan.get("status")),
+        design.field("Image", scan.get("filename") or "image"),
+        design.status_field("Status", scan.get("status")),
         design.field("Extracted targets", len(targets)),
+        design.field("Root domains", len(discovery_roots(targets))),
         "",
         design.category("🖼️", "Image Extraction"),
         design.bullet("%d target(s) extracted · %d root domain(s)" % (
             len(targets), len(discovery_roots(targets)),
         )),
     ]
-    kinds = (("HOST_SCAN", "🖥️ Host Scanner"), ("DISCOVERY", "🔎 Subdomain Discovery"))
+    kinds = (("HOST_SCAN", "🖥️ Host Scanner"), ("DISCOVERY", "🌐 Subdomain Discovery"))
     for kind, title in kinds:
         rows = [link for link in links if link.get("kind") == kind]
         lines += ["", design.category("🔗", title)]
@@ -315,6 +395,7 @@ def results_text(scan):
             ))
     lines.append("")
     lines.append(design.note("Open an investigation reference below for its full report."))
+    lines.append(design.note("Image Reports and Image Scan History are in the menu below."))
     return "\n".join(lines)
 
 
@@ -323,10 +404,11 @@ def reports_text(scan):
         design.category("📄", "Image Reports"), "",
         design.field("Scan reference", scan.get("image_scan_id")),
         design.field("Image", scan.get("filename") or "image"),
-        design.field("Status", scan.get("status")),
+        design.status_field("Status", scan.get("status")),
         design.field("Linked investigations", len(scan.get("links") or [])),
         "",
         design.note("The report contains extraction evidence and linked investigation references."),
+        design.note("Choose PDF, TXT, CSV or Excel XLSX to download this scan's report."),
     ])
 
 

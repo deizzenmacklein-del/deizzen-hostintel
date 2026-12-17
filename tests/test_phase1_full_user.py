@@ -244,16 +244,19 @@ async def test_csv_exports_have_bom_crlf_columns_branding_and_owner():
         assert b"\r\n" in data
         text = data.decode("utf-8-sig")
         rows = list(csv.reader(io.StringIO(text)))
-        flat = [" | ".join(row) for row in rows]
-        joined = "\n".join(flat)
-        for expected in (
-            "DEIZZEN HOSTINTEL", "POWERED BY DEIZZEN 001", "Prepared by",
-            "011 448 9522", "@deizzen", "011 44895 22", "@deizzen001",
-            "@alice (ID 1001)",
-        ):
-            assert expected in joined
-        # Real tabular headers exist, not one giant cell.
-        assert any(len(row) >= 3 for row in rows)
+        assert rows and len(rows[0]) >= 3
+        # The first row is the actual column header row, not branding rows.
+        header = rows[0]
+        assert any(
+            cell.startswith(("🔢", "🌐", "🏷️", "📂", "🖼️"))
+            for cell in header
+        ), header
+        joined = "\n".join(" | ".join(row) for row in rows)
+        assert "DOCUMENT INFORMATION" not in joined
+        assert "POWERED BY DEIZZEN 001" not in joined
+        # Real data rows are present with the same column count as the header.
+        assert len(rows) >= 2
+        assert all(len(row) == len(header) for row in rows[1:])
 
 
 @pytest.mark.asyncio
@@ -300,8 +303,8 @@ async def test_export_builder_uses_scan_owner_identity():
         },
     )
     assert filename == "SCAN-owner1.csv"
-    assert b"@owner_one (ID 1001)" in doc
-    assert b"POWERED BY DEIZZEN 001" in doc
+    assert doc.decode("utf-8-sig").splitlines()[0].startswith("🔢 No.,")
+    assert b"owner.example" in doc
     assert "owner.example" in text
 
 

@@ -641,11 +641,12 @@ async def _wizard_preview_screen(q, tg_id, state, note=None):
     }
     try:
         prepared = await prepare_report(state.get("report_type"), state.get("scope") or "all", config)
-    except Exception as exc:
+    except Exception:
+        logger.exception("report preview failed")
         lines = [
             design.admin_signature("Report Preview")[0], design.ADMIN_RULE,
             design.display("REPORT PREVIEW"), "",
-            design.warning(str(exc)[:300]),
+            design.warning("The report preview could not be prepared. Change the scope or try again later."),
             design.note("No report was generated. Change the scope or cancel."),
         ]
         await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [
@@ -854,8 +855,9 @@ async def handle_wizard_callback(q, tg_id, ud, parts):
             await q.message.reply_document(
                 document=result["doc"], filename=result["filename"],
             )
-        except Exception as exc:
-            delivery_error = str(exc)[:200]
+        except Exception:
+            logger.exception("report delivery failed after generation")
+            delivery_error = "Telegram did not accept the report file. Try again later."
         lines = [
             design.admin_signature("Report Generated")[0], design.ADMIN_RULE,
             design.display("REPORT GENERATED"), "",
@@ -1080,10 +1082,11 @@ async def send_evidence_image(q, tg_id, evidence_id):
         await q.message.reply_photo(
             photo=data, caption=row.get("caption") or row.get("filename") or evidence_id,
         )
-    except Exception as e:
+    except Exception:
+        logger.exception("evidence image preview failed")
         await _screen(q, "\n".join([
             design.category(design.GLYPH["warning"], "Image Preview Unavailable"), "",
-            design.warning(str(e)[:200]),
+            design.warning("The image preview could not be delivered. Try again later."),
         ]), submenu_kb("admin:sec:reports", [
             [InlineKeyboardButton((_emoji_get('ui.evidence_detail_a0e4d8', '👁️') + " Evidence Detail"), callback_data="admin:rep:ev:%s" % evidence_id)],
         ]))
