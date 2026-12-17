@@ -1030,7 +1030,10 @@ async def _probe_subdomain(host):
         try:
             response, chain, error = await pinned_fetch(
                 url,
-                timeout=max(5, min(Config.RESP_TIMEOUT, 10)),
+                timeout=max(3, min(
+                    Config.RESP_TIMEOUT,
+                    int(getattr(Config, "DISCOVERY_PROBE_TIMEOUT", 6) or 6),
+                )),
                 max_redirects=3,
                 trace=trace,
             )

@@ -113,6 +113,44 @@ ISP_LEDGER_SEEDS = (
 PRIORITY_KINDS = ("priority", "isp_ledger")
 
 
+def _discovery_concurrency(override=None):
+    """Bounded worker count for discovery DNS, validation and probing."""
+    raw = override
+    if raw is None:
+        raw = getattr(Config, "DISCOVERY_CONCURRENCY", 10)
+    try:
+        limit = int(raw)
+    except (TypeError, ValueError):
+        limit = 10
+    return max(1, min(limit, 20))
+
+
+def _discovery_dns_timeout():
+    """Per-query DNS timeout for discovery, capped separately from scans."""
+    try:
+        base = float(getattr(Config, "CONN_TIMEOUT", 10) or 10)
+    except (TypeError, ValueError):
+        base = 10.0
+    try:
+        cap = float(getattr(Config, "DISCOVERY_DNS_TIMEOUT", 4) or 4)
+    except (TypeError, ValueError):
+        cap = 4.0
+    return max(1.0, min(base, cap))
+
+
+def _discovery_source_timeout():
+    """Network timeout for external discovery sources such as crt.sh."""
+    try:
+        base = float(getattr(Config, "RESP_TIMEOUT", 15) or 15)
+    except (TypeError, ValueError):
+        base = 15.0
+    try:
+        cap = float(getattr(Config, "DISCOVERY_SOURCE_TIMEOUT", 6) or 6)
+    except (TypeError, ValueError):
+        cap = 6.0
+    return max(2.0, min(base, cap))
+
+
 def normalise_host(host):
     """Lowercase a host and strip scheme, path, port and trailing dot."""
     text = str(host or "").strip().lower()
@@ -305,8 +343,9 @@ def dns_lookup(host, types=("A", "AAAA")):
     addresses = []
     error = None
     resolver = dns.resolver.Resolver()
-    resolver.timeout = Config.CONN_TIMEOUT
-    resolver.lifetime = Config.CONN_TIMEOUT
+    timeout = _discovery_dns_timeout()
+    resolver.timeout = timeout
+    resolver.lifetime = timeout
     for record in types:
         try:
             answers = resolver.resolve(host, record)
@@ -700,7 +739,7 @@ async def crtsh_subdomains(domain):
     domain = normalise_host(domain)
     results = set()
     try:
-        async with httpx.AsyncClient(timeout=Config.RESP_TIMEOUT) as c:
+        async with httpx.AsyncClient(timeout=_discovery_source_timeout()) as c:
             r = await c.get("https://crt.sh/?q=%25." + domain + "&output=json")
             if r.status_code == 200:
                 try:
@@ -730,7 +769,9 @@ def dns_bruteforce_subdomains(domain, wordlist=None):
 
     def check(label):
         resolver = dns.resolver.Resolver()
-        resolver.timeout = Config.CONN_TIMEOUT
+        timeout = _discovery_dns_timeout()
+        resolver.timeout = timeout
+        resolver.lifetime = timeout
         candidate = label + "." + domain
         try:
             resolver.resolve(candidate, "A")
@@ -738,10 +779,7 @@ def dns_bruteforce_subdomains(domain, wordlist=None):
         except Exception:
             return None
 
-    try:
-        workers = max(1, min(int(Config.MAX_CONCURRENCY), 20, len(wordlist) or 1))
-    except (TypeError, ValueError):
-        workers = 5
+    workers = max(1, min(_discovery_concurrency(), len(wordlist) or 1))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for result in pool.map(check, wordlist):
             if result:
@@ -765,7 +803,7 @@ async def related_domain_hints(domain, certificate_names=()):
         if root and root != home and root not in found:
             found.append(root)
     try:
-        async with httpx.AsyncClient(timeout=Config.RESP_TIMEOUT) as c:
+        async with httpx.AsyncClient(timeout=_discovery_source_timeout()) as c:
             r = await c.get("https://crt.sh/?q=%25" + brand + "%25&output=json")
             if r.status_code == 200:
                 for entry in r.json():
@@ -800,11 +838,7 @@ async def _validate_candidates(candidates, probe, wildcard, cancel_check=None,
     hosts = list(candidates)
     if not hosts:
         return [], False
-    try:
-        limit = int(concurrency if concurrency is not None else Config.MAX_CONCURRENCY)
-    except (TypeError, ValueError):
-        limit = 5
-    limit = max(1, min(limit, 20))
+    limit = _discovery_concurrency(concurrency)
     wildcard_state, wildcard_signature = await _wildcard_probe(
         domain or hosts[0], probe, wildcard,
     )
@@ -1076,11 +1110,7 @@ async def discover_working_subdomains(domain, labels=None, probe=None):
             "wildcard_signature": wildcard_signature,
         }
     hosts = list(candidates)
-    try:
-        limit = int(Config.MAX_CONCURRENCY)
-    except (TypeError, ValueError):
-        limit = 5
-    limit = max(1, min(limit, 20))
+    limit = _discovery_concurrency()
     results = []
     for index in range(0, len(hosts), limit):
         batch = hosts[index:index + limit]
@@ -1171,10 +1201,7 @@ async def probe_candidates(result, probe, limit=None, cancel_check=None):
         except (TypeError, ValueError):
             pass
     cancelled = False
-    try:
-        limit_workers = max(1, min(int(Config.MAX_CONCURRENCY), 20))
-    except (TypeError, ValueError):
-        limit_workers = 5
+    limit_workers = _discovery_concurrency()
 
     async def check(item):
         candidate, use_wildcard = item

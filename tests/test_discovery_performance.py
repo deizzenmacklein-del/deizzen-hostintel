@@ -12,6 +12,22 @@ def _method(domain, wordlist=None):
     return set()
 
 
+def test_discovery_limits_bound_stalls_without_dropping_labels(monkeypatch):
+    monkeypatch.setattr(Config, "DISCOVERY_CONCURRENCY", 10)
+    monkeypatch.setattr(Config, "DISCOVERY_DNS_TIMEOUT", 4)
+    monkeypatch.setattr(Config, "DISCOVERY_SOURCE_TIMEOUT", 6)
+    monkeypatch.setattr(Config, "CONN_TIMEOUT", 10)
+    monkeypatch.setattr(Config, "RESP_TIMEOUT", 15)
+    assert sd._discovery_concurrency() == 10
+    assert sd._discovery_concurrency(4) == 4
+    assert sd._discovery_concurrency(99) == 20
+    assert sd._discovery_dns_timeout() == 4
+    assert sd._discovery_source_timeout() == 6
+    # The wider label set stays complete; limits change, not coverage.
+    assert len(sd.DEFAULT_LABELS) >= 50
+    assert len(sd.INFRA_LABELS) >= 16
+
+
 @pytest.mark.asyncio
 async def test_discovery_sources_overlap_and_validation_is_bounded(monkeypatch):
     monkeypatch.setattr(Config, "MAX_CONCURRENCY", 4)
