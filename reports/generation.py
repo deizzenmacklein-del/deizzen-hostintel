@@ -722,9 +722,9 @@ async def build_document(prepared, owner=None):
     if prepared.get("unavailable"):
         labels = section_labels(report_type)
         meta.append(("Unavailable sections", ", ".join(labels.get(k, k) for k in prepared["unavailable"])))
-    text = _text_document(prepared, owner)
+    from reports.branding import append_branding, export_text
+    text = export_text(_text_document(prepared, owner))
     if fmt == "txt":
-        from reports.branding import append_branding
         if template.get("branding", True):
             text = append_branding(text, owner=owner, report_type=title)
         doc = text.encode("utf-8")
@@ -745,7 +745,7 @@ async def build_document(prepared, owner=None):
                 if label not in ("Contact", "Footer")
             ]
             if safe_meta:
-                tables.insert(0, ("📄 REPORT METADATA", ["Type", "Field", "Value"], safe_meta))
+                tables.insert(0, ("REPORT METADATA", ["Type", "Field", "Value"], safe_meta))
         doc = branded_csv(
             tables or [("Report Data", ["Message"], [["No recorded data."]])],
             owner=owner if template.get("branding", True) else None,

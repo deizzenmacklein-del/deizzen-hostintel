@@ -388,7 +388,9 @@ async def test_daily_report_actions_do_not_edit_old_dashboard_and_document_owns_
     assert len(download_message.documents) == 1
     doc = download_message.documents[0]
     assert doc["filename"].startswith("daily-report-")
-    assert doc["document"].decode("utf-8").startswith("⚡ DEIZZEN HOSTINTEL")
+    exported_txt = doc["document"].decode("utf-8")
+    assert exported_txt.startswith("DEIZZEN HOSTINTEL")
+    assert "⚡" not in exported_txt and "📊" not in exported_txt
     assert _plain(doc["caption"]).find("DAILY REPORT DOWNLOAD") >= 0
     assert all(1 <= len(row) <= 2 for row in _rows(doc["reply_markup"]))
     doc_labels = [b.text for b in _buttons(doc["reply_markup"])]

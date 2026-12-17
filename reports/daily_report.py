@@ -425,7 +425,8 @@ async def deliver_daily_report(owner_id, now=None):
 
 def report_file(report_row, text=None):
     """Return ``(bytes, filename)`` for the daily report TXT file."""
-    body = text or _safe_text(report_row.get("text"))
+    from reports.branding import export_text
+    body = export_text(text or _safe_text(report_row.get("text")))
     filename = "daily-report-%s.txt" % _safe_text(
         report_row.get("report_date") or "report",
     )

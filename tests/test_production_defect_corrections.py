@@ -156,8 +156,8 @@ def test_image_discovery_dashboard_menu_and_host_report_use_one_classification()
     assert rows[0] == list(DISCOVERY_HEADERS)
     assert len(rows) - 1 == 9
     assert list(HOST_REGISTRY_BASE_HEADERS) == [
-        "🔢 No.", "🌐 Host", "📡 IP", "🌍 HTTP", "🖥️ Server",
-        "💻 System", "☁️ CDN", "🔎 Subdomains", "📅 Date",
+        "No.", "Host", "IP", "HTTP", "Server",
+        "System", "CDN", "Subdomains", "Date",
     ]
     assert list(HOST_REGISTRY_HEADERS) == list(HOST_REGISTRY_BASE_HEADERS)
 
@@ -303,10 +303,10 @@ def test_generated_host_xlsx_compact_a_to_i_with_details_and_full_subdomains():
     archive = zipfile.ZipFile(io.BytesIO(data))
     workbook = archive.read("xl/workbook.xml").decode("utf-8")
     names = re.findall(r'<sheet name="([^"]+)"', workbook)
-    assert names[0] == "📊 Overview"
-    assert names[1] == "🌐 Main Host Registry"
-    assert "🧾 Host Details" in names
-    assert names[-1] == "🏷️ Metadata"
+    assert names[0] == "Overview"
+    assert names[1] == "Main Host Registry"
+    assert "Host Details" in names
+    assert names[-1] == "Metadata"
     registry = archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
     headers = re.findall(r'<is><t xml:space="preserve">([^<]*)</t></is>', registry)
     assert headers[:9] == list(HOST_REGISTRY_BASE_HEADERS)
@@ -333,11 +333,11 @@ def test_generated_discovery_xlsx_keeps_six_sheets_and_compact_rows():
     workbook = archive.read("xl/workbook.xml").decode("utf-8")
     names = re.findall(r'<sheet name="([^"]+)"', workbook)
     assert names == [
-        "📊 Overview", "✅ Verified Hosts", "⭐ Priority Hosts",
-        "⚠️ Unverified Hosts", "❌ Rejected Hosts", "🏷️ Metadata",
+        "Overview", "Verified Hosts", "Priority Hosts",
+        "Unverified Hosts", "Rejected Hosts", "Metadata",
     ]
     verified = archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
-    assert "🌐 Host" in verified and "🌐 Host / Domain" not in verified
+    assert ">Host<" in verified and "Host / Domain" not in verified
     assert "app.lipanet.top" in verified and "www.lipanet.top" in verified
     assert ">001<" in verified and ">002<" in verified
     priority = archive.read("xl/worksheets/sheet3.xml").decode("utf-8")

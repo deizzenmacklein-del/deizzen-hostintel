@@ -38,17 +38,23 @@ MULTI_LABEL_SUFFIXES = {
     "co.in", "com.sg", "com.tr", "com.ng", "co.tz", "co.ug",
 }
 
-# Conventional labels tried against the submitted domain.
+# Conventional labels tried against the submitted domain.  The set covers the
+# service names that usually answer for a real organisation: web, mail, login,
+# captive portal, remote access, hosting control and applications.
 DEFAULT_LABELS = [
-    "www", "mail", "ftp", "api", "dev", "staging", "test", "admin", "blog",
-    "shop", "app", "cdn", "static", "portal",
+    "www", "login", "captive", "portal", "mail", "webmail", "smtp", "imap", "pop",
+    "api", "app", "admin", "dashboard", "cpanel", "whm", "vpn", "remote", "gateway",
+    "proxy", "cdn", "static", "assets", "media", "img", "files", "download",
+    "dev", "staging", "test", "beta", "demo", "blog", "shop", "store", "support",
+    "help", "docs", "status", "monitoring", "git", "auth", "sso", "accounts",
+    "billing", "payments", "secure", "m", "mobile", "ftp", "ns1", "ns2",
 ]
 
 # Infrastructure labels tried against related domains.  These name the services
 # that commonly share a certificate or an address with a submitted host.
 INFRA_LABELS = [
-    "www", "proxy", "backup", "captive", "portal", "login",
-    "vpn", "gateway", "origin", "edge", "mirror", "intranet", "admin",
+    "www", "proxy", "backup", "captive", "portal", "login", "mail", "api",
+    "vpn", "remote", "gateway", "origin", "edge", "mirror", "intranet", "admin",
 ]
 
 LIVE = "LIVE"
@@ -356,11 +362,24 @@ def _response_signature(evidence):
     # Only stable transport-level facts are compared.  A title or body can
     # legitimately echo the requested hostname on a wildcard default page, so
     # those cannot prove that a candidate is a distinct real service.
+    final_url = evidence.get("final_url")
+    path = ""
+    if final_url:
+        try:
+            from urllib.parse import urlsplit
+            parts_url = urlsplit(str(final_url))
+            path = parts_url.path.rstrip("/") or "/"
+            if parts_url.query:
+                path += "?" + parts_url.query
+        except Exception:
+            path = str(final_url)
     parts = (
         evidence.get("scheme"),
         evidence.get("status"),
         evidence.get("content_type"),
         evidence.get("server"),
+        path,
+        str(evidence.get("title") or "").strip().lower(),
     )
     if all(part in (None, "") for part in parts):
         return None
@@ -938,14 +957,30 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
                 "order": len(candidates),
             }
     # The special ISP Ledger candidate is never an ordinary discovery result.
-    # It is kept as evidence only when a real source named it.
+    # It is tracked in its own priority record so the .com rule is really
+    # checked, counted and shown without mixing it into ordinary subdomains.
     special_evidence = []
+    special_records = []
     for item in priority:
         if not item["special"]:
             continue
         record = candidates.pop(item["host"], None)
         if record is not None:
             special_evidence.append({"host": item["host"], "source": "discovery source"})
+        special_records.append({
+            "host": item["host"], "parent": domain,
+            "kind": item.get("kind", "isp_ledger"),
+            "reason": item.get("reason"),
+            "order": item.get("order", 0),
+            "source": item.get("source", SOURCE_PRIORITY),
+            "sources": list(item.get("sources") or [SOURCE_PRIORITY]),
+            "level": item.get("level", SOURCE_LEVELS[SOURCE_PRIORITY]),
+            "special": True, "priority": False,
+            "status": UNVERIFIED, "addresses": [], "error": None,
+            "http": {"responded": False},
+            "confirmed": False, "wildcard": False,
+            "discovered_at": observed_at,
+        })
 
     await _emit_progress(progress, 45, "checking DNS and HTTP(S)")
     results, cancelled = await _validate_candidates(
@@ -970,6 +1005,7 @@ async def discover_subdomains(domain, related_domains=None, labels=None, probe=N
         "all": sorted(all_subs),
         "candidates": list(candidates.values()),
         "special_candidates": special_evidence,
+        "special_candidate_records": special_records,
         "rejected": rejected,
         "source_errors": source_errors,
         "wildcard": bool(wildcard),
@@ -1071,6 +1107,13 @@ def _summarise(result):
     ordered = sorted(ordered, key=_candidate_sort_key)
     for candidate in ordered:
         _qualify(candidate)
+    special_rows = [
+        record for record in (result.get("special_candidate_records") or [])
+        if isinstance(record, dict) and record.get("host")
+    ]
+    for record in special_rows:
+        _qualify(record)
+    result["special_candidate_records"] = special_rows
     result["candidates"] = ordered
     result["confirmed"] = [c["host"] for c in ordered if c["status"] == LIVE]
     result["priority"] = [c["host"] for c in ordered if c.get("priority")]
@@ -1092,31 +1135,59 @@ def _summarise(result):
     return result
 
 
-async def probe_candidates(result, probe, limit=20, cancel_check=None):
+async def probe_candidates(result, probe, limit=None, cancel_check=None):
     """Probe resolving candidates and promote the ones that answer to LIVE.
 
-    The limit keeps the existing scan limits: names beyond it stay UNVERIFIED
-    rather than being reported as live.  A wildcard name is probed too, but is
-    promoted only when it answers differently from the wildcard default.  A
-    cancellation stops the batch and leaves the untested names unverified.
+    By default every resolving candidate is tested; a caller can still pass a
+    numeric limit.  A wildcard name is probed too, but is promoted only when
+    its response differs from the wildcard default.  Special .com priority
+    records are verified here as well.  A cancellation stops the batch and
+    leaves the untested names unverified.
     """
     wildcard = result.get("wildcard_addresses") or []
-    if not result.get("candidates"):
+    candidates = [
+        candidate for candidate in (result.get("candidates") or [])
+        if isinstance(candidate, dict)
+    ]
+    specials = [
+        record for record in (result.get("special_candidate_records") or [])
+        if isinstance(record, dict) and record.get("host")
+    ]
+    if not candidates and not specials:
         return _summarise(result)
     wildcard_state, wildcard_signature = await _wildcard_probe(
         result.get("domain"), probe, wildcard,
     )
-    probed = 0
+    targets = []
+    for candidate in candidates:
+        if candidate.get("status") == UNVERIFIED and candidate.get("addresses"):
+            targets.append((candidate, True))
+    for record in specials:
+        if record.get("status") != LIVE:
+            targets.append((record, False))
+    if limit is not None:
+        try:
+            targets = targets[:max(0, int(limit))]
+        except (TypeError, ValueError):
+            pass
     cancelled = False
-    for candidate in result.get("candidates", []):
+    try:
+        limit_workers = max(1, min(int(Config.MAX_CONCURRENCY), 20))
+    except (TypeError, ValueError):
+        limit_workers = 5
+
+    async def check(item):
+        candidate, use_wildcard = item
         if cancel_check is not None and cancel_check():
-            cancelled = True
-            break
-        if probed >= limit:
-            break
-        if candidate.get("status") != UNVERIFIED or not candidate.get("addresses"):
-            continue
-        probed += 1
+            return None
+        if not candidate.get("addresses"):
+            addresses, error = await asyncio.to_thread(dns_lookup, candidate["host"])
+            candidate["addresses"] = addresses
+            if error:
+                candidate["error"] = error
+            if not addresses:
+                candidate["status"] = classify_host(candidate["host"], addresses, error, False)
+                return candidate
         try:
             evidence = await probe(candidate["host"])
         except Exception:
@@ -1130,17 +1201,32 @@ async def probe_candidates(result, probe, limit=20, cancel_check=None):
             responded = bool(evidence)
             candidate["http"] = {"responded": responded}
         if not responded:
-            continue
-        if candidate.get("wildcard"):
+            return candidate
+        if use_wildcard and candidate.get("wildcard"):
             distinct = _wildcard_outcome(
                 candidate["http"], wildcard_state, wildcard_signature,
             )
             candidate["wildcard_distinct"] = distinct
             if not distinct:
-                continue
+                return candidate
             candidate["error"] = None
+        elif use_wildcard and candidate.get("wildcard"):
+            return candidate
         candidate["status"] = LIVE
         candidate["confirmed"] = True
+        if use_wildcard:
+            candidate["error"] = None
+        return candidate
+
+    for index in range(0, len(targets), limit_workers):
+        if cancel_check is not None and cancel_check():
+            cancelled = True
+            break
+        batch = targets[index:index + limit_workers]
+        outcomes = await asyncio.gather(*(check(item) for item in batch))
+        if any(outcome is None for outcome in outcomes):
+            cancelled = True
+            break
     if cancelled:
         result["cancelled"] = True
     return _summarise(result)

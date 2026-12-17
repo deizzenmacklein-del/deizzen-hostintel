@@ -499,8 +499,8 @@ def test_excel_workbooks_are_valid_and_branding_is_separate_from_data():
         assert "<sheet " in workbook
         if name == "discovery":
             # The discovery workbook uses the agreed six data worksheets.
-            for sheet_name in ("📊 Overview", "✅ Verified Hosts", "⭐ Priority Hosts",
-                               "⚠️ Unverified Hosts", "❌ Rejected Hosts", "🏷️ Metadata"):
+            for sheet_name in ("Overview", "Verified Hosts", "Priority Hosts",
+                               "Unverified Hosts", "Rejected Hosts", "Metadata"):
                 assert sheet_name in workbook, sheet_name
             assert "<autoFilter " in all_xml
             assert "state=\"frozen\"" in all_xml
@@ -513,7 +513,7 @@ def test_excel_workbooks_are_valid_and_branding_is_separate_from_data():
         worksheet_names = [
             item for item in re.findall(r'<sheet name="([^"]+)"', workbook)
         ]
-        assert worksheet_names[-1] == "🏷️ Metadata", (name, worksheet_names)
+        assert worksheet_names[-1] == "Metadata", (name, worksheet_names)
         metadata = archive.read(
             "xl/worksheets/sheet%d.xml" % len(worksheet_names)
         ).decode("utf-8")
@@ -531,8 +531,8 @@ def test_excel_workbooks_are_valid_and_branding_is_separate_from_data():
         assert "DEIZZEN HOSTINTEL" not in data_sheet
         if name == "host":
             registry_sheet = archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
-            assert "🔢 No." in registry_sheet
-            assert "🌐 Main Host Registry" in workbook
+            assert "No." in registry_sheet
+            assert "Main Host Registry" in workbook
             assert "<autoFilter " in registry_sheet and 'state="frozen"' in registry_sheet
 
 
@@ -546,7 +546,7 @@ def test_owner_identity_and_contact_branding_on_csv_txt_and_pdf():
     csv_doc = host_scan_csv(scan, job_id="SCAN-brand", owner=owner)
     assert csv_doc.startswith(b"\xef\xbb\xbf")
     csv_text = csv_doc.decode("utf-8-sig")
-    assert csv_text.splitlines()[0].startswith("🔢 No.,")
+    assert csv_text.splitlines()[0].startswith("No.,")
     assert "DOCUMENT INFORMATION" not in csv_text
     assert "DEIZZEN HOSTINTEL" not in csv_text
     pdf = host_scan_pdf(scan, job_id="SCAN-brand", owner=owner)

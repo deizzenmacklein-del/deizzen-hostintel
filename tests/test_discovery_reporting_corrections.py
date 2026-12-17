@@ -239,8 +239,8 @@ async def test_category_download_contains_every_verified_host(monkeypatch):
     assert filename.endswith(".xlsx")
     archive = zipfile.ZipFile(io.BytesIO(doc))
     workbook = archive.read("xl/workbook.xml").decode("utf-8")
-    for name in ("📊 Overview", "✅ Verified Hosts", "⭐ Priority Hosts",
-                 "⚠️ Unverified Hosts", "❌ Rejected Hosts", "🏷️ Metadata"):
+    for name in ("Overview", "Verified Hosts", "Priority Hosts",
+                 "Unverified Hosts", "Rejected Hosts", "Metadata"):
         assert name in workbook
     verified_xml = archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
     assert "www.example.com" in verified_xml
@@ -271,9 +271,9 @@ def test_discovery_xlsx_columns_and_csv_status_column():
     )
     assert "<autoFilter " in all_xml
     assert "state=\"frozen\"" in all_xml
-    assert "🌐 Host" in all_xml
+    assert ">Host<" in all_xml
     assert "Discovered hostname" not in all_xml
-    assert "✅ Status" in all_xml and "📌 Reason" in all_xml
+    assert ">Status<" in all_xml and ">Reason<" in all_xml
     assert "DEIZZEN HOSTINTEL" in archive.read("xl/worksheets/sheet6.xml").decode("utf-8")
     assert "DEIZZEN HOSTINTEL" not in archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
     csv_text = discovery_csv(payload).decode("utf-8-sig")
@@ -283,9 +283,9 @@ def test_discovery_xlsx_columns_and_csv_status_column():
     assert "DEIZZEN HOSTINTEL" not in csv_text
     assert any("Status" in header for header in DISCOVERY_HEADERS)
     assert not any("Discovered hostname" in header for header in DISCOVERY_HEADERS)
-    assert "🔢 No." in DISCOVERY_HEADERS
-    assert "🌐 Host" in DISCOVERY_HEADERS
-    assert header_line.startswith("🔢 No.,")
+    assert "No." in DISCOVERY_HEADERS
+    assert "Host" in DISCOVERY_HEADERS
+    assert header_line.startswith("No.,")
     assert "Status" in header_line
 
 
@@ -308,7 +308,7 @@ async def test_admin_exports_are_csv_and_xlsx_only_and_hide_secrets():
     assert filename == "admin-users-all.xlsx"
     archive = zipfile.ZipFile(io.BytesIO(doc))
     workbook = archive.read("xl/workbook.xml").decode("utf-8")
-    assert "📊 Overview" in workbook and "🏷️ Metadata" in workbook
+    assert "Overview" in workbook and "Metadata" in workbook
     data, csv_name = await build_admin_export("users", "all", "csv")
     assert csv_name.endswith(".csv") and data.startswith(b"\xef\xbb\xbf")
     # No secret values are exported by any admin section.
@@ -368,6 +368,126 @@ def test_new_ui_labels_use_central_emoji_registry():
         assert get(key)
     label = get("reports.download") + " Download"
     assert not label[0].isalnum()
+
+
+@pytest.mark.asyncio
+async def test_com_special_candidate_is_verified_and_shown_as_priority(monkeypatch):
+    async def fake_crt(domain):
+        return set()
+
+    monkeypatch.setattr(sd, "crtsh_subdomains", fake_crt)
+    monkeypatch.setattr(sd, "dns_bruteforce_subdomains", lambda d, wordlist=None: set())
+    monkeypatch.setattr(
+        sd, "dns_lookup",
+        lambda host, types=("A", "AAAA"): (
+            ([], "nxdomain") if host.startswith("deizzen-wildcard-")
+            else (["203.0.113.20"], None)
+        ),
+    )
+
+    async def probe(host):
+        return {
+            "ok": True, "responded": True, "scheme": "https", "status": 200,
+            "final_url": "https://" + host + "/", "attempts": [
+                {"scheme": "https", "status": 200, "url": "https://" + host,
+                 "error": None},
+            ],
+        }
+
+    result = await sd.discover_subdomains(
+        "wattex.com", labels=[], include_related=False,
+    )
+    result = await sd.probe_candidates(result, probe)
+    special = result["special_candidate_records"][0]
+    assert special["host"] == "wattex.ispledger.com"
+    assert special["status"] == sd.LIVE
+    assert special["priority"] is True
+    payload = {"job_id": "SCAN-com", "discovery": result}
+    assert discovery_view._counts(payload)["priority"] >= 1
+    hosts = [item["host"] for _n, item in discovery_view.category_rows(
+        payload, discovery_view.PRIORITY,
+    )]
+    assert "wattex.ispledger.com" in hosts
+
+
+@pytest.mark.asyncio
+async def test_probe_candidates_has_no_default_twenty_host_limit(monkeypatch):
+    async def fake_crt(domain):
+        return set()
+
+    monkeypatch.setattr(sd, "crtsh_subdomains", fake_crt)
+    monkeypatch.setattr(sd, "dns_bruteforce_subdomains", lambda d, wordlist=None: set())
+    monkeypatch.setattr(
+        sd, "dns_lookup",
+        lambda host, types=("A", "AAAA"): (
+            ([], "nxdomain") if host.startswith("deizzen-wildcard-")
+            else (["203.0.113.30"], None)
+        ),
+    )
+    labels = ["label%d" % i for i in range(25)]
+    result = await sd.discover_subdomains(
+        "example.co.ke", labels=labels, include_related=False,
+    )
+    probed = []
+
+    async def probe(host):
+        probed.append(host)
+        return {"ok": True, "responded": True, "status": 200,
+                "scheme": "https", "final_url": "https://" + host + "/",
+                "attempts": [{"scheme": "https", "status": 200,
+                              "url": "https://" + host, "error": None}]}
+
+    result = await sd.probe_candidates(result, probe)
+    assert len(probed) >= 25
+    assert result["counts"]["verified"] >= 25
+
+
+@pytest.mark.asyncio
+async def test_wildcard_host_with_distinct_path_or_title_is_verified(monkeypatch):
+    async def fake_crt(domain):
+        return set()
+
+    monkeypatch.setattr(sd, "crtsh_subdomains", fake_crt)
+    monkeypatch.setattr(sd, "dns_bruteforce_subdomains", lambda d, wordlist=None: set())
+    monkeypatch.setattr(
+        sd, "dns_lookup", lambda host, types=("A", "AAAA"): (["203.0.113.40"], None),
+    )
+
+    async def probe(host):
+        real = host == "login.wild.test"
+        return {
+            "ok": True, "responded": True, "status": 200, "scheme": "https",
+            "final_url": "https://" + host + ("/htl" if real else "/"),
+            "title": "Login Portal" if real else "Default Parked Page",
+            "content_type": "text/html", "server": "nginx",
+            "attempts": [{"scheme": "https", "status": 200,
+                          "url": "https://" + host, "error": None}],
+        }
+
+    result = await sd.discover_subdomains(
+        "wild.test", labels=["login"], include_related=False, probe=probe,
+    )
+    by_host = {item["host"]: item for item in result["candidates"]}
+    assert by_host["login.wild.test"]["status"] == sd.LIVE
+    assert by_host["login.wild.test"]["wildcard_distinct"] is True
+
+
+def test_download_files_are_plain_and_pdf_keeps_emojis():
+    from reports.branding import append_branding
+    from reports.csv_report import host_scan_csv
+    from reports.pdf_report import host_scan_pdf
+    from reports.xlsx_report import host_scan_xlsx
+    scan = {
+        "host": "example.com", "target": "example.com", "status": "SUCCESS",
+        "timestamp": "2026-12-17T10:00:00Z", "dns": {}, "http": {}, "errors": [],
+    }
+    assert "🌐" not in host_scan_csv(scan).decode("utf-8-sig")
+    assert "✅" not in append_branding("📡 body ✅", report_type="Test")
+    pdf = host_scan_pdf(scan)
+    assert b"NotoEmoji" in pdf
+    assert b"%PDF" in pdf[:8]
+    workbook = host_scan_xlsx(scan)
+    assert b"NotoEmoji" not in workbook
 
 
 def test_host_report_shows_ipv4_ipv6_and_explicit_200_ok():

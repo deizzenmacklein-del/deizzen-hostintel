@@ -35,6 +35,7 @@ from reports.branding import (
     TELEGRAM_USERNAME,
     WHATSAPP,
     WHATSAPP_USERNAME,
+    export_text,
     owner_label,
 )
 
@@ -129,7 +130,7 @@ def _fallback_glyph(ch):
 
 
 def _clean(text):
-    text = str(text).translate({ord(k): v for k, v in _CHAR_MAP.items()})
+    text = str(text or "").translate({ord(k): v for k, v in _CHAR_MAP.items()})
     out = []
     for ch in text:
         if ch.isascii():
@@ -155,12 +156,7 @@ def _fit_text(text, font, size, max_width):
 
 
 def _rich(text, emoji_size=None):
-    """Escape text for ReportLab markup and wrap emoji in the emoji font.
-
-    An icon in the subset font renders directly.  An unsupported icon uses a
-    supported fallback of the same meaning, or is omitted while its text label
-    stays clean.  It never becomes a blank square or a stray dash.
-    """
+    """Escape report text and render real emoji from the bundled subset font."""
     translated = str(text).translate({ord(k): v for k, v in _CHAR_MAP.items()})
     parts = []
     for chunk in _EMOJI_TOKEN.split(translated):
@@ -218,10 +214,14 @@ def _styles():
     return {
         "brand": ParagraphStyle("brand", fontName="Helvetica-Bold", fontSize=17,
                                 leading=20, textColor=WHITE),
-        "title": ParagraphStyle("title", fontName="Helvetica-Bold", fontSize=11,
-                                leading=14, textColor=colors.HexColor("#9FD9D9")),
+        "title": ParagraphStyle("title", fontName="Helvetica-Bold", fontSize=15,
+                                leading=18, textColor=NAVY),
         "section": ParagraphStyle("section", fontName="Helvetica-Bold", fontSize=11.5,
                                   leading=14, textColor=NAVY),
+        "section_head": ParagraphStyle("section_head", fontName="Helvetica-Bold", fontSize=10.5,
+                                       leading=13, textColor=WHITE),
+        "band": ParagraphStyle("band", fontName="Helvetica-Bold", fontSize=10.5,
+                               leading=13, textColor=WHITE),
         "label": ParagraphStyle("label", fontName="Helvetica-Bold", fontSize=7.6,
                                 leading=10, textColor=GRAY),
         "value": ParagraphStyle("value", fontName="Helvetica", fontSize=8.8,
@@ -248,7 +248,7 @@ def _header(canvas, doc):
     canvas.rect(0, PAGE_H - band, PAGE_W, band, stroke=0, fill=1)
     canvas.setFillColor(TEAL)
     canvas.rect(0, PAGE_H - band - 3, PAGE_W, 3, stroke=0, fill=1)
-    _draw_rich(canvas, MARGIN, PAGE_H - 34, "⚡ DEIZZEN HOSTINTEL",
+    _draw_rich(canvas, MARGIN, PAGE_H - 34, "⚡ " + BRAND,
                "Helvetica-Bold", 17 if first else 12.5, WHITE)
     meta = getattr(doc, "deizzen_meta", {})
     if first:
@@ -309,7 +309,7 @@ def _header(canvas, doc):
 
 
 def _draw_rich(canvas, x, y, text, font="Helvetica", size=9, color=NAVY):
-    """Draw a string that mixes normal characters and emoji."""
+    """Draw text that mixes normal characters and real emoji glyphs."""
     canvas.setFillColor(color)
     translated = str(text).translate({ord(k): v for k, v in _CHAR_MAP.items()})
     for chunk in _EMOJI_TOKEN.split(translated):
@@ -326,6 +326,7 @@ def _draw_rich(canvas, x, y, text, font="Helvetica", size=9, color=NAVY):
         canvas.setFont(font, size)
         canvas.drawString(x, y, safe)
         x += pdfmetrics.stringWidth(safe, font, size)
+    return x
 
 
 def _section(title, rows, accent, styles):
@@ -336,12 +337,12 @@ def _section(title, rows, accent, styles):
     """
     if not rows:
         return []
-    data = [[Paragraph(_rich(title, emoji_size=14), styles["section"]), ""]]
+    data = [[Paragraph(_rich(title), styles["section_head"]), ""]]
     for row in rows:
         label, value = row[0], row[1]
         color = row[2] if len(row) > 2 else None
         data.append([
-            Paragraph(_rich(str(label).upper(), emoji_size=9), styles["label"]),
+            Paragraph(_rich(str(label).upper()), styles["label"]),
             _value_para(value, styles["value"], color),
         ])
     body = Table(
@@ -354,21 +355,22 @@ def _section(title, rows, accent, styles):
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LEFTPADDING", (0, 0), (-1, -1), 9),
         ("RIGHTPADDING", (0, 0), (-1, -1), 9),
-        ("TOPPADDING", (0, 0), (-1, -1), 4),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-        ("BACKGROUND", (0, 0), (-1, 0), LIGHT),
-        ("LINEBEFORE", (0, 0), (0, -1), 4, accent),
-        ("TOPPADDING", (0, 0), (-1, 0), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, 0), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("BACKGROUND", (0, 0), (-1, 0), accent),
+        ("TEXTCOLOR", (0, 0), (-1, 0), WHITE),
+        ("TOPPADDING", (0, 0), (-1, 0), 6),
+        ("BOTTOMPADDING", (0, 0), (-1, 0), 6),
         ("TEXTCOLOR", (0, 1), (0, -1), GRAY),
         ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
-        ("BACKGROUND", (0, 1), (0, -1), colors.HexColor("#FAFCFF")),
+        ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#E8EEF6")),
     ]
-    for index in range(1, len(data) - 1):
-        style.append(("LINEBELOW", (0, index), (-1, index), 0.4, colors.HexColor("#E8EEF6")))
+    for index in range(1, len(data)):
+        if index % 2 == 0:
+            style.append(("BACKGROUND", (0, index), (-1, index), colors.HexColor("#F7FAFD")))
     body.setStyle(TableStyle(style))
     # Start a new page only when the section head would be left alone.
-    return [CondPageBreak(96), body, Spacer(1, 10)]
+    return [CondPageBreak(96), body, Spacer(1, 12)]
 
 
 def _stats(scan, styles):
@@ -629,27 +631,115 @@ def host_scan_pdf(scan, job_id=None, title="DEIZZEN HOSTINTEL", owner=None,
     return buf.getvalue()
 
 
+def _band(title, styles, accent=NAVY):
+    """A clean full-width section band with a coloured accent bar."""
+    table = Table(
+        [[Paragraph(_rich(title), styles["band"])]],
+        colWidths=[CONTENT_W],
+    )
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), accent),
+        ("LINEBEFORE", (0, 0), (0, -1), 5, TEAL),
+        ("LEFTPADDING", (0, 0), (-1, -1), 10),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    return [CondPageBreak(80), table, Spacer(1, 7)]
+
+
+def _field_table(rows, styles):
+    """Two-column label/value table with wrapped text and zebra rows."""
+    if not rows:
+        return []
+    data = [[
+        Paragraph("FIELD", styles["table_head"]),
+        Paragraph("VALUE", styles["table_head"]),
+    ]]
+    for label, value in rows:
+        data.append([
+            Paragraph(_rich(str(label).upper()), styles["label"]),
+            Paragraph(_rich(value), styles["value"]),
+        ])
+    table = Table(data, colWidths=[CONTENT_W * 0.27, CONTENT_W * 0.73], repeatRows=1)
+    style = [
+        ("BACKGROUND", (0, 0), (-1, 0), LIGHT),
+        ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
+        ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#E8EEF6")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("TEXTCOLOR", (0, 1), (0, -1), GRAY),
+    ]
+    for index in range(1, len(data)):
+        if index % 2 == 0:
+            style.append(("BACKGROUND", (0, index), (-1, index), colors.HexColor("#F7FAFD")))
+    table.setStyle(TableStyle(style))
+    return [table, Spacer(1, 8)]
+
+
 def _text_story(text, styles):
-    """Render a composed plain-text report with its headings and emoji."""
+    """Arrange a plain report into professional PDF headings and tables."""
     from bot.ui import design
 
     story = []
+    fields = []
+    section_number = 0
+    accents = (NAVY, BLUE, TEAL)
+
+    def flush():
+        if fields:
+            story.extend(_field_table(list(fields), styles))
+            fields.clear()
+
     for raw in str(text or "").splitlines():
-        line = design.unstyle(raw).replace("**", "").rstrip()
-        if not line.strip():
-            story.append(Spacer(1, 4))
+        line = design.unstyle(raw).replace("**", "").strip()
+        if not line:
+            flush()
+            story.append(Spacer(1, 3))
             continue
-        letters = [char for char in line if char.isalpha()]
+        if set(line.replace(" ", "")) <= set("-=_"):
+            continue
+        if line.startswith("··") or line.startswith("..") or line.startswith("Note:"):
+            flush()
+            if line.startswith(("··", "..")):
+                note = line[2:].strip()
+            else:
+                note = line[5:].strip()
+            story.append(Paragraph(_rich(note), styles["note"]))
+            continue
+        if line.startswith("- ") or line.startswith("* "):
+            flush()
+            story.append(Paragraph("&bull; " + _rich(line[2:].strip()), styles["value"]))
+            continue
+        letters = [ch for ch in line if ch.isalpha()]
         is_heading = (
-            len(line) <= 78
+            len(line) <= 90
             and ":" not in line
             and len(letters) >= 3
-            and all(not char.islower() for char in letters)
+            and all(not ch.islower() for ch in letters)
         )
-        style = styles["section"] if is_heading else styles["value"]
-        story.append(Paragraph(_rich(line), style))
         if is_heading:
-            story.append(Spacer(1, 3))
+            flush()
+            heading = line
+            if "DEIZZEN HOSTINTEL" in heading and len(heading) <= 48:
+                # The running page header already carries the brand.
+                continue
+            section_number += 1
+            accent = accents[(section_number - 1) % len(accents)]
+            story.extend(_band(heading, styles, accent))
+            continue
+        if ":" in line:
+            label, value = line.split(":", 1)
+            label = label.strip()
+            if 0 < len(label) <= 48 and value.strip():
+                fields.append((label, value.strip()))
+                continue
+        flush()
+        story.append(Paragraph(_rich(line), styles["value"]))
+    flush()
     return story
 
 

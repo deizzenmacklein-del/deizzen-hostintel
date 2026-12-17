@@ -11,7 +11,7 @@ import zipfile
 from datetime import datetime, timezone
 from xml.sax.saxutils import escape
 
-from reports.branding import branding_rows
+from reports.branding import branding_rows, export_text
 from reports.csv_report import (
     DISCOVERY_HEADERS,
     HOST_REGISTRY_HEADERS,
@@ -41,7 +41,7 @@ def _clean(value):
         return ""
     if isinstance(value, bool):
         return "YES" if value else "NO"
-    text = str(value)
+    text = export_text(str(value))
     return _ILLEGAL_XML.sub("", text)
 
 
@@ -55,7 +55,7 @@ def _col_name(index):
 
 
 def _sheet_name(title, used):
-    base = re.sub(r"[\[\]:*?/\\]", " ", str(title or "Sheet")).strip() or "Sheet"
+    base = re.sub(r"[\[\]:*?/\\]", " ", export_text(title or "Sheet")).strip() or "Sheet"
     base = base[:31]
     candidate = base
     counter = 2

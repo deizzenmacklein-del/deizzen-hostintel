@@ -4,7 +4,7 @@ import logging
 from bot.scan_cache import load_scan
 from bot.user_identity import get_user_identity
 from bot.ui import design
-from reports.branding import append_branding
+from reports.branding import append_branding, export_text
 from reports.csv_report import (
     discovery_candidate_csv,
     discovery_csv,
@@ -120,7 +120,7 @@ async def build_scan_export(job_id, fmt, owner=None, cached=None):
             )
     else:
         doc = append_branding(
-            text, owner=owner, report_type=_report_title(kind),
+            export_text(text), owner=owner, report_type=_report_title(kind),
         ).encode("utf-8")
     return doc, "%s.%s" % (job_id, fmt), text
 
@@ -175,7 +175,7 @@ async def build_discovery_export(payload, fmt, owner=None, text=None,
         except TypeError:
             doc = discovery_pdf(payload, text)
     else:
-        doc = append_branding(text, owner=owner, report_type=report_type).encode("utf-8")
+        doc = append_branding(export_text(text), owner=owner, report_type=report_type).encode("utf-8")
     return doc, filename
 
 
@@ -209,6 +209,6 @@ async def build_image_export(scan, fmt, owner=None):
             )
     else:
         doc = append_branding(
-            text, owner=owner, report_type="Image Scanner Report",
+            export_text(text), owner=owner, report_type="Image Scanner Report",
         ).encode("utf-8")
     return doc, "%s.%s" % (scan_id, fmt)
