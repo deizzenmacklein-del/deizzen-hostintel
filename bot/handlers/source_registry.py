@@ -330,13 +330,13 @@ async def show_view(q, tg_id, view="all", page=1, context=None, query=None,
     kb.append([
         InlineKeyboardButton((_emoji_get('ui.newest_37cf7e', '🆕') + " Newest"), callback_data=_sort_cb("newest")),
         InlineKeyboardButton((_emoji_get('ui.oldest_462592', '🕰️') + " Oldest"), callback_data=_sort_cb("oldest")),
-        InlineKeyboardButton((_emoji_get('ui.name_da1257', '🔤') + " Name"), callback_data=_sort_cb("name")),
     ])
+    kb.append([InlineKeyboardButton((_emoji_get('ui.name_da1257', '🔤') + " Name"), callback_data=_sort_cb("name"))])
     kb.append([
         InlineKeyboardButton((_emoji_get('sources.search', '🔍') + " Search"), callback_data="admin:src:search"),
         InlineKeyboardButton((_emoji_get("navigation.refresh_small", "↻") + ' Refresh'), callback_data=_view_cb(page)),
-        InlineKeyboardButton((_emoji_get('ui.registry_27dae2', '🗄️') + " Registry"), callback_data="admin:src:home"),
     ])
+    kb.append([InlineKeyboardButton((_emoji_get('ui.registry_27dae2', '🗄️') + " Registry"), callback_data="admin:src:home")])
     kb.append(admin_export_row("sources", view, query=query))
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:sources", kb))
 

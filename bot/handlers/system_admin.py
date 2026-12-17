@@ -907,9 +907,12 @@ async def retry_delivery(q, context, tg_id, delivery_id):
         await delivery_history(q, tg_id, 1)
         return
     try:
+        retry_text = str(row.get("message_text") or "").strip()
+        if retry_text and (retry_text[0].isalnum() or retry_text[0] in "([{</"):
+            retry_text = "🔔 " + retry_text
         sent = await bot.send_message(
             chat_id=row["recipient_telegram_id"],
-            text=str(row.get("message_text") or "")[:4096],
+            text=retry_text[:4096],
         )
         await db.update("notification_deliveries", {
             "status": "DELIVERED", "attempts": attempts,
@@ -1053,11 +1056,13 @@ async def audit_logs(q, tg_id, filter_key="all", page=1, query=None, range_key="
             ((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅') + " ") if key == filter_key else "") + key.title(),
             callback_data=_audit_cb(key, 1, range_key),
         ))
-    kb.append(filter_buttons[:4])
-    kb.append(filter_buttons[4:])
+    for index in range(0, len(filter_buttons), 2):
+        kb.append(filter_buttons[index:index + 2])
     kb.append([
         InlineKeyboardButton(((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅') + " ") if range_key == "all" else "") + "All time", callback_data=_audit_cb(filter_key, 1, "all")),
         InlineKeyboardButton(((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅') + " ") if range_key == "7d" else "") + "7 days", callback_data=_audit_cb(filter_key, 1, "7d")),
+    ])
+    kb.append([
         InlineKeyboardButton(((_emoji_get('ui.glyph_white_heavy_check_mark_1cee94', '✅') + " ") if range_key == "30d" else "") + "30 days", callback_data=_audit_cb(filter_key, 1, "30d")),
     ])
     nav = []

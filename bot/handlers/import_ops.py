@@ -25,7 +25,7 @@ def _import_nav(parent="import:menu"):
             "import:menu", BACK_SUBMENU, include_back=True,
             section_callback="user:usermenu",
         ))
-    return InlineKeyboardMarkup([nav_row(parent, include_back=True)])
+    return InlineKeyboardMarkup(nav_rows(parent, BACK_SECTION, include_back=True))
 
 
 def import_menu_kb():
@@ -41,7 +41,7 @@ def import_menu_kb():
         [InlineKeyboardButton(
             (_emoji_get('ui.import_history_ce6ca5', '🗂️') + " Import History"), callback_data="import:history:1",
         )],
-        nav_row("user:usermenu", include_back=True),
+        *nav_rows("user:usermenu", BACK_SECTION, include_back=True),
     ])
 
 
@@ -451,7 +451,7 @@ async def _finish_import(update, context, tg_id, module_key, filename, raw):
                 ), callback_data="import:confirm",
             )],
             [InlineKeyboardButton(("%s Cancel" % _emoji_get("navigation.cancel", '❌')), callback_data="import:menu")],
-            nav_row("import:menu", include_back=True),
+            *nav_rows("import:menu", BACK_SECTION, include_back=True),
         ])
         await update.effective_message.reply_text(
             render(import_preview_text(preview)), parse_mode="HTML", reply_markup=markup,

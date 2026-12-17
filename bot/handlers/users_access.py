@@ -231,6 +231,8 @@ async def show_user_list(q, tg_id, status="PENDING", page=1, query=None,
     keyboard.append([
         InlineKeyboardButton((_emoji_get('status.pending', '🕒') + " Pending"), callback_data="admin:ua:pending"),
         InlineKeyboardButton((_emoji_get('admin.users_access', '👥') + " All Users"), callback_data="admin:ua:list:ALL:1"),
+    ])
+    keyboard.append([
         InlineKeyboardButton((_emoji_get('users.search', '🔍') + " Search"), callback_data="admin:ua:search"),
     ])
     keyboard.append(admin_export_row("users", status.lower(), query=query))
@@ -711,6 +713,8 @@ async def show_admins(q, tg_id):
             kb.append([
                 InlineKeyboardButton((_emoji_get('ui.backup_owner_494411', '👑') + " Backup Owner"), callback_data="admin:ua:admins:role:%s:backup_owner" % row["telegram_id"]),
                 InlineKeyboardButton((_emoji_get('user.account', '👤') + " Delegated"), callback_data="admin:ua:admins:role:%s:delegated" % row["telegram_id"]),
+            ])
+            kb.append([
                 InlineKeyboardButton((_emoji_get('ui.revoke_b9f854', '🛑') + " Revoke"), callback_data="admin:ua:admins:revoke:%s" % row["telegram_id"]),
             ])
             if active:

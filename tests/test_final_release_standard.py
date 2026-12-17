@@ -102,19 +102,25 @@ async def test_host_workbook_uses_horizontal_registry_and_metadata_last():
     row_one = headers[:len(HOST_REGISTRY_HEADERS)]
     assert tuple(row_one[:9]) == tuple(HOST_REGISTRY_BASE_HEADERS)
     assert row_one[0] == "🔢 No."
-    assert row_one[1] == "🌐 Host / Domain"
-    assert row_one[8] == "📅 Scan Date"
+    assert row_one[1] == "🌐 Host"
+    assert row_one[8] == "📅 Date"
+    assert len(row_one) == 9
     # Sequential record number is stored as text with leading zero.
     assert "001" in registry
     assert ">001<" in registry or '>001' in registry
     for expected in (
         "alpha.example", "192.0.2.1", "200 OK", "Nginx",
         "Ubuntu (inferred from header)", "Cloudflare",
-        "api.alpha.example", "17/12/2026", "301 Moved Permanently",
-        "HTTP 101 Switching Protocols", "Cloudflare", "Example Hosting",
-        "AS64500",
+        "api.alpha.example", "17/12/2026",
     ):
         assert expected in registry, expected
+    # Detailed technical evidence lives on the supplementary Host Details sheet.
+    details = archive.read("xl/worksheets/sheet3.xml").decode("utf-8")
+    for expected in (
+        "301 Moved Permanently", "HTTP 101 Switching Protocols",
+        "Example Hosting", "AS64500",
+    ):
+        assert expected in details, expected
     assert '<autoFilter ref="A1:' in registry
     assert 'state="frozen"' in registry
     assert "<cols>" in registry and 'customWidth="1"' in registry
@@ -174,7 +180,8 @@ def test_discovery_workbook_has_required_sheets_and_sequential_registry_rows():
     ):
         assert expected in overview, expected
     verified = archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
-    assert "🔢 No." in verified and "🌐 Host / Domain" in verified
+    assert "🔢 No." in verified and "🌐 Host" in verified
+    assert "✅ Status" in verified and "📌 Reason" in verified
     assert "www.example.com" in verified and "api.example.com" in verified
     assert ">001<" in verified and ">002<" in verified
     priority = archive.read("xl/worksheets/sheet3.xml").decode("utf-8")

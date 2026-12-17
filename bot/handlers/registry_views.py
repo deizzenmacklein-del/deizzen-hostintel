@@ -100,12 +100,12 @@ async def registry_list_page(q, page=1, per_page=PER_PAGE):
     for r in rows:
         lines.append("")
         lines.append(design.status_field(f"#{r['registry_number']} {r['host']}", r["status"]))
-        lines.append(f"IP: {r['resolved_ip']} · HTTP: {r['http_status']}")
+        lines.append(f"{_emoji_get('ui.ip_hosting_f83377', '🌍')} IP: {r['resolved_ip']} · {_emoji_get('ui.http_https_4f588b', '🌐')} HTTP: {r['http_status']}")
         if r.get("submitted_by") is not None:
             submitter = str(r.get("submitted_by"))
             if r.get("submitted_username"):
                 submitter += " (@" + str(r.get("submitted_username")).lstrip("@") + ")"
-            lines.append(f"Submitted by: {submitter}")
+            lines.append(f"{_emoji_get('user.account', '👤')} Submitted by: {submitter}")
         if r["server_tech"]:
             lines.append(design.note(r["server_tech"]))
     host_row = [

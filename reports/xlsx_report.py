@@ -22,6 +22,7 @@ from reports.csv_report import (
     discovery_category_items,
     discovery_inspection_table,
     discovery_table,
+    host_detail_rows,
     host_registry_row,
     host_registry_table,
     host_scan_tables,
@@ -428,6 +429,14 @@ def _redirect_detail_sheet(scan):
     )
 
 
+def _host_details_sheet(scan, job_id=None, scan_type=None):
+    """Supplementary detailed host information kept out of columns A-I."""
+    details = host_detail_rows(scan, job_id=job_id, scan_type=scan_type)
+    if not details:
+        return None
+    return ("🧾 Host Details", ["🏷️ Field", "🔤 Value"], details)
+
+
 def _subdomains_detail_sheet(scan):
     block = scan.get("subdomains")
     if not isinstance(block, dict):
@@ -435,19 +444,24 @@ def _subdomains_detail_sheet(scan):
     candidates = [item for item in block.get("candidates") or [] if isinstance(item, dict)]
     if not candidates:
         return None
+    parent = str(
+        scan.get("host") or scan.get("target") or scan.get("hostname")
+        or block.get("domain") or "-"
+    )
     rows = []
     for index, item in enumerate(candidates, start=1):
         addresses = item.get("addresses") or []
         rows.append((
             f"{index:03d}",
+            parent,
             item.get("host") or "-",
-            _status_mark(item.get("status") or "UNKNOWN"),
             ", ".join(str(value) for value in addresses) if addresses else "Not Resolved",
+            _status_mark(item.get("status") or "UNKNOWN"),
             item.get("error") or (item.get("priority_evidence") or {}).get("reason") or "None",
         ))
     return (
-        "🔎 Subdomain Discovery",
-        ["🔢 No.", "🌐 Host / Domain", "📊 Status", "📡 IP Address", "📌 Reason"],
+        "🔎 Subdomains",
+        ["🔢 No.", "🌐 Parent Host", "🔎 Subdomain", "📡 IP", "📊 Status", "📌 Reason"],
         rows,
     )
 
@@ -526,7 +540,9 @@ def host_scan_xlsx(scan, job_id=None, owner=None, scan_type="HOST_SCAN",
     sheets = [
         ("📊 Overview", ["🏷️ Field", "Value"], overview_rows),
         ("🌐 Main Host Registry", headers, registry_rows),
+        _host_details_sheet(scan, job_id=job_id, scan_type=scan_type),
     ]
+    sheets = [sheet for sheet in sheets if sheet is not None]
     for optional in (
         _dns_detail_sheet(scan),
         _tls_detail_sheet(scan),
@@ -543,12 +559,12 @@ def host_scan_xlsx(scan, job_id=None, owner=None, scan_type="HOST_SCAN",
             ("Export date and time", generated),
             ("Scan ID", job_id or scan.get("job_id") or "-"),
             ("Field definitions",
-             "Column A is the sequential record number (001, 002, ...). "
-             "Each row is one host. Column B is the hostname or domain; "
-             "C is the resolved IP address; D is the HTTP status; E is the "
-             "web server; F is the operating system indicator; G is the CDN "
-             "or proxy; H lists discovered subdomains; I is the scan date. "
-             "Columns J onward hold additional observed host intelligence."),
+             "The Main Host Registry uses concise columns A-I: "
+             "A No., B Host, C IP, D HTTP, E Server, F System, G CDN, "
+             "H Subdomains, I Date. Each row is one host and column A starts "
+             "at 001. Full names and subdomains are preserved. Additional "
+             "technical fields are on the Host Details and related detail "
+             "worksheets."),
             ("Source", "DEIZZEN HOSTINTEL Host Scanner"),
             ("Report", "Prepared by DEIZZEN"),
         ],
@@ -597,9 +613,10 @@ def discovery_workbook_sheets(payload, owner=None, generated_at=None):
             ("Export date and time", generated),
             ("Scan ID", payload.get("job_id") or "-"),
             ("Field definitions",
-             "Column A is the sequential record number (001, 002, ...). "
-             "Each row is one discovered host. Columns B-I hold the host "
-             "registry baseline and later columns hold full discovery evidence."),
+             "Host-category worksheets use the concise registry layout: "
+             "A No., B Host, C IP, D HTTP, E Server, F System, G CDN, "
+             "H Subdomains, I Date, J Status, K Reason. Each row is one "
+             "discovered host and column A starts at 001."),
             ("Source", "DEIZZEN HOSTINTEL Subdomain Discovery"),
             ("Report", "Prepared by DEIZZEN"),
         ],

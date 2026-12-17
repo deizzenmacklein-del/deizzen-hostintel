@@ -145,7 +145,7 @@ def test_dead_host_menu_offers_only_subdomain_discovery_and_user_menu():
     assert calls == [
         "scanview:SCAN-dead:full",
         "export:SCAN-dead:menu",
-        "user:discovery",
+        "scan_discover:SCAN-dead",
         "user:usermenu",
         "nav:back",
         "user:menu",

@@ -131,7 +131,7 @@ def test_dead_host_keeps_report_and_user_actions_only():
     calls = _callbacks(scan_result_menu("SCAN-dead", "HOST_SCAN", dead=True))
     assert "scanview:SCAN-dead:full" in calls
     assert "export:SCAN-dead:menu" in calls
-    assert "user:discovery" in calls
+    assert "scan_discover:SCAN-dead" in calls
     assert "user:usermenu" in calls
     assert "user:menu" in calls
     assert not any(section in value for value in calls for section in (":dns", ":ip", ":tech", ":http", ":tls"))

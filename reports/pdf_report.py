@@ -85,6 +85,8 @@ _EMOJI_FALLBACK = {
     "\u2757": "\u26a0",          # exclamation -> warning
     "\U0001f3c1": "\U0001f680",  # finish flag -> rocket
     "\u25c6": "\U0001f4cc",      # diamond -> pin
+    "\U0001f50e": "\U0001f50d",  # right magnifying glass -> left magnifying glass
+    "\U0001f50f": "\U0001f510",  # lock with pen -> closed lock
 }
 
 
@@ -230,6 +232,10 @@ def _styles():
                                      leading=12, textColor=NAVY),
         "stat_label": ParagraphStyle("stat_label", fontName="Helvetica-Bold", fontSize=6.6,
                                      leading=9, textColor=GRAY),
+        "table": ParagraphStyle("table", fontName="Helvetica", fontSize=7.4,
+                                leading=9.4, textColor=colors.HexColor("#1B2430")),
+        "table_head": ParagraphStyle("table_head", fontName="Helvetica-Bold", fontSize=7.2,
+                                     leading=9, textColor=NAVY),
     }
 
 
@@ -438,25 +444,110 @@ def _report_information(scan, styles, owner=None, scan_type=None,
         ("Telegram", TELEGRAM_USERNAME),
         ("WhatsApp", "%s (%s)" % (WHATSAPP, WHATSAPP_USERNAME)),
     ]
-    return _section("📄 REPORT INFORMATION", rows, TEAL, styles)
+    return _section("🧾 REPORT INFORMATION", rows, TEAL, styles)
+
+
+def _compact_registry_table(scan, styles, job_id=None):
+    """Compact, readable primary registry: one host row, eight concise columns."""
+    try:
+        from reports.csv_report import host_registry_row
+        row = host_registry_row(scan, 1, job_id=job_id)
+    except Exception:
+        return []
+    headers = ["No.", "Host", "IP", "HTTP", "Server", "System", "CDN", "Date"]
+    values = [row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[8]]
+    data = [[Paragraph(_rich(text), styles["table_head"]) for text in headers]]
+    data.append([
+        Paragraph(_rich(str(value)), styles["table"]) for value in values
+    ])
+    widths = [24, 110, 82, 54, 72, 62, 55, 64]
+    table = Table(data, colWidths=widths, repeatRows=1)
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), LIGHT),
+        ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#E8EEF6")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    return [table, Spacer(1, 10)]
+
+
+def _executive_summary(scan, styles, job_id=None):
+    scan = scan or {}
+    target = scan.get("host") or scan.get("target") or "-"
+    rows = [
+        ("Target", target),
+        ("Scan reference", job_id or scan.get("job_id") or "-"),
+        ("Scan status", scan.get("status") or "Not Recorded"),
+        ("Scan time", scan.get("timestamp") or scan.get("started_at") or "-"),
+    ]
+    story = _section("📊 EXECUTIVE SUMMARY", rows, TEAL, styles)
+    story.extend(_stats(scan, styles))
+    story.extend(_compact_registry_table(scan, styles, job_id=job_id))
+    return story
+
+
+def _final_classification(scan, styles):
+    """Final shared classification and conclusion at the end of findings."""
+    http = scan.get("http") or {}
+    try:
+        from bot.handlers.scan_nav import host_classification
+        classification = host_classification(scan)
+    except Exception:
+        classification = scan.get("classification") or scan.get("status") or "INCONCLUSIVE"
+    result = scan.get("status") or scan.get("result") or classification
+    https = http.get("https_status")
+    http_code = http.get("http_status")
+    evidence = []
+    if https is not None:
+        evidence.append(f"HTTPS {https}")
+    if http_code is not None:
+        evidence.append(f"HTTP {http_code}")
+    conclusion = (
+        "The host is reachable and classified from observed scan evidence."
+        if classification and "WORKING" in str(classification).upper()
+        else "The classification follows the recorded HTTP, DNS and scanner evidence."
+    )
+    rows = [
+        ("Classification", classification),
+        ("Scan result", result),
+        ("Observed HTTP evidence", ", ".join(evidence) or "Not tested"),
+        ("Conclusion", conclusion),
+    ]
+    return _section("📊 FINAL CLASSIFICATION & CONCLUSION", rows, GREEN, styles)
 
 
 def _story(scan, styles, owner=None, scan_type=None, reference=None):
     """Build the PDF from the same sections as the Telegram Full Report.
 
-    The PDF never re-implements report wording: it renders the shared field
-    values, so a section cannot drift between the bot and the export.
+    Findings come first; Report Information is always at the end.
     """
     from bot.ui.host_report import section_definitions
 
     scan = scan or {}
     story = []
-    story.extend(_report_information(
-        scan, styles, owner=owner, scan_type=scan_type, reference=reference,
-    ))
-    story.extend(_stats(scan, styles))
-    sections = [item for item in section_definitions(scan, full=True) if item["available"]]
-    for index, section in enumerate(sections, start=1):
+    sections = {
+        item["key"]: item for item in section_definitions(scan, full=True)
+        if item["available"]
+    }
+    # Required report order: executive summary, host identity, IP/DNS,
+    # HTTP/HTTPS, redirect, hosting, TLS/WebSocket, security, subdomain
+    # discovery, diagnostics, final classification, report information.
+    ordered_keys = [
+        "summary", "dns", "http", "redirect", "ip", "tech", "cdn",
+        "tls", "ports", "security", "related", "dnssec", "perf",
+        "response", "hotspot",
+    ]
+    story.extend(_executive_summary(scan, styles, job_id=reference))
+    section_number = 0
+    for key in ordered_keys:
+        section = sections.get(key)
+        if not section:
+            continue
+        section_number += 1
         rows = []
         for kind, label, value in section.get("rows") or []:
             if kind == "field" and value not in (None, "", [], {}):
@@ -466,9 +557,9 @@ def _story(scan, styles, owner=None, scan_type=None, reference=None):
             elif kind == "note" and value not in (None, "", [], {}):
                 rows.append(("Note", value))
         story.extend(_section(
-            f"{section['emoji']} {index}. {section['title']}",
+            f"{section['emoji']} {section_number}. {section['title']}",
             rows,
-            BLUE if index % 2 else TEAL,
+            BLUE if section_number % 2 else TEAL,
             styles,
         ))
     errors = [
@@ -482,6 +573,10 @@ def _story(scan, styles, owner=None, scan_type=None, reference=None):
             [(f"Note {i + 1}", error[:220]) for i, error in enumerate(errors[:5])],
             AMBER, styles,
         ))
+    story.extend(_final_classification(scan, styles))
+    story.extend(_report_information(
+        scan, styles, owner=owner, scan_type=scan_type, reference=reference,
+    ))
     story.append(Spacer(1, 4))
     story.append(Paragraph(_rich("👑 Project Owner: Deizzen"), styles["note"]))
     story.append(Paragraph(_rich("🛠️ Developed by: Team Deizzen"), styles["note"]))
@@ -596,11 +691,29 @@ def text_report_pdf(title, text, target="-", reference=None, owner=None,
         PageTemplate(id="later", frames=[later_frame], onPage=_header),
     ])
     story = [NextPageTemplate("later")]
+    # Remove any pre-rendered footer lines so the report information and the
+    # single final branding footer stay at the end of the PDF.
+    kept = []
+    raw_lines = str(text or "").splitlines()
+    while raw_lines:
+        tail = raw_lines[-1].strip()
+        upper = tail.upper()
+        if (
+            not tail
+            or not any(ch.isalnum() for ch in tail)
+            or "POWERED BY DEIZZEN" in upper
+            or "PROJECT OWNER" in upper
+            or "DEVELOPED BY" in upper
+        ):
+            raw_lines.pop()
+            continue
+        break
+    kept = raw_lines
+    story.extend(_text_story("\n".join(kept), styles))
     story.extend(_report_information(
         {"job_id": reference}, styles, owner=owner,
         scan_type=scan_type or title, reference=reference,
     ))
-    story.extend(_text_story(text, styles))
     story.append(Spacer(1, 8))
     story.append(Paragraph(_rich("👑 Project Owner: Deizzen"), styles["note"]))
     story.append(Paragraph(_rich("🛠️ Developed by: Team Deizzen"), styles["note"]))

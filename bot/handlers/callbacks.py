@@ -123,6 +123,8 @@ def _is_nav_recordable(data):
         return data in ("scan:auto", "scan:custom", "scan:bulk")
     if data.startswith("notif:"):
         return True
+    if data.startswith("daily:"):
+        return False
     return False
 
 
@@ -390,7 +392,18 @@ async def send_export(q, tg_id, job_id, fmt):
         )
         return
     doc, filename, _text = built
-    await q.message.reply_document(document=doc, filename=filename)
+    from bot.ui.delivery import send_document_with_controls
+    await send_document_with_controls(
+        q.message, doc, filename,
+        controls=back_to_user_menu(),
+        info_text="\n".join([
+            design.category("📥", "Report Download"),
+            design.field("Reference", job_id),
+            design.field("Format", fmt.upper()),
+            design.field("File", filename),
+            design.note("The report document follows this notification with report controls attached."),
+        ]),
+    )
 
 
 async def show_scan_state(q, tg_id, job_id):
@@ -796,6 +809,23 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if data.startswith("daily:"):
+        if not await user_actions_allowed(tg_id):
+            await page_message(
+                q, "Emergency Lockdown",
+                [design.warning("User actions are paused during lockdown.")],
+                markup=back_to_user_menu(),
+                emoji=design.GLYPH["security"],
+            )
+            return
+        allowed, reason = await check_scan_access(tg_id)
+        if not allowed:
+            await _deny(q, "Access Denied", f"Access not allowed: {reason}")
+            return
+        from bot.handlers.daily_ops import handle_daily_callback
+        await handle_daily_callback(q, context, tg_id, data)
+        return
+
     if data.startswith("dscan:"):
         if not await user_actions_allowed(tg_id):
             await page_message(
@@ -954,6 +984,103 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await replace_screen(q, render("\n".join(lines)), markup=scan_input_kb())
     elif data.startswith("scan_cancel:"):
         await handle_scan_cancel(q, tg_id, data)
+    elif data.startswith("scan_discover:"):
+        # Host Scanner -> Subdomain Discovery using the scanned host/domain.
+        if not await user_actions_allowed(tg_id):
+            await page_message(
+                q, "Emergency Lockdown",
+                [design.warning("User actions are paused during lockdown.")],
+                markup=back_to_user_menu(),
+                emoji=design.GLYPH["security"],
+            )
+            return
+        allowed, reason = await check_scan_access(tg_id)
+        if not allowed:
+            await _deny(q, "Access Denied", f"Access not allowed: {reason}")
+            return
+        job_id = data.split(":", 1)[1] if ":" in data else ""
+        if not _valid_job_id(job_id):
+            await _deny(q, "Invalid Request", "The scan reference is invalid.")
+            return
+        cached = get_scan(job_id) or await load_scan(job_id)
+        if not cached or not isinstance(cached.get("result"), dict):
+            await show_scan_state(q, tg_id, job_id)
+            return
+        owner = cached.get("user_id")
+        if owner is None:
+            if not await is_admin(tg_id):
+                await page_message(
+                    q, "Unauthorized",
+                    [design.warning("This scan belongs to another user.")],
+                    markup=back_to_user_menu(), emoji=design.GLYPH["denied"],
+                )
+                return
+        elif owner != tg_id and not await is_admin(tg_id):
+            await page_message(
+                q, "Unauthorized",
+                [design.warning("This scan belongs to another user.")],
+                markup=back_to_user_menu(), emoji=design.GLYPH["denied"],
+            )
+            return
+        scan = cached["result"]
+        if scan.get("image_origin"):
+            await page_message(
+                q, "Image Scanner Report",
+                [design.warning(
+                    "Use Discover Subdomains from the Image Scanner report."
+                )],
+                markup=scan_result_menu(job_id, "HOST_SCAN", image=scan.get("image_origin")),
+                emoji=_emoji_get('ui.glyph_frame_with_picture_91a642', '🖼️'),
+            )
+            return
+        target = str(scan.get("target") or scan.get("host") or "").strip()
+        if not target:
+            await page_message(
+                q, "Discovery Unavailable",
+                [design.warning("This scan has no stored host or domain.")],
+                markup=back_to_user_menu(), emoji=design.GLYPH["warning"],
+            )
+            return
+        discovery_target = target
+        try:
+            from urllib.parse import urlparse
+            raw_host = target.split("://", 1)[1].split("/", 1)[0] if "://" in target else target
+            raw_host = raw_host.split("@")[-1].split(":", 1)[0]
+            from discovery.subdomain_discovery.subdomain_discovery import (
+                normalise_host, registrable_domain,
+            )
+            cleaned = normalise_host(raw_host)
+            root = registrable_domain(cleaned) if cleaned else ""
+            discovery_target = root or cleaned or target
+        except Exception:
+            discovery_target = target
+        await clear_keyboard(q)
+        await q.message.reply_text(
+            render("\n".join([
+                design.category(design.GLYPH["discovery"], "Starting Subdomain Discovery"), "",
+                design.field("Target", discovery_target),
+                design.field("Host scan", job_id),
+                design.note("Discovery uses the scanned domain and keeps a link back to this report."),
+            ])),
+            parse_mode="HTML",
+        )
+        from bot.handlers.discover_ops import run_discovery
+        from bot.handlers.scan_ref import new_scan_ref
+        discovery_job_id = new_scan_ref()
+        if context is not None and getattr(context, "user_data", None) is not None:
+            context.user_data["discovery_origin:%s" % discovery_job_id] = {
+                "origin": "host_scan",
+                "host_scan_id": job_id,
+                "back_callback": f"scanview:{job_id}:menu",
+            }
+        fake_update = type("DiscoveryHandoffUpdate", (), {
+            "effective_user": q.from_user,
+            "effective_message": q.message,
+            "message": q.message,
+        })()
+        await run_discovery(
+            fake_update, context, discovery_target, job_id=discovery_job_id,
+        )
     elif data.startswith("scanview:"):
         # Independent authorization: hidden buttons and prior navigation are not trusted.
         if not await user_actions_allowed(tg_id):
@@ -1021,6 +1148,18 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # An Image Scanner host report keeps its own navigation context even
         # when an older cache entry has no scan-kind metadata.
         image_origin = None if discovery else (scan.get("image_origin") or None)
+        if image_origin and section not in ("menu", "full"):
+            # An Image Scanner report never opens a Host Scanner technical
+            # section or its Rescan action.  Keep the Image-only report menu.
+            await page_message(
+                q, "Image Scanner Report",
+                [design.warning(
+                    "That Host Scanner section is not available from an Image Scanner report."
+                )],
+                markup=scan_result_menu(job_id, "HOST_SCAN", image=image_origin),
+                emoji=_emoji_get('ui.glyph_frame_with_picture_91a642', '🖼️'),
+            )
+            return
         kind = cached.get("kind") or scan.get("kind") or "HOST_SCAN"
         dead_host = (
             kind == "HOST_SCAN" and not discovery
@@ -1034,7 +1173,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 [design.warning(DEAD_HOST_MESSAGE)],
                 markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton(
-                        (_emoji_get('ui.subdomain_discovery_d83260', '🔎') + " Subdomain Discovery"), callback_data="user:discovery",
+                        (_emoji_get('ui.subdomain_discovery_d83260', '🔎') + " Subdomain Discovery"), callback_data=f"scan_discover:{job_id}",
                     )],
                     back_row(),
                     nav_row("user:usermenu", include_back=False),
@@ -1833,8 +1972,8 @@ async def show_help(q):
         [
             InlineKeyboardButton(BACK, callback_data="nav:back"),
             InlineKeyboardButton(BACK_SECTION, callback_data="user:usermenu"),
-            InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu"),
         ],
+        [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
     ])
     await replace_screen(q, render("\n".join(lines)), markup=markup)
 
@@ -1949,12 +2088,12 @@ async def admin_registry_page(q, page=1):
     for r in rows:
         lines.append("")
         lines.append(f"#{r['registry_number']} · {r['host']}")
-        lines.append(f"IP: {r['resolved_ip']} · HTTP: {r['http_status']}")
+        lines.append(f"{_emoji_get('ui.ip_hosting_f83377', '🌍')} IP: {r['resolved_ip']} · {_emoji_get('ui.http_https_4f588b', '🌐')} HTTP: {r['http_status']}")
         if r.get("submitted_by") is not None:
             submitter = str(r.get("submitted_by"))
             if r.get("submitted_username"):
                 submitter += " (@" + str(r.get("submitted_username")).lstrip("@") + ")"
-            lines.append(f"Submitted by: {submitter}")
+            lines.append(f"{_emoji_get('user.account', '👤')} Submitted by: {submitter}")
         if r["server_tech"]:
             lines.append(design.note(r["server_tech"]))
     # pagination buttons
@@ -2043,9 +2182,10 @@ async def admin_audit(q):
         return
     lines = []
     for r in rows:
-        lines.append(
-            f"{str(r['timestamp'])[:16]} · {r['actor_telegram_id']} · {r['action']} {r['target_id'] or ''}"
-        )
+        lines.append(design.bullet(
+            f"{_emoji_get('ui.glyph_card_index_dividers_e82c39', '🗂️')} {str(r['timestamp'])[:16]} · "
+            f"{r['actor_telegram_id']} · {r['action']} {r['target_id'] or ''}"
+        ))
     await say(q, admin_page("Audit Logs", lines), markup=back_to_admin_menu())
 
 
@@ -2060,10 +2200,16 @@ async def admin_backup(q):
 async def admin_settings(q):
     from config.settings import Config
     s = Config.to_dict_safe()
-    lines = ["System settings (safe):"]
+    lines = [
+        design.admin_signature("System Settings")[0], design.ADMIN_RULE,
+        design.display("SYSTEM SETTINGS"), "",
+        design.note("Safe configuration values. Secret values are not shown."), "",
+    ]
     for k, v in s.items():
-        lines.append(f"{k}={v}")
-    await q.message.reply_text("\n".join(lines), reply_markup=back_to_admin_menu())
+        lines.append(design.field(str(k), v))
+    await replace_screen(
+        q, render("\n".join(lines)), markup=back_to_admin_menu(),
+    )
 
 
 async def admin_providers(q):

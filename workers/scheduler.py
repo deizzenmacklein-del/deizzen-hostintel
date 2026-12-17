@@ -723,32 +723,23 @@ class Scheduler:
                 await asyncio.sleep(30)
 
     async def generate_daily_summary(self):
-        db = await get_db()
-        users = await db.fetchone("SELECT COUNT(*) c FROM users")
-        approved = await db.fetchone("SELECT COUNT(*) c FROM users WHERE state='APPROVED'")
-        hosts = await db.fetchone("SELECT COUNT(*) c FROM registry_entries")
-        scans = await db.fetchone("SELECT COUNT(*) c FROM scan_jobs WHERE created_at >= datetime('now','-1 day')")
-        outages = await db.fetchall("SELECT * FROM alerts WHERE alert_type='OUTAGE' AND created_at >= datetime('now','-1 day')")
-        recoveries = await db.fetchall("SELECT * FROM alerts WHERE alert_type='RECOVERY' AND created_at >= datetime('now','-1 day')")
-        discoveries = await db.fetchone("SELECT COUNT(*) c FROM discovered_hosts WHERE discovered_at >= datetime('now','-1 day')")
-        tech_changes = await db.fetchall("SELECT * FROM registry_history WHERE changed_at >= datetime('now','-1 day')")
-        lines = [
-            "DEIZZEN HOSTINTEL DAILY SUMMARY",
-            f"Generated: {now_iso()}",
-            "",
-            f"Total users: {users['c'] if users else 0}",
-            f"Approved users: {approved['c'] if approved else 0}",
-            f"Registry hosts: {hosts['c'] if hosts else 0}",
-            f"Scans (24h): {scans['c'] if scans else 0}",
-            f"Outages (24h): {len(outages)}",
-            f"Recoveries (24h): {len(recoveries)}",
-            f"Discovered hosts (24h): {discoveries['c'] if discoveries else 0}",
-            f"Registry changes (24h): {len(tech_changes)}",
-        ]
-        text = "\n".join(lines)
-        await self._notify_owner(text)
+        """Queue the 9:00 AM daily report as a Telegram notification.
+
+        Delivery goes through the notification outbox so retries keep one
+        report, and the report controls attach to the daily report message.
+        The dashboard message is never edited by this path.
+        """
+        from reports.daily_report import deliver_daily_report
+        delivered = await deliver_daily_report(Config.PRIMARY_OWNER_ID)
         from security.audit import log_audit
-        await log_audit(Config.PRIMARY_OWNER_ID, "daily_summary_sent", "system", "summary", None)
+        await log_audit(
+            Config.PRIMARY_OWNER_ID, "daily_summary_sent", "system",
+            delivered.get("report_id"),
+            "notification=%s report=%s" % (
+                delivered.get("notification_id"), delivered.get("report_id"),
+            ),
+        )
+        return delivered.get("report_id")
 
     async def _notify_owner(self, text):
         if not self.bot:
