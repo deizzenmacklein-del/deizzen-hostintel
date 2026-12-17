@@ -298,6 +298,35 @@ def _report_id(owner_id, report_date):
     return "DAILY-%s-%s" % (str(report_date).replace("-", ""), owner_id)
 
 
+def _preview_id(owner_id, report_date):
+    return "DAILY-PREVIEW-%s-%s" % (
+        str(report_date).replace("-", ""), owner_id,
+    )
+
+
+async def build_daily_preview(owner_id, now=None):
+    """Build the current daily report in memory for an owner-only preview.
+
+    This does not save a daily report row, add a notification, or queue an
+    outbox message.  The scheduled 9:00 AM report therefore remains unchanged.
+    """
+    stats = await collect_daily_stats(now)
+    report_id = _preview_id(owner_id, stats["report_date"])
+    return {
+        "report_id": report_id,
+        "owner_telegram_id": int(owner_id),
+        "report_date": stats["report_date"],
+        "period_start": stats["period_start"],
+        "period_end": stats["period_end"],
+        "text": build_daily_report(
+            stats, report_id=report_id,
+            delivery_status="Owner-only preview; no scheduled notification sent",
+        ),
+        "stats_json": json.dumps(stats),
+        "created_at": now_iso(),
+    }
+
+
 async def get_or_create_daily_report(owner_id, now=None):
     """Return one persisted daily report for this owner and date."""
     stats = await collect_daily_stats(now)

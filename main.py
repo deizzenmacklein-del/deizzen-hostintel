@@ -95,6 +95,7 @@ def main():
     from bot.handlers.callbacks import callback_router
     from bot.handlers import cb_compat  # noqa: F401
     from bot.handlers.notifications import notifications_command, notifications_callback
+    from bot.handlers.daily_ops import previewdaily_command
     from bot.handlers.registry_views import registry_router
     from bot.handlers.requests import request_conversation
     from bot.handlers.admin_messages import admin_message_conversation
@@ -126,6 +127,7 @@ def main():
     app.add_handler(CommandHandler("import", import_command))
     app.add_handler(CommandHandler("history", history_command))
     app.add_handler(CommandHandler("notifications", notifications_command))
+    app.add_handler(CommandHandler("previewdaily", previewdaily_command))
     app.add_handler(CommandHandler("account", account_command))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("engines", engines_command))

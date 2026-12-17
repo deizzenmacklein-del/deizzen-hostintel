@@ -68,6 +68,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ("Subdomain discovery", "/discover <domain>"),
         ("Scan history", "/history"),
         ("Account", "/account"),
+        ("Daily report preview", "/previewdaily (owner)"),
         ("Investigation engines", "/engines (admin)"),
         ("HTTP benchmark", "/benchmark <target> [requests] (admin)"),
     ):

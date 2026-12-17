@@ -513,3 +513,161 @@ async def test_scheduled_daily_report_attaches_controls_to_document():
     again = await process_due_scheduled_reports(bot=bot, now=now)
     assert again == []
     assert len(bot.documents) == 1
+
+
+class _CommandMessage:
+    def __init__(self, chat_id):
+        self.chat = SimpleNamespace(id=chat_id)
+        self.chat_id = chat_id
+        self.replies = []
+
+    async def reply_text(self, text, reply_markup=None, **kwargs):
+        self.replies.append((text, reply_markup))
+        return _Message(chat_id=self.chat_id)
+
+
+class _CommandUpdate:
+    def __init__(self, uid=1001, chat_id=None):
+        chat_id = uid if chat_id is None else chat_id
+        self.effective_user = SimpleNamespace(id=uid, username="owner")
+        self.effective_chat = SimpleNamespace(
+            id=chat_id, type="private" if chat_id == uid else "group",
+        )
+        self.message = _CommandMessage(chat_id)
+
+
+@pytest.mark.asyncio
+async def test_owner_previewdaily_sends_current_report_and_buttons_without_side_effects():
+    from bot.handlers.daily_ops import previewdaily_command
+    from config.settings import Config
+    from reports.daily_report import deliver_daily_report
+
+    db = await get_db()
+    schedule_before = Config.DAILY_SUMMARY_TIME
+    update = _CommandUpdate(uid=1001)
+    await previewdaily_command(update, _Context())
+
+    assert len(update.message.replies) == 1
+    text, markup = update.message.replies[0]
+    visible = _plain(text)
+    assert "⚡ DEIZZEN HOSTINTEL" in visible
+    assert "📊 𝗗𝗔𝗜𝗟𝗬 𝗥𝗘𝗣𝗢𝗥𝗧" in text
+    assert "OWNER-ONLY PREVIEW" in visible.upper()
+    assert "DAILY-PREVIEW-" in visible
+    for line in visible.splitlines():
+        if line.strip():
+            assert _has_leading_emoji(line), line
+
+    labels = [button.text for button in _buttons(markup)]
+    assert labels == [
+        "📊 View Full Summary", "📥 Download Report",
+        "🔔 Open Notifications", "🏠 Return to Dashboard",
+    ]
+    callbacks = [button.callback_data for button in _buttons(markup)]
+    assert callbacks[0].startswith("daily:view:DAILY-PREVIEW-")
+    assert callbacks[1].startswith("daily:download:DAILY-PREVIEW-")
+    assert callbacks[2:] == ["notif:MENU", "user:menu"]
+
+    for table in ("daily_reports", "notification_outbox", "notifications"):
+        row = await db.fetchone("SELECT COUNT(*) c FROM %s" % table)
+        assert int(row["c"]) == 0, table
+    assert Config.DAILY_SUMMARY_TIME == schedule_before
+
+    # The next 9:00 AM delivery still creates its own real report and outbox row.
+    delivered = await deliver_daily_report(1001)
+    assert delivered["report_id"].startswith("DAILY-")
+    assert "PREVIEW" not in delivered["report_id"]
+    rows = await db.fetchall("SELECT report_id FROM daily_reports")
+    assert [row["report_id"] for row in rows] == [delivered["report_id"]]
+    outbox = await db.fetchall("SELECT notification_id FROM notification_outbox")
+    assert len(outbox) == 1
+
+
+@pytest.mark.asyncio
+async def test_previewdaily_rejects_non_owner_and_group_chat():
+    from bot.handlers.daily_ops import previewdaily_command
+
+    db = await get_db()
+    for uid, chat_id in ((2002, 2002), (1001, -100555)):
+        update = _CommandUpdate(uid=uid, chat_id=chat_id)
+        await previewdaily_command(update, _Context())
+        assert len(update.message.replies) == 1
+        text, markup = update.message.replies[0]
+        assert markup is None
+        visible = _plain(text).upper()
+        assert "DAILY-PREVIEW-" not in visible
+        assert "DAILY REPORT" not in visible
+        if uid != 1001:
+            assert "OWNER ONLY" in visible
+        else:
+            assert "PRIVATE CHAT REQUIRED" in visible
+    for table in ("daily_reports", "notification_outbox", "notifications"):
+        row = await db.fetchone("SELECT COUNT(*) c FROM %s" % table)
+        assert int(row["c"]) == 0, table
+
+
+@pytest.mark.asyncio
+async def test_preview_buttons_work_without_saving_report_and_reject_other_users():
+    from bot.handlers.callbacks import callback_router
+    from bot.handlers.daily_ops import handle_daily_callback
+    from reports.daily_report import build_daily_preview
+
+    db = await get_db()
+    preview = await build_daily_preview(1001)
+    report_id = preview["report_id"]
+
+    message = _Message(message_id=9500, chat_id=1001)
+    await callback_router(
+        _Update("daily:view:%s" % report_id, uid=1001, message=message),
+        _Context(),
+    )
+    outputs = message.edits + message.replies
+    assert outputs
+    text, markup = outputs[-1]
+    assert "OWNER-ONLY PREVIEW" in _plain(text).upper()
+    assert [b.callback_data for b in _buttons(markup)][:2] == [
+        "daily:view:%s" % report_id,
+        "daily:download:%s" % report_id,
+    ]
+
+    download_message = _Message(message_id=9501, chat_id=1001)
+    await callback_router(
+        _Update("daily:download:%s" % report_id, uid=1001,
+                message=download_message),
+        _Context(),
+    )
+    assert len(download_message.documents) == 1
+    doc = download_message.documents[0]
+    assert doc["filename"] == "daily-report-%s.txt" % preview["report_date"]
+    body = doc["document"].decode("utf-8")
+    assert "DAILY-PREVIEW-" in body
+    assert "OWNER-ONLY PREVIEW" in body.upper()
+    assert [b.callback_data for b in _buttons(doc["reply_markup"])][:1] == [
+        "daily:view:%s" % report_id,
+    ]
+
+    denied_query = _Query(
+        "daily:view:%s" % report_id, uid=2002,
+        message=_Message(message_id=9502, chat_id=2002),
+    )
+    await handle_daily_callback(
+        denied_query, _Context(), 2002, "daily:view:%s" % report_id,
+    )
+    denied_outputs = denied_query.message.edits + denied_query.message.replies
+    assert denied_outputs
+    assert "OWNER-ONLY PREVIEW" not in _plain(denied_outputs[-1][0]).upper()
+
+    row = await db.fetchone("SELECT COUNT(*) c FROM daily_reports")
+    assert int(row["c"]) == 0
+
+
+def test_previewdaily_is_registered_and_listed_as_owner_command():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    main_source = (root / "main.py").read_text(encoding="utf-8")
+    assert 'CommandHandler("previewdaily", previewdaily_command)' in main_source
+    help_source = (root / "bot" / "handlers" / "basic_ops.py").read_text(
+        encoding="utf-8",
+    )
+    assert '"/previewdaily (owner)"' in help_source
