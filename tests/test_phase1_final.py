@@ -531,8 +531,8 @@ def test_excel_workbooks_are_valid_and_branding_is_separate_from_data():
         assert "DEIZZEN HOSTINTEL" not in data_sheet
         if name == "host":
             registry_sheet = archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
-            assert "No." in registry_sheet
-            assert "Main Host Registry" in workbook
+            assert "No." in registry_sheet and "Hostname" in registry_sheet
+            assert "Host Inventory" in workbook and "Scan Summary" in workbook
             assert "<autoFilter " in registry_sheet and 'state="frozen"' in registry_sheet
 
 

@@ -11,20 +11,26 @@ import zipfile
 from datetime import datetime, timezone
 from xml.sax.saxutils import escape
 
-from reports.branding import branding_rows, export_text
+from reports.branding import branding_rows, export_text, neutralize_formula
+from reports.inventory_counts import count_inventory_records
+from discovery.verification import (
+    candidate_is_confirmed_nxdomain,
+    is_confirmed_nxdomain,
+    is_interrupted_scan_status,
+)
 from reports.csv_report import (
     DISCOVERY_HEADERS,
     HOST_REGISTRY_HEADERS,
+    _first,
     _friendly_time,
+    _scan_addresses,
     _status_mark,
     _status_text,
+    _text,
     discovery_candidate_table,
     discovery_category_items,
     discovery_inspection_table,
     discovery_table,
-    host_detail_rows,
-    host_registry_row,
-    host_registry_table,
     host_scan_tables,
     image_scan_tables,
 )
@@ -34,6 +40,43 @@ _ILLEGAL_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
+
+
+class ExcelDateTime:
+    """A real Excel date/time value with a readable UTC display format."""
+
+    def __init__(self, value, text, serial):
+        self.value = value
+        self.text = text
+        self.serial = serial
+
+    def __str__(self):
+        return self.text
+
+
+def _parse_datetime(value):
+    text = str(value or "").strip()
+    if not text or text == "-":
+        return None
+    raw = text[:-1] + "+00:00" if text.endswith("Z") else text
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _date_cell(value):
+    """Return an Excel date cell for ISO timestamps, or readable text."""
+    parsed = _parse_datetime(value)
+    display = _friendly_time(value) or (str(value).strip() if value else "Not Recorded")
+    if parsed is None:
+        return display
+    epoch = datetime(1899, 12, 30, tzinfo=timezone.utc)
+    serial = (parsed - epoch).total_seconds() / 86400.0
+    return ExcelDateTime(parsed.isoformat(), display, serial)
 
 
 def _clean(value):
@@ -69,6 +112,9 @@ def _sheet_name(title, used):
 
 def _cell_xml(ref, value, style=0):
     raw = value
+    if isinstance(raw, ExcelDateTime):
+        serial = ("%.10f" % raw.serial).rstrip("0").rstrip(".")
+        return '<c r="%s" s="4"><v>%s</v></c>' % (ref, serial)
     value = _clean(value)
     if value == "":
         return '<c r="%s" s="%d"/>' % (ref, style)
@@ -86,6 +132,7 @@ def _cell_xml(ref, value, style=0):
             return '<c r="%s" s="%d"><v>%s</v></c>' % (ref, style, text)
     except Exception:
         pass
+    text = neutralize_formula(text)
     return '<c r="%s" s="%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>' % (
         ref, style, escape(text),
     )
@@ -122,6 +169,9 @@ def _worksheet_xml(rows, bold_rows=(), header_row=False):
             style = 2
         elif row_index in bold_rows:
             style = 1
+        elif header_row and row_index >= 2 and row_index % 2 == 0:
+            # Alternating row shading for readable data tables.
+            style = 3
         else:
             style = 0
         cells = []
@@ -252,22 +302,30 @@ def build_workbook(sheets, owner=None, report_type=None, generated_at=None,
     styles = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<numFmts count="1">'
+        '<numFmt numFmtId="164" formatCode="dd/mm/yyyy hh:mm &quot;UTC&quot;"/>'
+        "</numFmts>"
         '<fonts count="2">'
         '<font><sz val="11"/><name val="Calibri"/></font>'
         '<font><b/><sz val="11"/><name val="Calibri"/></font>'
         "</fonts>"
-        '<fills count="3"><fill><patternFill patternType="none"/></fill>'
+        '<fills count="4"><fill><patternFill patternType="none"/></fill>'
         '<fill><patternFill patternType="gray125"/></fill>'
-        '<fill><patternFill patternType="solid"><fgColor rgb="FFDDEBF7"/></patternFill></fill></fills>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFDDEBF7"/></patternFill></fill>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FFF2F7FC"/></patternFill></fill></fills>'
         '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
         '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-        '<cellXfs count="3">'
+        '<cellXfs count="5">'
         '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1">'
         '<alignment vertical="top" wrapText="1"/></xf>'
         '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1">'
         '<alignment vertical="top" wrapText="1"/></xf>'
         '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1">'
         '<alignment vertical="top" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="0" fillId="3" borderId="0" xfId="0" applyFill="1" applyAlignment="1">'
+        '<alignment vertical="top" wrapText="1"/></xf>'
+        '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1">'
+        '<alignment vertical="top"/></xf>'
         "</cellXfs>"
         '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
         "</styleSheet>"
@@ -436,150 +494,529 @@ def _redirect_detail_sheet(scan):
     )
 
 
-def _host_details_sheet(scan, job_id=None, scan_type=None):
-    """Supplementary detailed host information kept out of columns A-I."""
-    details = host_detail_rows(scan, job_id=job_id, scan_type=scan_type)
-    if not details:
-        return None
-    return ("🧾 Host Details", ["🏷️ Field", "🔤 Value"], details)
+HOST_INVENTORY_HEADERS = [
+    "No.", "Hostname", "IP Address", "Record Type", "HTTP Status",
+    "HTTPS Status", "Server", "Web Technology", "Classification",
+    "Verification Status",
+]
+
+SUBDOMAIN_INVENTORY_HEADERS = [
+    "No.", "Subdomain", "Parent Domain", "IP Address", "DNS Status",
+    "HTTP Status", "HTTPS Status", "Server", "Classification",
+    "Verification Status",
+]
+
+VERIFIED_HOST_HEADERS = [
+    "No.", "Hostname", "IP Address", "HTTP Status", "HTTPS Status",
+    "Server", "Technology", "Verification Evidence",
+]
+
+PRIORITY_HOST_HEADERS = [
+    "No.", "Hostname", "IP Address", "Priority Level", "HTTP Status",
+    "HTTPS Status", "Server", "Reason for Priority",
+]
+
+REJECTED_HOST_HEADERS = [
+    "No.", "Hostname", "IP Address", "Rejection Reason", "Rejection Category",
+]
 
 
-def _subdomains_detail_sheet(scan):
-    block = scan.get("subdomains")
-    if not isinstance(block, dict):
-        return None
-    candidates = [item for item in block.get("candidates") or [] if isinstance(item, dict)]
-    if not candidates:
-        return None
-    parent = str(
-        scan.get("host") or scan.get("target") or scan.get("hostname")
-        or block.get("domain") or "-"
-    )
-    rows = []
-    for index, item in enumerate(candidates, start=1):
-        addresses = item.get("addresses") or []
-        rows.append((
-            f"{index:03d}",
-            parent,
-            item.get("host") or "-",
-            ", ".join(str(value) for value in addresses) if addresses else "Not Resolved",
-            _status_mark(item.get("status") or "UNKNOWN"),
-            item.get("error") or (item.get("priority_evidence") or {}).get("reason") or "None",
-        ))
-    return (
-        "🔎 Subdomains",
-        ["🔢 No.", "🌐 Parent Host", "🔎 Subdomain", "📡 IP", "📊 Status", "📌 Reason"],
-        rows,
-    )
+def _record_types(dns, addresses, explicit=None):
+    """DNS record types observed for one host. Never invent a record."""
+    explicit_text = _first(explicit)
+    if explicit_text:
+        return explicit_text
+    types = []
+    if isinstance(dns, dict):
+        for rtype in ("A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA", "PTR"):
+            value = dns.get(rtype)
+            if isinstance(value, dict):
+                values = value.get("values") or value.get("records") or []
+                if values:
+                    types.append(rtype)
+            elif value not in (None, "", [], {}):
+                types.append(rtype)
+    if not types:
+        if any(":" not in str(address) for address in addresses):
+            types.append("A")
+        if any(":" in str(address) for address in addresses):
+            types.append("AAAA")
+    return ", ".join(dict.fromkeys(types)) or "N/A"
 
 
-def host_scan_xlsx(scan, job_id=None, owner=None, scan_type="HOST_SCAN",
-                   generated_at=None):
-    """Horizontal host registry workbook with Overview and Metadata sheets."""
+def _addresses_text(addresses):
+    return ", ".join(str(value) for value in addresses) if addresses else "Not Resolved"
+
+
+def _main_dns_status(scan, dns, addresses):
+    if addresses:
+        return "Resolved"
+    namespace = _first(scan.get("namespace"))
+    if namespace:
+        return namespace
+    dns_error = _first(dns.get("error")) if isinstance(dns, dict) else ""
+    if dns_error:
+        return dns_error
+    if isinstance(dns, dict):
+        for rtype in ("A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA", "PTR"):
+            record = dns.get(rtype)
+            if isinstance(record, dict) and _first(record.get("error")):
+                return _first(record.get("error"))
+    return "Not Resolved"
+
+
+def _candidate_dns_status(item, addresses):
+    if addresses:
+        return "Resolved"
+    error = _first(item.get("error"))
+    if error:
+        return error
+    status = str(item.get("status") or "").upper()
+    if status == "UNRESOLVED":
+        return "No DNS record"
+    if status == "UNAVAILABLE":
+        return "DNS lookup unavailable"
+    if status == "REJECTED":
+        return "Rejected"
+    return "Not Resolved"
+
+
+def _main_scheme_status(scan, scheme):
+    """HTTP or HTTPS result for the scanned host, without guessing."""
+    http = scan.get("http") if isinstance(scan.get("http"), dict) else {}
+    if not http:
+        return "Not Tested"
+    value = http.get("%s_status" % scheme)
+    if value is not None:
+        return _status_text(value)
+    errors = [str(error) for error in (http.get("errors") or [])]
+    if any(error.lower().startswith(scheme + ":") for error in errors):
+        return "No Response"
+    return "Not Tested"
+
+
+def _candidate_scheme_status(item, scheme):
+    """HTTP or HTTPS result for one candidate, without guessing."""
+    http = item.get("http") if isinstance(item.get("http"), dict) else {}
+    attempts = [
+        attempt for attempt in (http.get("attempts") or [])
+        if isinstance(attempt, dict)
+    ]
+    matching = [
+        attempt for attempt in attempts
+        if str(attempt.get("scheme") or "").lower() == scheme
+    ]
+    if matching:
+        attempt = matching[-1]
+        status = attempt.get("status")
+        if status is not None:
+            return _status_text(status)
+        if attempt.get("error"):
+            return "No Response"
+        return "Not Tested"
+    value = http.get("%s_status" % scheme)
+    if value is not None:
+        return _status_text(value)
+    if str(http.get("scheme") or "").lower() == scheme and http.get("status") is not None:
+        return _status_text(http.get("status"))
+    return "Not Tested"
+
+
+def _main_server(scan, http):
+    server_tech = scan.get("server_tech") if isinstance(scan.get("server_tech"), dict) else {}
+    headers = http.get("headers") if isinstance(http.get("headers"), dict) else {}
+    return _first(
+        http.get("server_header"), server_tech.get("server_header"),
+        headers.get("server"), headers.get("Server"),
+    ) or "Not Detected"
+
+
+def _candidate_server(item):
+    http = item.get("http") if isinstance(item.get("http"), dict) else {}
+    for attempt in reversed([
+        value for value in (http.get("attempts") or []) if isinstance(value, dict)
+    ]):
+        server = _first(attempt.get("server"))
+        if server:
+            return server
+    server = _first(item.get("server"), http.get("server"))
+    if server:
+        return server
+    tech = item.get("server_tech")
+    if isinstance(tech, dict):
+        server = _first(tech.get("server_header"), tech.get("server"))
+    elif isinstance(tech, (str, list, tuple, set)):
+        server = _first(tech)
+    return server or "Not Detected"
+
+
+def _technology_text(value):
+    if isinstance(value, dict):
+        value = value.get("technologies") or value.get("technology") or []
+    return _first(value) or "Not Detected"
+
+
+def _verified_evidence(row):
+    statuses = []
+    for scheme in ("http", "https"):
+        status = row.get(scheme + "_status")
+        if status not in (None, "", "Not Tested", "No Response"):
+            statuses.append("%s %s" % (scheme.upper(), status))
+    if statuses:
+        return "Verified by real HTTP/HTTPS response (%s)" % ", ".join(statuses)
+    return "Verified by recorded host classification"
+
+
+def _main_rejection_reason(scan, classification):
+    dns = scan.get("dns") if isinstance(scan.get("dns"), dict) else {}
+    namespace = _first(scan.get("namespace"))
+    note = _first(scan.get("namespace_note"))
+    if namespace and note and note not in namespace:
+        return "%s: %s" % (namespace, note)
+    if namespace:
+        return namespace
+    if note:
+        return note
+    dns_error = _first(dns.get("error"))
+    if dns_error:
+        return dns_error
+    for rtype in ("A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA", "PTR"):
+        record = dns.get(rtype)
+        if isinstance(record, dict) and _first(record.get("error")):
+            return _first(record.get("error"))
+    errors = []
+    for source in (scan.get("errors"), dns.get("errors")):
+        if isinstance(source, list):
+            errors.extend(str(error) for error in source if str(error).strip())
+    if errors:
+        return "; ".join(dict.fromkeys(errors))
+    return classification
+
+
+def _host_inventory_records(scan):
+    """Build one structured record per discovered host from the scan object."""
     scan = scan if isinstance(scan, dict) else {}
-    generated = generated_at or _now()
-    sections, meta, report_type = host_scan_tables(scan, job_id, scan_type)
-    headers, registry_rows = host_registry_table(scan, job_id=job_id, scan_type=scan_type)
     target = (
         scan.get("host") or scan.get("target") or scan.get("hostname")
         or scan.get("endpoint") or "-"
     )
+    dns = scan.get("dns") if isinstance(scan.get("dns"), dict) else {}
     http = scan.get("http") if isinstance(scan.get("http"), dict) else {}
-    addresses = [
-        str(value) for rtype in ("A", "AAAA")
-        for value in ((scan.get("dns") or {}).get(rtype) or {}).get("values") or []
-    ] if isinstance(scan.get("dns"), dict) else []
-    if not addresses and scan.get("ip"):
-        addresses = [str(scan.get("ip"))]
-    status = scan.get("status") or "UNKNOWN"
-    try:
-        from bot.handlers.scan_nav import host_classification, host_is_dead
-        classification = host_classification(scan)
-        dead = host_is_dead(scan)
-        verified = classification == "WORKING / REACHABLE"
-    except Exception:
-        classification = str(scan.get("classification") or status)
-        dead = False
-        verified = bool(http.get("http_status") or http.get("https_status"))
     sub_block = scan.get("subdomains") if isinstance(scan.get("subdomains"), dict) else {}
-    sub_candidates = [item for item in sub_block.get("candidates") or [] if isinstance(item, dict)]
-    total_hosts = 1 + len({str(item.get("host")) for item in sub_candidates if item.get("host")} - {str(target)})
-    scanned_verified = 1 if verified else 0
-    sub_verified = sum(
-        1 for item in sub_candidates
-        if str(item.get("status") or "").upper() == "LIVE"
+    try:
+        from bot.handlers.scan_nav import (
+            HOST_DEAD, HOST_WORKING, host_classification,
+        )
+        classification = host_classification(scan)
+    except Exception:
+        HOST_DEAD = "DEAD / NON-RESOLVING"
+        HOST_WORKING = "WORKING / REACHABLE"
+        classification = str(scan.get("classification") or scan.get("status") or "INCONCLUSIVE")
+    addresses = _scan_addresses(scan, dns)
+    interrupted = is_interrupted_scan_status(scan.get("status"))
+    if classification == HOST_WORKING:
+        verification = "VERIFIED"
+    elif classification == HOST_DEAD and not interrupted:
+        verification = "REJECTED"
+    else:
+        verification = "UNVERIFIED"
+    main_row = {
+        "hostname": str(target),
+        "parent_domain": _first(sub_block.get("domain"), target),
+        "addresses": addresses,
+        "record_type": _record_types(dns, addresses),
+        "dns_status": _main_dns_status(scan, dns, addresses),
+        "http_status": _main_scheme_status(scan, "http"),
+        "https_status": _main_scheme_status(scan, "https"),
+        "server": _main_server(scan, http),
+        "technology": _technology_text(scan.get("server_tech")),
+        "classification": classification,
+        "verification": verification,
+        "priority": False,
+        "priority_level": "N/A",
+        "priority_reason": "Not a priority host",
+        "rejection_reason": (
+            _main_rejection_reason(scan, classification) if verification == "REJECTED" else ""
+        ),
+        "rejection_category": "HOST CLASSIFICATION" if verification == "REJECTED" else "",
+        "is_main": True,
+        "candidate": None,
+        "verification_evidence": "",
+    }
+    main_row["verification_evidence"] = (
+        _verified_evidence(main_row) if verification == "VERIFIED" else ""
     )
-    priority_hosts = sum(
-        1 for item in sub_candidates
-        if str(item.get("status") or "").upper() == "LIVE" and (
-            item.get("priority") or item.get("priority_evidence")
+
+    raw_candidates = []
+    for key in ("candidates", "subdomains"):
+        for item in sub_block.get(key) or []:
+            if isinstance(item, dict) and item.get("host"):
+                raw_candidates.append(item)
+            elif isinstance(item, str) and item.strip():
+                raw_candidates.append({"host": item.strip()})
+    for item in sub_block.get("special_candidate_records") or []:
+        if isinstance(item, dict) and item.get("host"):
+            raw_candidates.append(item)
+    for item in sub_block.get("rejected") or []:
+        if isinstance(item, dict) and item.get("host"):
+            raw_candidates.append({
+                **item,
+                "status": item.get("status") or "REJECTED",
+                "_explicit_rejected": True,
+            })
+        elif isinstance(item, str) and item.strip():
+            raw_candidates.append({
+                "host": item.strip(), "status": "REJECTED",
+                "_explicit_rejected": True,
+            })
+
+    try:
+        from bot.ui import discovery_view
+    except Exception:  # pragma: no cover - import fallback
+        discovery_view = None
+
+    rows = [main_row]
+    candidate_rows = []
+    seen = {str(target).strip().lower()}
+    for item in raw_candidates:
+        hostname = str(item.get("host") or "").strip()
+        if not hostname or hostname.lower() in seen:
+            continue
+        seen.add(hostname.lower())
+        addresses = [str(value) for value in (item.get("addresses") or []) if str(value).strip()]
+        status = str(item.get("status") or "UNVERIFIED").upper()
+        confirmed_nxdomain = candidate_is_confirmed_nxdomain(item)
+        if item.get("_explicit_rejected"):
+            confirmed_nxdomain = confirmed_nxdomain or is_confirmed_nxdomain(
+                error=item.get("error"), reason=item.get("reason"),
+                namespace=item.get("namespace"),
+            )
+        explicit_rejected = (
+            not interrupted
+            and confirmed_nxdomain
+            and (bool(item.get("_explicit_rejected")) or status in ("REJECTED", "UNRESOLVED"))
+        )
+        category = None
+        if discovery_view is not None:
+            try:
+                category = discovery_view.candidate_category(item)
+            except Exception:
+                category = None
+        if explicit_rejected:
+            verification = "REJECTED"
+        elif category in (
+            getattr(discovery_view, "VERIFIED", "verified"),
+            getattr(discovery_view, "PRIORITY", "priority"),
+        ) or (category is None and status == "LIVE"):
+            verification = "VERIFIED"
+        else:
+            verification = "UNVERIFIED"
+        if interrupted and verification == "REJECTED":
+            verification = "UNVERIFIED"
+
+        if item.get("_explicit_rejected") and verification == "REJECTED":
+            classification_label = "REJECTED"
+            reason = _first(item.get("reason"), item.get("error")) or "DNS negative answer: nxdomain"
+            rejection_category = "DISCOVERY REJECTION"
+        elif item.get("_explicit_rejected"):
+            classification_label = "UNVERIFIED - DNS result not confirmed"
+            reason = _first(item.get("reason"), item.get("error")) or "Not verified"
+            rejection_category = ""
+        elif discovery_view is not None:
+            try:
+                classification_label = discovery_view.candidate_label(item)
+            except Exception:
+                classification_label = _status_mark(status)
+            try:
+                reason = discovery_view.candidate_reason(item)
+            except Exception:
+                reason = _first(item.get("error")) or classification_label
+            if verification == "REJECTED":
+                rejection_category = "DNS NEGATIVE ANSWER"
+            else:
+                rejection_category = ""
+        else:
+            classification_label = _status_mark(status)
+            reason = _first(item.get("error")) or classification_label
+            rejection_category = "DNS NEGATIVE ANSWER" if verification == "REJECTED" else ""
+
+        priority_item = bool(
+            discovery_view.is_priority(item) if discovery_view is not None
+            else (verification == "VERIFIED" and item.get("priority"))
+        )
+        if verification != "VERIFIED":
+            priority_item = False
+        evidence = item.get("priority_evidence") if isinstance(item.get("priority_evidence"), dict) else {}
+        priority_reason = _first(evidence.get("reason"), reason)
+        priority_level = _first(item.get("priority_level"), "QUALIFIED PRIORITY")
+        technology = _first(item.get("web_technology"), item.get("technologies"))
+        if not technology and item.get("server_tech") is not None:
+            technology = _technology_text(item.get("server_tech"))
+        row = {
+            "hostname": hostname,
+            "parent_domain": _first(item.get("parent"), sub_block.get("domain"), target),
+            "addresses": addresses,
+            "record_type": _record_types(item.get("dns"), addresses, item.get("record_type")),
+            "dns_status": _candidate_dns_status(item, addresses),
+            "http_status": _candidate_scheme_status(item, "http"),
+            "https_status": _candidate_scheme_status(item, "https"),
+            "server": _candidate_server(item),
+            "technology": technology or "Not Detected",
+            "classification": classification_label,
+            "verification": verification,
+            "priority": priority_item,
+            "priority_level": priority_level,
+            "priority_reason": priority_reason,
+            "rejection_reason": reason if verification == "REJECTED" else "",
+            "rejection_category": rejection_category,
+            "is_main": False,
+            "candidate": item,
+            "verification_evidence": reason if verification == "VERIFIED" else "",
+        }
+        rows.append(row)
+        candidate_rows.append(row)
+
+    verified_rows = [row for row in rows if row["verification"] == "VERIFIED"]
+    priority_rows = [row for row in rows if row["priority"]]
+    rejected_rows = [row for row in rows if row["verification"] == "REJECTED"]
+    counts = count_inventory_records(rows)
+    return {
+        "rows": rows,
+        "candidates": candidate_rows,
+        "verified": verified_rows,
+        "priority": priority_rows,
+        "rejected": rejected_rows,
+        "counts": counts,
+        "unverified_count": counts["unverified"],
+        "classification": classification,
+        "target": str(target),
+    }
+
+
+def _numbered_rows(rows):
+    return [
+        ["%03d" % index, *values]
+        for index, values in enumerate(rows, start=1)
+    ]
+
+
+def host_scan_xlsx(scan, job_id=None, owner=None, scan_type="HOST_SCAN",
+                   generated_at=None):
+    """Structured host workbook: one row per host or subdomain candidate."""
+    scan = scan if isinstance(scan, dict) else {}
+    generated = generated_at or _now()
+    _sections, meta, report_type = host_scan_tables(scan, job_id, scan_type)
+    records = _host_inventory_records(scan)
+    rows = records["rows"]
+    candidates = records["candidates"]
+    verified = records["verified"]
+    priority = records["priority"]
+    rejected = records["rejected"]
+    counts = records["counts"]
+    target = records["target"]
+    classification = records["classification"]
+    status_text = _status_mark(scan.get("status") or "UNKNOWN")
+    reference = job_id or scan.get("job_id") or "-"
+
+    summary_text = (
+        "Target %s: %s. %d discovered hosts: %d verified, %d priority, "
+        "%d unverified, %d rejected. Classification: %s. "
+        "Priority is a subset of verified: %s." % (
+            target, status_text, counts["discovered"], counts["verified"],
+            counts["priority"], counts["unverified"], counts["rejected"],
+            classification,
+            "YES" if counts["priority_subset_of_verified"] else "NO",
         )
     )
-    unverified = max(0, total_hosts - scanned_verified - sub_verified - (1 if dead else 0))
-    rejected = 1 if dead else sum(
-        1 for item in sub_candidates
-        if str(item.get("status") or "").upper() == "UNRESOLVED"
-    )
-    summary = (
-        f"Target {target} · HTTP {_status_text(http.get('http_status')) or 'Not Tested'}"
-        f" · HTTPS {_status_text(http.get('https_status')) or 'Not Tested'}"
-        f" · {classification} · {len(addresses)} address(es)"
-        f" · {len(sub_candidates)} related subdomain candidate(s)"
-    )
-    overview_rows = [
-        ("🎯 Scan target", target),
-        ("🆔 Scan ID", job_id or scan.get("job_id") or "-"),
-        ("📅 Scan start time", _friendly_time(
+    summary_rows = [
+        ("Scan Target", target),
+        ("Scan ID", reference),
+        ("Scan Start Time", _date_cell(
             scan.get("started_at") or scan.get("timestamp") or scan.get("created_at")
-        ) or "Not Recorded"),
-        ("📅 Scan completion time", _friendly_time(
+        )),
+        ("Scan Completion Time", _date_cell(
             scan.get("completed_at") or scan.get("finished_at")
-        ) or "Not Recorded"),
-        ("📋 Scan status", _status_mark(status)),
-        ("📊 Total discovered hosts", total_hosts),
-        ("✅ Verified hosts", scanned_verified + sub_verified),
-        ("⭐ Priority hosts", priority_hosts),
-        ("⚠️ Unverified hosts", unverified),
-        ("❌ Rejected hosts", rejected),
-        ("📈 Scan summary", summary),
-        ("📊 Classification", classification),
+        )),
+        ("Scan Status", status_text),
+        ("Classification", classification),
+        ("Total Discovered Hosts", counts["discovered"]),
+        ("Verified Hosts", counts["verified"]),
+        ("Priority Hosts", counts["priority"]),
+        ("Unverified Hosts", counts["unverified"]),
+        ("Rejected Hosts", counts["rejected"]),
+        ("Scan Summary", summary_text),
     ]
-    # Shared report model: the same findings, classification and branding as
-    # the PDF and CSV, kept on clearly separated worksheets.
-    from reports.report_model import host_report_model
-
-    model = host_report_model(
-        scan, job_id=job_id, owner=owner, scan_type="Host Scanner",
-        generated_at=generated,
-    )
-    finding_rows = []
-    for section in model["sections"]:
-        for label, value in section["rows"]:
-            finding_rows.append((section["title"], label, value))
-    for index, error in enumerate(model["warnings"]):
-        finding_rows.append(("WARNINGS", "Warning %d" % (index + 1), error))
-    findings_sheet = (
-        ("Findings", ["Section", "Field", "Value"], finding_rows)
-        if finding_rows else None
-    )
-    classification_sheet = (
-        ("Final Classification", ["Field", "Value"], model["final_classification"])
-    )
+    host_values = [
+        [
+            row["hostname"], _addresses_text(row["addresses"]),
+            row["record_type"], row["http_status"], row["https_status"],
+            row["server"], row["technology"], row["classification"],
+            row["verification"],
+        ]
+        for row in rows
+    ]
     sheets = [
-        ("📊 Overview", ["🏷️ Field", "Value"], overview_rows),
-        ("🌐 Main Host Registry", headers, registry_rows),
-        _host_details_sheet(scan, job_id=job_id, scan_type=scan_type),
-        findings_sheet,
-        classification_sheet,
+        ("Scan Summary", ["Field", "Value"], summary_rows),
+        ("Host Inventory", HOST_INVENTORY_HEADERS, _numbered_rows(host_values)),
     ]
-    sheets = [sheet for sheet in sheets if sheet is not None]
+    if candidates:
+        subdomain_values = [
+            [
+                row["hostname"], row["parent_domain"],
+                _addresses_text(row["addresses"]), row["dns_status"],
+                row["http_status"], row["https_status"], row["server"],
+                row["classification"], row["verification"],
+            ]
+            for row in candidates
+        ]
+        sheets.append((
+            "Subdomain Inventory", SUBDOMAIN_INVENTORY_HEADERS,
+            _numbered_rows(subdomain_values),
+        ))
+    if verified:
+        verified_values = [
+            [
+                row["hostname"], _addresses_text(row["addresses"]),
+                row["http_status"], row["https_status"], row["server"],
+                row["technology"], row["verification_evidence"],
+            ]
+            for row in verified
+        ]
+        sheets.append((
+            "Verified Hosts", VERIFIED_HOST_HEADERS,
+            _numbered_rows(verified_values),
+        ))
+    if priority:
+        priority_values = [
+            [
+                row["hostname"], _addresses_text(row["addresses"]),
+                row["priority_level"], row["http_status"], row["https_status"],
+                row["server"], row["priority_reason"],
+            ]
+            for row in priority
+        ]
+        sheets.append((
+            "Priority Hosts", PRIORITY_HOST_HEADERS,
+            _numbered_rows(priority_values),
+        ))
+    if rejected:
+        rejected_values = [
+            [
+                row["hostname"], _addresses_text(row["addresses"]),
+                row["rejection_reason"], row["rejection_category"],
+            ]
+            for row in rejected
+        ]
+        sheets.append((
+            "Rejected Hosts", REJECTED_HOST_HEADERS,
+            _numbered_rows(rejected_values),
+        ))
     for optional in (
         _dns_detail_sheet(scan),
         _tls_detail_sheet(scan),
         _ports_detail_sheet(scan),
         _headers_detail_sheet(scan),
         _redirect_detail_sheet(scan),
-        _subdomains_detail_sheet(scan),
     ):
         if optional is not None:
             sheets.append(optional)
@@ -587,14 +1024,14 @@ def host_scan_xlsx(scan, job_id=None, owner=None, scan_type="HOST_SCAN",
         owner, report_type, generated, report_meta=meta,
         extra=[
             ("Export date and time", generated),
-            ("Scan ID", job_id or scan.get("job_id") or "-"),
+            ("Scan ID", reference),
             ("Field definitions",
-             "The Main Host Registry uses concise columns A-I: "
-             "A No., B Host, C IP, D HTTP, E Server, F System, G CDN, "
-             "H Subdomains, I Date. Each row is one host and column A starts "
-             "at 001. Full names and subdomains are preserved. Additional "
-             "technical fields are on the Host Details and related detail "
-             "worksheets."),
+             "Scan Summary uses two columns for scan metadata. Host Inventory "
+             "has one row per discovered host. Subdomain Inventory has one row "
+             "per discovered subdomain candidate. Verified, Priority and Rejected "
+             "Hosts contain only records that qualify; a missing sheet means no "
+             "such records were found. Technical detail sheets hold observed DNS, "
+             "TLS, port, header and redirect evidence."),
             ("Source", "DEIZZEN HOSTINTEL Host Scanner"),
             ("Report", "Prepared by DEIZZEN"),
         ],
@@ -613,11 +1050,12 @@ def discovery_workbook_sheets(payload, owner=None, generated_at=None):
     observed = payload.get("timestamp") or result.get("observed_at") or "-"
     finished = payload.get("finished_at") or result.get("finished_at") or "-"
     status = (payload.get("status") or "-")
-    candidates = result.get("candidates") or []
     verified = discovery_category_items(payload, "verified")
     priority = discovery_category_items(payload, "priority")
     unverified = discovery_category_items(payload, "unverified")
     rejected = discovery_category_items(payload, "rejected")
+    from reports.inventory_counts import discovery_counts
+    counts = discovery_counts(payload)
     target = result.get("domain") or payload.get("domain") or "-"
     overview = [
         ("🎯 Scan target", target),
@@ -625,15 +1063,15 @@ def discovery_workbook_sheets(payload, owner=None, generated_at=None):
         ("📅 Scan start time", _friendly_time(observed) or str(observed)),
         ("📅 Scan completion time", _friendly_time(finished) or str(finished)),
         ("📋 Scan status", _status_mark(status)),
-        ("📊 Total discovered hosts", len(candidates)),
-        ("✅ Verified hosts", len(verified)),
-        ("⭐ Priority hosts", len(priority)),
-        ("⚠️ Unverified hosts", len(unverified)),
-        ("❌ Rejected hosts", len(rejected)),
+        ("📊 Total discovered hosts", counts["discovered"]),
+        ("✅ Verified hosts", counts["verified"]),
+        ("⭐ Priority hosts", counts["priority"]),
+        ("⚠️ Unverified hosts", counts["unverified"]),
+        ("❌ Rejected hosts", counts["rejected"]),
         ("📈 Scan summary",
          "Target %s · %d candidates checked · %d verified · %d priority · %d unverified · %d rejected" % (
-             target, len(candidates), len(verified), len(priority),
-             len(unverified), len(rejected),
+             target, counts["discovered"], counts["verified"], counts["priority"],
+             counts["unverified"], counts["rejected"],
          )),
     ]
     generated = generated_at or _now()

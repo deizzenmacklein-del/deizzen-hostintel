@@ -25,7 +25,12 @@ from reports.csv_report import (
     image_scan_csv,
 )
 from reports.pdf_report import _register_font, _rich, host_scan_pdf
-from reports.xlsx_report import discovery_xlsx, host_scan_xlsx
+from reports.xlsx_report import (
+    HOST_INVENTORY_HEADERS,
+    SUBDOMAIN_INVENTORY_HEADERS,
+    discovery_xlsx,
+    host_scan_xlsx,
+)
 
 
 def _sample_scan(host="alpha.example"):
@@ -91,44 +96,41 @@ async def test_host_workbook_uses_horizontal_registry_and_metadata_last():
     data = host_scan_xlsx(scan, job_id="SCAN-REG-1",
                           owner={"telegram_id": 8001, "username": "owner_one"})
     archive, names = _sheet_names(data)
-    assert names[0] == "Overview"
-    assert names[1] == "Main Host Registry"
+    assert names[0] == "Scan Summary"
+    assert names[1] == "Host Inventory"
+    assert "Subdomain Inventory" in names
+    assert "Verified Hosts" in names
     assert names[-1] == "Metadata"
     assert all(name.split(" ", 1)[0] for name in names)
 
-    registry = archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
-    # The full baseline A-I is present in exact order as the first row.
+    registry = archive.read(
+        "xl/worksheets/sheet%d.xml" % (names.index("Host Inventory") + 1)
+    ).decode("utf-8")
     headers = re.findall(r'<is><t xml:space="preserve">([^<]*)</t></is>', registry)
-    row_one = headers[:len(HOST_REGISTRY_HEADERS)]
-    assert tuple(row_one[:9]) == tuple(HOST_REGISTRY_BASE_HEADERS)
-    assert row_one[0] == "No."
-    assert row_one[1] == "Host"
-    assert row_one[8] == "Date"
-    assert len(row_one) == 9
-    # Sequential record number is stored as text with leading zero.
-    assert "001" in registry
-    assert ">001<" in registry or '>001' in registry
+    assert headers[:len(HOST_INVENTORY_HEADERS)] == HOST_INVENTORY_HEADERS
+    assert ">001<" in registry
+    assert ">002<" in registry
     for expected in (
-        "alpha.example", "192.0.2.1", "200 OK", "Nginx",
-        "Ubuntu (inferred from header)", "Cloudflare",
-        "api.alpha.example", "17/12/2026",
+        "alpha.example", "192.0.2.1", "200 OK", "301 Moved Permanently",
+        "Nginx", "nginx, php", "WORKING / REACHABLE", "VERIFIED",
+        "api.alpha.example", "192.0.2.2",
     ):
         assert expected in registry, expected
-    # Detailed technical evidence lives on the supplementary Host Details sheet.
-    details = archive.read("xl/worksheets/sheet3.xml").decode("utf-8")
-    for expected in (
-        "301 Moved Permanently", "HTTP 101 Switching Protocols",
-        "Example Hosting", "AS64500",
-    ):
-        assert expected in details, expected
+    subdomains = archive.read(
+        "xl/worksheets/sheet%d.xml" % (names.index("Subdomain Inventory") + 1)
+    ).decode("utf-8")
+    assert SUBDOMAIN_INVENTORY_HEADERS[1] == "Subdomain"
+    assert "api.alpha.example" in subdomains and "alpha.example" in subdomains
     assert '<autoFilter ref="A1:' in registry
     assert 'state="frozen"' in registry
     assert "<cols>" in registry and 'customWidth="1"' in registry
 
-    overview = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
-    assert "Scan target" in overview
-    assert "Scan ID" in overview
-    assert "Scan summary" in overview
+    summary = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
+    for expected in (
+        "Scan Target", "Scan ID", "Scan Summary", "Total Discovered Hosts",
+        "Verified Hosts", "Priority Hosts", "Rejected Hosts", "Classification",
+    ):
+        assert expected in summary, expected
 
     metadata = archive.read(
         "xl/worksheets/sheet%d.xml" % len(names)
@@ -136,7 +138,7 @@ async def test_host_workbook_uses_horizontal_registry_and_metadata_last():
     for expected in (
         "POWERED BY DEIZZEN 001", "Prepared by: DEIZZEN",
         "Report owner", "@owner_one (ID 8001)", "Export date and time",
-        "Field definitions", "SCAN-REG-1",
+        "Field definitions", "SCAN-REG-1", "Host Inventory",
     ):
         assert expected in metadata, expected
     # Branding never enters the operational data rows.

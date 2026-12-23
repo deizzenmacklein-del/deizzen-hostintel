@@ -16,6 +16,7 @@ from bot.ui.emoji import get as _emoji_get
 import re
 
 from bot.ui import design
+from discovery.verification import candidate_is_confirmed_nxdomain
 
 G = design.GLYPH
 
@@ -249,7 +250,9 @@ def candidate_category(candidate):
     if status == "LIVE":
         return PRIORITY if is_priority(candidate) else VERIFIED
     if status == "UNRESOLVED":
-        return REJECTED
+        # Only a confirmed NXDOMAIN is a rejection.  Timeouts, SERVFAIL,
+        # resolver errors and unfinished checks stay unverified/inconclusive.
+        return REJECTED if candidate_is_confirmed_nxdomain(candidate) else INCONCLUSIVE
     if status == "UNVERIFIED" and _has_http_response(candidate):
         # The name demonstrably answers, but it is not attributable enough for
         # full verification.  That is working with limited evidence, not a
@@ -293,6 +296,8 @@ def candidate_reason(candidate):
     error = safe_text(item.get("error")) if item.get("error") else ""
     if category == REJECTED:
         return "DNS negative answer: %s" % (error or "no DNS record")
+    if error and category == INCONCLUSIVE:
+        return error
     if reason:
         return reason
     if error:

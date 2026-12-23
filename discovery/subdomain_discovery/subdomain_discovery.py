@@ -377,9 +377,11 @@ def wildcard_addresses(domain):
 
 def classify_host(host, addresses=None, error=None, responded=None):
     """Map what was seen for one host to one of the four statuses."""
+    from discovery.verification import is_confirmed_nxdomain
+
     if addresses:
         return LIVE if responded else UNVERIFIED
-    if error == "nxdomain":
+    if is_confirmed_nxdomain(error=error):
         return UNRESOLVED
     return UNAVAILABLE
 

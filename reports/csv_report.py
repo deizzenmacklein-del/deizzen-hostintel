@@ -16,7 +16,9 @@ import json
 from datetime import datetime, timezone
 from http import HTTPStatus
 
-from reports.branding import branding_rows, export_text  # re-exported for compatibility
+from reports.branding import (
+    branding_rows, export_text, neutralize_formula,
+)  # re-exported for compatibility
 
 
 def _now():
@@ -33,7 +35,7 @@ def _cell(value):
             return export_text(value)
     if isinstance(value, bool):
         return "YES" if value else "NO"
-    return export_text(value)
+    return neutralize_formula(export_text(value))
 
 
 def _writer():
@@ -883,22 +885,23 @@ def discovery_csv(payload, owner=None, generated_at=None):
         reference=reference, generated_at=generated,
     )
     try:
-        verified = len(discovery_category_items(payload, "verified"))
-        priority = len(discovery_category_items(payload, "priority"))
-        unverified = len(discovery_category_items(payload, "unverified"))
-        rejected = len(discovery_category_items(payload, "rejected"))
+        from reports.inventory_counts import discovery_counts
+        counts = discovery_counts(payload)
     except Exception:
-        verified = priority = unverified = rejected = 0
+        counts = {
+            "discovered": 0, "verified": 0, "priority": 0,
+            "unverified": 0, "rejected": 0,
+        }
     summary = [
         ("Original target", result.get("domain") or payload.get("domain") or "-"),
         ("Scan reference", reference),
         ("Scan status", payload.get("status") or "-"),
         ("Observed at", payload.get("timestamp") or result.get("observed_at") or "-"),
-        ("Total discovered hosts", len(result.get("candidates") or [])),
-        ("Verified hosts", verified),
-        ("Priority hosts", priority),
-        ("Unverified hosts", unverified),
-        ("Rejected hosts", rejected),
+        ("Total discovered hosts", counts["discovered"]),
+        ("Verified hosts", counts["verified"]),
+        ("Priority hosts", counts["priority"]),
+        ("Unverified hosts", counts["unverified"]),
+        ("Rejected hosts", counts["rejected"]),
     ]
     return branded_csv(
         [

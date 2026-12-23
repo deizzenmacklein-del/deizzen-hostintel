@@ -12,6 +12,8 @@ POWERED_BY = "POWERED BY DEIZZEN 001"
 
 # Downloadable files are plain professional documents: no interface emoji,
 # dingbats, variation selectors or decorative box drawing characters.
+_ILLEGAL_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+
 _EMOJI_RE = re.compile(
     "["
     "\U0001F000-\U0001FAFF"  # emoji and pictographs
@@ -30,6 +32,8 @@ def export_text(value, arrow="->"):
     if value is None:
         return ""
     text = str(value)
+    # Remove XML/control characters that cannot be stored safely in exports.
+    text = _ILLEGAL_CONTROL_RE.sub("", text)
     text = text.replace("\u2192", arrow).replace("\u21a9", arrow)
     text = text.replace("\u27f6", arrow)
     text = unicodedata.normalize("NFKD", text)
@@ -51,6 +55,16 @@ def export_text(value, arrow="->"):
     cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
     cleaned = "\n".join(line.strip() for line in cleaned.splitlines())
     return cleaned.strip()
+
+
+def neutralize_formula(value):
+    """Stop spreadsheet software from treating remote text as a formula."""
+    text = str(value or "")
+    if text in ("-", "+", "@", "="):
+        return text
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r", "\n"):
+        return "'" + text
+    return text
 
 
 def _powered_by():

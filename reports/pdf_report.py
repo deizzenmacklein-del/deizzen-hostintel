@@ -422,15 +422,19 @@ def _addresses(dns):
 
 
 def _state(scan):
-    http = scan.get("http") or {}
-    dns = scan.get("dns") or {}
-    if (scan.get("status") or "").upper() in ("CANCELLED", "ERROR", "FAILED"):
-        return "DEAD"
-    if http.get("http_status") is not None or http.get("https_status") is not None:
-        return "LIVE"
-    if _addresses(dns) or scan.get("ip"):
-        return "LIVE"
-    return "DEAD"
+    """Use the shared host classification; never call an incomplete scan DEAD."""
+    try:
+        from bot.handlers.scan_nav import (
+            HOST_DEAD, HOST_WORKING, host_classification,
+        )
+        classification = host_classification(scan or {})
+        if classification == HOST_WORKING:
+            return "LIVE"
+        if classification == HOST_DEAD:
+            return "DEAD"
+        return "UNVERIFIED"
+    except Exception:
+        return "UNVERIFIED"
 
 
 def _report_information(scan, styles, owner=None, scan_type=None,
@@ -479,13 +483,23 @@ def _compact_registry_table(scan, styles, job_id=None):
 
 
 def _executive_summary(scan, styles, job_id=None):
+    from reports.inventory_counts import host_scan_counts
+
     scan = scan or {}
     target = scan.get("host") or scan.get("target") or "-"
+    counts = host_scan_counts(scan)
     rows = [
         ("Target", target),
         ("Scan reference", job_id or scan.get("job_id") or "-"),
         ("Scan status", scan.get("status") or "Not Recorded"),
         ("Scan time", scan.get("timestamp") or scan.get("started_at") or "-"),
+        ("Total discovered hosts", counts["discovered"]),
+        ("Verified hosts", counts["verified"]),
+        ("Priority hosts", counts["priority"]),
+        ("Unverified hosts", counts["unverified"]),
+        ("Rejected hosts", counts["rejected"]),
+        ("Priority is a subset of verified",
+         "YES" if counts["priority_subset_of_verified"] else "NO"),
     ]
     story = _section("📊 EXECUTIVE SUMMARY", rows, TEAL, styles)
     story.extend(_stats(scan, styles))

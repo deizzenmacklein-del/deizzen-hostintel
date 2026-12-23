@@ -121,26 +121,32 @@ def main():
     host_csv_text = host_csv.decode("utf-8-sig")
     host_csv_rows = csv_rows(host_csv)
     names, host_xlsx_xml = xlsx_parts(host_xlsx)
-    check("host xlsx sheets", names[0] == "Overview" and names[1] == "Main Host Registry"
-          and "Host Details" in names and "Findings" in names
-          and "Final Classification" in names and names[-1] == "Metadata", failures, str(names))
+    check("host xlsx sheets", names[0] == "Scan Summary" and names[1] == "Host Inventory"
+          and "Subdomain Inventory" in names and "Verified Hosts" in names
+          and names[-1] == "Metadata", failures, str(names))
     pdf_text = host_pdf.decode("latin-1")
 
     # PDF findings that must also be present in CSV and Excel.
+    long_subdomain = "a-very-long-discovered-subdomain-name-for-readability.alpha.example"
     for value in (
         "alpha.example", "SCAN-X", "AS64500", "Cloudflare",
-        "Nginx", "registration lookup timed out",
-        "a-very-long-discovered-subdomain-name-for-readability.alpha.example",
+        "Nginx", "registration lookup timed out", long_subdomain,
         "v=spf1 -all",
     ):
         check("host pdf value %s" % value, value in pdf_text or value.encode() in host_pdf, failures)
         check("host csv value %s" % value, value in host_csv_text, failures)
+    for value in (
+        "alpha.example", "SCAN-X", "Nginx", long_subdomain,
+        "v=spf1 -all", "192.0.2.1", "200 OK", "301 Moved Permanently",
+    ):
         check("host xlsx value %s" % value, value in host_xlsx_xml, failures)
     check("host pdf executive summary", "EXECUTIVE SUMMARY" in pdf_text, failures)
     check("host csv executive summary", "EXECUTIVE SUMMARY" in host_csv_text, failures)
-    check("host xlsx executive summary",
-          "Scan target" in host_xlsx_xml and "Classification" in host_xlsx_xml, failures)
-    # Every row of the shared report model is present in CSV and Excel.
+    check("host xlsx scan summary",
+          "Scan Target" in host_xlsx_xml and "Total Discovered Hosts" in host_xlsx_xml
+          and "Classification" in host_xlsx_xml, failures)
+    # Every row of the shared report model is present in CSV.  Excel uses the
+    # structured inventory tables built from the same scan objects.
     from reports.branding import export_text
     from reports.report_model import host_report_model
     host_model = host_report_model(SCAN, job_id="SCAN-X", owner=OWNER)
@@ -150,7 +156,20 @@ def main():
             if len(text) < 3 or text == "-":
                 continue
             check("host csv model value %s" % text[:30], text in host_csv_text, failures)
-            check("host xlsx model value %s" % text[:30], text in host_xlsx_xml, failures)
+    for header in (
+        "No.", "Hostname", "IP Address", "Record Type", "HTTP Status",
+        "HTTPS Status", "Server", "Web Technology", "Classification",
+        "Verification Status",
+    ):
+        check("host xlsx inventory header %s" % header, header in host_xlsx_xml, failures)
+    for header in (
+        "Subdomain", "Parent Domain", "DNS Status", "Verification Status",
+    ):
+        check("host xlsx subdomain header %s" % header, header in host_xlsx_xml, failures)
+    check("host xlsx rejected sheet absent without rejects",
+          "Rejected Hosts" not in names, failures, str(names))
+    check("host xlsx priority sheet absent without priority",
+          "Priority Hosts" not in names, failures, str(names))
     for value in BRAND_STRINGS:
         check("host pdf branding %s" % value, value.casefold() in pdf_text.casefold(), failures)
         check("host csv branding %s" % value, value.casefold() in host_csv_text.casefold(), failures)
@@ -170,8 +189,10 @@ def main():
     check("host csv report sections",
           {"REPORT INFORMATION", "EXECUTIVE SUMMARY", "FINAL CLASSIFICATION & CONCLUSION"}
           <= {row[0] for row in host_csv_rows[1:]}, failures)
-    check("host xlsx classification sheet", "Final Classification" in names, failures, str(names))
-    check("host xlsx findings sheet", "Findings" in names, failures, str(names))
+    check("host xlsx verified sheet", "Verified Hosts" in names, failures, str(names))
+    check("host xlsx no stacked detail sheets",
+          "Host Details" not in names and "Findings" not in names
+          and "Final Classification" not in names, failures, str(names))
 
     # Image report cross-format checks.
     image_pdf_model = __import__("reports.report_model", fromlist=["image_report_model"]).image_report_model(

@@ -77,7 +77,10 @@ def host_status(scan):
     ds = scan.get("dns_state") or {}
     state = str(ds.get("state") or "").upper()
     scan_status = str(scan.get("status") or "").upper()
-    if scan_status in ("CANCELLED", "ERROR", "FAILED", "LOOKUP FAILED"):
+    if scan_status in (
+        "CANCELLED", "CANCELED", "INTERRUPTED", "ERROR", "FAILED",
+        "TIMEOUT", "LOOKUP FAILED",
+    ):
         return "UNKNOWN"
     if http.get("http_status") is not None or http.get("https_status") is not None:
         return "REACHABLE"

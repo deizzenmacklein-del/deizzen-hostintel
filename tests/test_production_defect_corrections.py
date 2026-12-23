@@ -21,7 +21,6 @@ from reports.csv_report import (
     HOST_REGISTRY_BASE_HEADERS,
     HOST_REGISTRY_HEADERS,
     discovery_csv,
-    host_detail_rows,
     host_scan_csv,
 )
 from reports.pdf_report import host_scan_pdf
@@ -295,7 +294,7 @@ def test_host_pdf_order_at_end_information_and_compact_registry():
     assert "REPORT OWNER" in text and "@owner_one" in text and "8001" in text
 
 
-def test_generated_host_xlsx_compact_a_to_i_with_details_and_full_subdomains():
+def test_generated_host_xlsx_structured_inventory_and_subdomain_rows():
     scan = _sample_scan()
     long_subdomain = "a-very-long-discovered-subdomain-name-for-readability." + scan["host"]
     scan["subdomains"]["candidates"].append({
@@ -306,27 +305,35 @@ def test_generated_host_xlsx_compact_a_to_i_with_details_and_full_subdomains():
     archive = zipfile.ZipFile(io.BytesIO(data))
     workbook = archive.read("xl/workbook.xml").decode("utf-8")
     names = re.findall(r'<sheet name="([^"]+)"', workbook)
-    assert names[0] == "Overview"
-    assert names[1] == "Main Host Registry"
-    assert "Host Details" in names
+    assert names[0] == "Scan Summary"
+    assert names[1] == "Host Inventory"
+    assert "Subdomain Inventory" in names
+    assert "Host Details" not in names
+    assert "Findings" not in names
     assert names[-1] == "Metadata"
-    registry = archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
-    headers = re.findall(r'<is><t xml:space="preserve">([^<]*)</t></is>', registry)
-    assert headers[:9] == list(HOST_REGISTRY_BASE_HEADERS)
-    assert "🌐 Host / Domain" not in registry
-    assert "📅 Scan Date" not in registry
-    assert ">001<" in registry
-    assert long_subdomain in registry
-    assert '<autoFilter ref="A1:I2"/>' in registry
-    assert 'state="frozen"' in registry
+    hosts = archive.read(
+        "xl/worksheets/sheet%d.xml" % (names.index("Host Inventory") + 1)
+    ).decode("utf-8")
+    headers = re.findall(r'<is><t xml:space="preserve">([^<]*)</t></is>', hosts)
+    assert headers[:10] == [
+        "No.", "Hostname", "IP Address", "Record Type", "HTTP Status",
+        "HTTPS Status", "Server", "Web Technology", "Classification",
+        "Verification Status",
+    ]
+    assert ">001<" in hosts and ">003<" in hosts
+    assert "api." + scan["host"] in hosts
+    assert long_subdomain in hosts
+    assert '<autoFilter ref="A1:J4"/>' in hosts
+    assert 'state="frozen"' in hosts
     assert "wrapText" in archive.read("xl/styles.xml").decode("utf-8")
-    details = archive.read("xl/worksheets/sheet3.xml").decode("utf-8")
-    assert "Hosting" in details and "Example Hosting" in details
-    # Detail rows exist independently of the compact main registry.
-    assert any(label == "🏢 Hosting" and value == "Example Hosting"
-               for label, value in host_detail_rows(scan))
+    subdomains = archive.read(
+        "xl/worksheets/sheet%d.xml" % (names.index("Subdomain Inventory") + 1)
+    ).decode("utf-8")
+    assert "Subdomain" in subdomains and "Parent Domain" in subdomains
+    assert "api." + scan["host"] in subdomains and long_subdomain in subdomains
     metadata = archive.read("xl/worksheets/sheet%d.xml" % len(names)).decode("utf-8")
-    assert "Main Host Registry" in metadata
+    assert "Host Inventory" in metadata
+    assert "Subdomain Inventory" in metadata
 
 
 def test_generated_discovery_xlsx_keeps_six_sheets_and_compact_rows():

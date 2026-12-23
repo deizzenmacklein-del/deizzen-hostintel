@@ -84,13 +84,23 @@ def _short(value):
 
 
 def host_executive_rows(scan, reference=None):
+    from reports.inventory_counts import host_scan_counts
+
     scan = scan or {}
     target = scan.get("host") or scan.get("target") or "-"
+    counts = host_scan_counts(scan)
     return [
         ("Target", target),
         ("Scan reference", reference or scan.get("job_id") or "-"),
         ("Scan status", scan.get("status") or "Not Recorded"),
         ("Scan time", scan.get("timestamp") or scan.get("started_at") or "-"),
+        ("Total discovered hosts", counts["discovered"]),
+        ("Verified hosts", counts["verified"]),
+        ("Priority hosts", counts["priority"]),
+        ("Unverified hosts", counts["unverified"]),
+        ("Rejected hosts", counts["rejected"]),
+        ("Priority is a subset of verified",
+         "YES" if counts["priority_subset_of_verified"] else "NO"),
     ]
 
 
@@ -231,6 +241,9 @@ def host_report_model(scan, job_id=None, owner=None, scan_type="Host Scanner",
             reference=reference, generated_at=generated,
         ),
         "executive_summary": host_executive_rows(scan, reference=reference),
+        "counts": __import__(
+            "reports.inventory_counts", fromlist=["host_scan_counts"]
+        ).host_scan_counts(scan),
         "stats": host_stats(scan),
         "registry": (headers, registry_rows),
         "sections": host_findings_sections(scan),
