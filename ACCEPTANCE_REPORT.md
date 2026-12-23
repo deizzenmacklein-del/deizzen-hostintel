@@ -67,4 +67,6 @@ Command (full suite, split into 12 shards on the 2-core runner because a single 
 pytest -q tests
 ```
 
-RESULT_PLACEHOLDER
+Result: **1067 passed, 1 skipped, 0 failed** across all 12 shards (every shard exited 0; the skipped test is the existing optional-environment skip in shard 4). Shard counts: 70, 70, 119, 93, 125 passed + 1 skipped, 143, 62, 62, 84, 88, 79, 72.
+
+Earlier during verification, five failures came from old tests that asserted the removed layouts/labels; those tests were updated to assert the new canonical model and the affected tests were rerun green. The final full-suite shard run above was made after all source and test changes and had 0 failures.
