@@ -92,13 +92,13 @@ def test_main_dashboard_has_every_full_user_area_once():
                      "user:ws", "user:usermenu"]
     menu_calls = _callbacks(full_user_menu())
     for expected in (
-        "user:reports", "user:history", "user:account", "import:menu",
+        "user:account", "notif:ALL", "import:menu",
         "user:help", "request:send", "user:invoices",
     ):
         assert expected in menu_calls
-    assert menu_calls.count("user:reports") == 1
+    assert menu_calls.count("user:account") == 1
     assert menu_calls.count("import:menu") == 1
-    assert "notif:MENU" in menu_calls
+    assert "user:history" not in menu_calls and "user:reports" not in menu_calls
     # Every action carries a meaningful leading emoji.
     for label in _labels(user_main_menu()) + _labels(full_user_menu()):
         assert not label[0].isalnum(), label
@@ -222,7 +222,7 @@ async def test_csv_exports_have_bom_crlf_columns_branding_and_owner():
         "http": {"https_status": 200, "final_url": "https://example.com/"},
         "ip": "93.184.216.34",
     }
-    for data in (
+    datasets = [
         host_scan_csv(scan, job_id="SCAN-csv1", owner=owner),
         discovery_csv({
             "job_id": "SCAN-disc", "domain": "wattex.com", "status": "COMPLETED",
@@ -239,7 +239,8 @@ async def test_csv_exports_have_bom_crlf_columns_branding_and_owner():
                 "root_domain": "wattex.com", "selected": True,
             }], "links": [],
         }, owner=owner),
-    ):
+    ]
+    for index, data in enumerate(datasets):
         assert data.startswith(b"\xef\xbb\xbf")
         assert b"\r\n" in data
         text = data.decode("utf-8-sig")
@@ -251,8 +252,13 @@ async def test_csv_exports_have_bom_crlf_columns_branding_and_owner():
             not any(ord(ch) > 127 for ch in cell) for cell in header
         ), header
         joined = "\n".join(" | ".join(row) for row in rows)
-        assert "DEIZZEN HOSTINTEL" in joined
-        assert "POWERED BY DEIZZEN 001" in joined
+        if index == 0:
+            # The canonical host CSV is one raw data table with no brand rows.
+            assert "DEIZZEN HOSTINTEL" not in joined
+            assert "POWERED BY DEIZZEN 001" not in joined
+        else:
+            assert "DEIZZEN HOSTINTEL" in joined
+            assert "POWERED BY DEIZZEN 001" in joined
         # Real data rows are present with the same column count as the header.
         assert len(rows) >= 2
         assert all(len(row) == len(header) for row in rows[1:])
@@ -303,8 +309,8 @@ async def test_export_builder_uses_scan_owner_identity():
     )
     assert filename == "SCAN-owner1.csv"
     csv_lines = doc.decode("utf-8-sig").splitlines()
-    assert csv_lines[0].startswith("Section,No.,")
-    assert "REPORT INFORMATION" in doc.decode("utf-8-sig")
+    assert csv_lines[0].startswith("No.,Host,")
+    assert "owner.example" in csv_lines[1]
     assert b"owner.example" in doc
     assert "owner.example" in text
 
@@ -375,7 +381,7 @@ async def test_account_shows_only_own_identity_and_activity():
     assert "APPROVED" in text
     assert "bob_secret" not in text
     calls = _callbacks(kwargs["reply_markup"])
-    assert "user:reports" in calls and "user:notifications" in calls
+    assert "user:reports" in calls and "notif:ALL" in calls
     assert "user:usermenu" in calls and "user:menu" in calls
 
 
@@ -395,7 +401,8 @@ async def test_help_shows_correct_telegram_whatsapp_and_call_actions():
     urls = [b.url for row in markup.inline_keyboard for b in row if b.url]
     assert "https://t.me/deizzen" in urls
     assert any(url.startswith("https://wa.me/") for url in urls)
-    assert any(url.startswith("tel:") for url in urls)
+    assert not any(url.startswith("tel:") for url in urls)
+    assert "011 448 9522" in text
 
 
 # --- Notifications, admin delivery, schema -----------------------------------

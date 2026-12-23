@@ -140,10 +140,10 @@ async def test_main_dashboard_and_panels():
     update = _Update("user:usermenu", 9101)
     await callback_router(update, ctx)
     calls = _calls(_markup(update.callback_query))
-    for expected in ("user:reports", "user:history", "user:account", "notif:MENU",
+    for expected in ("user:account", "notif:ALL",
                      "import:menu", "user:help", "request:send", "user:invoices"):
         assert expected in calls, expected
-    assert "notif:MENU" in calls
+    assert "user:history" not in calls and "user:reports" not in calls
 
     for forged in ("admin:menu", "admin:features", "admin:sec:system",
                    "admin:sys:backups", "admin:invoices", "admin:message"):

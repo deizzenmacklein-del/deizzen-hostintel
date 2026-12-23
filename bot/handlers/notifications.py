@@ -11,6 +11,7 @@ from bot.ui.formatting import render
 from bot.ui.notifications_view import centre_lines, category_lines, category_buttons
 from bot.ui.replies import denied
 from notifications import centre
+from bot.keyboards import layout
 
 logger = logging.getLogger(__name__)
 
@@ -21,8 +22,21 @@ async def _show(bot, chat_id, text, markup=None, edit_message=None):
     if edit_message is not None:
         try:
             return await edit_message.edit_text(text, reply_markup=markup, parse_mode="HTML")
+        except Exception as exc:
+            if "not modified" in str(exc).lower():
+                return edit_message
+    sender = getattr(bot, "send_message", None)
+    if sender is not None:
+        try:
+            return await sender(chat_id=chat_id, text=text, reply_markup=markup, parse_mode="HTML")
         except Exception:
             pass
+    if edit_message is not None and hasattr(edit_message, "reply_text"):
+        return await edit_message.reply_text(text, reply_markup=markup, parse_mode="HTML")
+    if edit_message is not None and hasattr(edit_message, "message"):
+        inner = getattr(edit_message, "message", None)
+        if inner is not None and hasattr(inner, "reply_text"):
+            return await inner.reply_text(text, reply_markup=markup, parse_mode="HTML")
     return await bot.send_message(chat_id=chat_id, text=text, reply_markup=markup, parse_mode="HTML")
 
 
@@ -85,10 +99,10 @@ async def _detail_markup(row):
             callback_data="notif:%s" % category,
         )])
     rows.append([
-        InlineKeyboardButton((_emoji_get('notifications.center', '🔔') + " Notifications"), callback_data="notif:MENU"),
+        InlineKeyboardButton((_emoji_get('notifications.center', '🔔') + " Notifications"), callback_data="notif:ALL"),
         InlineKeyboardButton(("%s Main Dashboard" % _emoji_get("navigation.dashboard", '🏠')), callback_data="user:menu"),
     ])
-    return InlineKeyboardMarkup(rows)
+    return layout.make_keyboard(rows)
 
 
 async def _list_text_and_kb(tg_id, category, page=1, unread_only=False):
@@ -145,7 +159,7 @@ async def _list_text_and_kb(tg_id, category, page=1, unread_only=False):
         InlineKeyboardButton((_emoji_get('ui.mark_all_as_read_8de79e', '✅') + " Mark All as Read"), callback_data="notif:readall"),
     ])
     if category:
-        kb.append([InlineKeyboardButton((_emoji_get('notifications.center', '🔔') + " Notifications Centre"), callback_data="notif:MENU")])
+        kb.append([InlineKeyboardButton((_emoji_get('notifications.center', '🔔') + " Notifications Centre"), callback_data="notif:ALL")])
     else:
         rows_btn = []
         for cat in centre.CATEGORY_ORDER:
@@ -160,7 +174,7 @@ async def _list_text_and_kb(tg_id, category, page=1, unread_only=False):
         InlineKeyboardButton((_emoji_get('ui.back_section_77b9f6', '👤') + " Back to Section"), callback_data="user:usermenu"),
     ])
     kb.append([InlineKeyboardButton(("%s Back to Main Dashboard" % _emoji_get("navigation.dashboard", '🏠')), callback_data="user:menu")])
-    return "\n".join(lines), InlineKeyboardMarkup(kb)
+    return "\n".join(lines), layout.make_keyboard(kb)
 
 
 async def notifications_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -170,14 +184,8 @@ async def notifications_command(update: Update, context: ContextTypes.DEFAULT_TY
     if not allowed:
         await denied(update, "Access not allowed: %s" % reason)
         return
-    counts = await centre.unread_counts(tg_id)
-    text = render("\n".join(centre_lines(counts)))
-    markup = InlineKeyboardMarkup(
-        [[InlineKeyboardButton((_emoji_get('ui.view_all_notifications_a0d990', '📋') + " View All Notifications"), callback_data="notif:ALL")],
-         [InlineKeyboardButton((_emoji_get('ui.mark_all_as_read_8de79e', '✅') + " Mark All as Read"), callback_data="notif:readall")],
-         *list(category_buttons(with_nav=True).inline_keyboard)]
-    )
-    await update.message.reply_text(text, parse_mode="HTML", reply_markup=markup)
+    text, markup = await _list_text_and_kb(tg_id, None, 1, False)
+    await update.message.reply_text(render(text), parse_mode="HTML", reply_markup=markup)
 
 
 async def notifications_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -197,30 +205,15 @@ async def notifications_callback(update: Update, context: ContextTypes.DEFAULT_T
     head = parts[0]
     edit = getattr(q, "message", None)
 
-    if head == "MENU":
-        counts = await centre.unread_counts(tg_id)
-        markup = InlineKeyboardMarkup([
-            [InlineKeyboardButton((_emoji_get('ui.view_all_notifications_a0d990', '📋') + " View All Notifications"), callback_data="notif:ALL")],
-            [InlineKeyboardButton((_emoji_get('ui.mark_all_as_read_8de79e', '✅') + " Mark All as Read"), callback_data="notif:readall")],
-            *list(category_buttons(with_nav=True).inline_keyboard),
-        ])
-        await _show(context.bot, q.message.chat_id, render("\n".join(centre_lines(counts))), markup, edit)
-        return
-
-    if head == "ALL":
+    if head in ("MENU", "ALL"):
         text, markup = await _list_text_and_kb(tg_id, None, 1, False)
         await _show(context.bot, q.message.chat_id, render(text), markup, edit)
         return
 
     if head == "readall":
         await centre.mark_read(tg_id)
-        counts = await centre.unread_counts(tg_id)
-        markup = InlineKeyboardMarkup([
-            [InlineKeyboardButton((_emoji_get('ui.view_all_notifications_a0d990', '📋') + " View All Notifications"), callback_data="notif:ALL")],
-            [InlineKeyboardButton((_emoji_get('ui.mark_all_as_read_8de79e', '✅') + " Mark All as Read"), callback_data="notif:readall")],
-            *list(category_buttons(with_nav=True).inline_keyboard),
-        ])
-        await _show(context.bot, q.message.chat_id, render("\n".join(centre_lines(counts))), markup, edit)
+        text, markup = await _list_text_and_kb(tg_id, None, 1, False)
+        await _show(context.bot, q.message.chat_id, render(text), markup, edit)
         return
 
     if head == "view" or head == "read":
@@ -235,9 +228,9 @@ async def notifications_callback(update: Update, context: ContextTypes.DEFAULT_T
             await _show(context.bot, q.message.chat_id, render("\n".join([
                 design.category(design.GLYPH["denied"], "Notification Not Available"), "",
                 design.warning("That notification does not belong to this account."),
-            ])), InlineKeyboardMarkup([[
-                InlineKeyboardButton((_emoji_get('notifications.center', '🔔') + " Notifications"), callback_data="notif:MENU"),
-            ]]), edit)
+            ])), layout.make_keyboard([
+                InlineKeyboardButton((_emoji_get('notifications.center', '🔔') + " Notifications"), callback_data="notif:ALL"),
+            ]), edit)
             return
         if head == "read" or not row.get("read_at"):
             row = await centre.mark_one(tg_id, notification_id) or row

@@ -3,6 +3,7 @@ from bot.ui.emoji import get as _emoji_get
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot.ui import emoji
+from bot.keyboards import layout
 from bot.keyboards.user_kb import (
     BACK, BACK_SECTION, BACK_SUBMENU, MAIN_DASHBOARD, back_row, back_text,
     back_section_text, back_submenu_text, dashboard_text, nav_row, nav_rows,
@@ -17,7 +18,7 @@ def _btn(key, text, callback_data, fallback=(_emoji_get('ui.glyph_pushpin_dde81c
 
 def admin_main_menu():
     """ADMIN PANEL dashboard: two normal options, Features and navigation."""
-    return InlineKeyboardMarkup([
+    return layout.make_keyboard([
         [
             _btn("admin.messages", "Message Users", "admin:message", (_emoji_get('ui.glyph_envelope_3b6719', '✉️'))),
             _btn("admin.invoices", "Invoice Management", "admin:invoices", (_emoji_get('ui.glyph_receipt_633592', '🧾'))),
@@ -32,7 +33,7 @@ def admin_main_menu():
 
 def admin_features_menu():
     """FEATURES: exactly the six administrative sections."""
-    return InlineKeyboardMarkup([
+    return layout.make_keyboard([
         [
             _btn("admin.overview", "System Overview", "admin:sec:overview", (_emoji_get('ui.glyph_bar_chart_f63294', '📊'))),
             _btn("admin.users_access", "Users & Access", "admin:sec:users", (_emoji_get('ui.glyph_busts_in_silhouette_b5848e', '👥'))),
@@ -60,7 +61,7 @@ def admin_sections_menu():
 
 def admin_full_menu():
     """Internal admin tools view.  Not a third panel and not the main menu."""
-    return InlineKeyboardMarkup([
+    return layout.make_keyboard([
         [
             _btn("navigation.user_panel", "User Panel", "user:menu", (_emoji_get('ui.glyph_bust_in_silhouette_ec12ea', '👤'))),
             _btn("navigation.admin_panel", "Admin Panel", "admin:menu", (_emoji_get('ui.glyph_crown_798373', '👑'))),
@@ -71,14 +72,10 @@ def admin_full_menu():
         ],
         [_btn("navigation.features", "Features", "admin:features", (_emoji_get('ui.glyph_jigsaw_puzzle_piece_0aa4d6', '🧩')))],
         [
-            _btn("user.history", "My Scan History", "user:history", (_emoji_get('ui.glyph_card_index_dividers_e82c39', '🗂️'))),
-            _btn("user.reports", "My Reports", "user:reports", (_emoji_get('ui.glyph_page_facing_up_c898d4', '📄'))),
-        ],
-        [
             _btn("user.account", "My Account", "user:account", (_emoji_get('ui.glyph_bust_in_silhouette_ec12ea', '👤'))),
             InlineKeyboardButton(
                 "%s Notifications Centre" % emoji.get("notifications.center", (_emoji_get('ui.glyph_bell_6093f9', '🔔'))),
-                callback_data="notif:MENU",
+                callback_data="notif:ALL",
             ),
         ],
         [_btn("user.help", "Help & Commands", "user:help", (_emoji_get('ui.glyph_black_question_mark_ornament_a7c1b8', '❓')))],
@@ -112,7 +109,7 @@ def feature_section_menu(section, items, parent_callback=None, parent_label=None
         InlineKeyboardButton(back_section_text(), callback_data="admin:features"),
         InlineKeyboardButton(dashboard_text(), callback_data="user:menu"),
     ])
-    return InlineKeyboardMarkup(rows)
+    return layout.make_keyboard(rows)
 
 
 def submenu_kb(parent_callback, rows, section_callback="admin:features",
@@ -127,18 +124,18 @@ def submenu_kb(parent_callback, rows, section_callback="admin:features",
         InlineKeyboardButton(back_section_text(), callback_data=section_callback),
         InlineKeyboardButton(dashboard_text(), callback_data="user:menu"),
     ])
-    return InlineKeyboardMarkup(kb)
+    return layout.make_keyboard(kb)
 
 
 def back_to_admin_menu(parent_callback="admin:menu", parent_label=BACK_SECTION):
     """Navigation for admin submenus: Back and return to the Admin Panel."""
-    return InlineKeyboardMarkup(nav_rows(
+    return layout.make_keyboard(nav_rows(
         parent_callback, parent_label, dashboard="admin:menu",
     ))
 
 
 def back_to_features(parent_callback="admin:features"):
-    return InlineKeyboardMarkup([
+    return layout.make_keyboard([
         back_row(),
         [
             InlineKeyboardButton(back_submenu_text(), callback_data=parent_callback),

@@ -1195,7 +1195,7 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
             try:
                 await notify_discovery_completed(
                     tg_id, host, len(discovery.get("confirmed") or []),
-                    len(discovery.get("candidates") or []),
+                    len(discovery.get("candidates") or []), job_id=job_id,
                 )
             except Exception:
                 pass

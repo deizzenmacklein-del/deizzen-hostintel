@@ -150,12 +150,25 @@ def _markup_from_payload(payload):
     return InlineKeyboardMarkup(rows) if rows else None
 
 
+QUEUE_POLICY = {
+    "APPROVAL": "approval", "REJECTION": "rejection",
+    "REQUEST": "admin_new_request", "REPORT": "report_availability",
+    "BROADCAST": "admin_message", "ALERT": "admin_scan_failed",
+}
+
+
 async def enqueue_notification(owner_telegram_id, event_type, payload, notification_id=None):
     """Insert a new notification row into the outbox.
 
     Returns the notification_id that was assigned (or the existing one
-    if a duplicate was detected and skipped).
+    if a duplicate was detected and skipped).  A disabled Notification
+    Management policy suppresses the event.
     """
+    policy_key = QUEUE_POLICY.get(str(event_type or "").upper())
+    if policy_key:
+        from notifications.centre import policy_enabled
+        if not await policy_enabled(policy_key):
+            return None
     db = await get_db()
     if isinstance(payload, dict) and payload.get("reply_markup") is not None:
         payload = dict(payload)

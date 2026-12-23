@@ -402,8 +402,15 @@ async def test_daily_report_actions_do_not_edit_old_dashboard_and_document_owns_
     # The notifications centre also opens after the report, never by editing an
     # old dashboard message or adding a stray menu before the report.
     notif_message = _Message(message_id=6002)
+    from bot.handlers.notifications import notifications_callback
+    from security.auth import create_user, set_user_state
+    try:
+        await create_user(1001, username="daily_owner")
+    except Exception:
+        pass
+    await set_user_state(1001, "APPROVED", actor_id=1001, reason="test")
     notif = _Update("notif:MENU", message=notif_message)
-    await callback_router(notif, _Context())
+    await notifications_callback(notif, _Context())
     notif_outputs = notif_message.replies + notif_message.edits
     assert notif_outputs
     assert "NOTIFICATIONS" in design.unstyle(notif_outputs[-1][0]).upper()

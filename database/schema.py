@@ -218,8 +218,35 @@ CREATE TABLE IF NOT EXISTS registry_entries (
     monitoring_enabled INTEGER DEFAULT 0,
     monitoring_interval INTEGER,
     status TEXT DEFAULT 'ACTIVE',
-    confidence TEXT DEFAULT 'UNKNOWN'
+    confidence TEXT DEFAULT 'UNKNOWN',
+    source_ref TEXT,
+    target_type TEXT,
+    origin TEXT,
+    verification_status TEXT DEFAULT 'UNVERIFIED',
+    updated_at TEXT,
+    last_scan_id TEXT,
+    last_scan_type TEXT,
+    last_scan_at TEXT,
+    classification TEXT,
+    https_status INTEGER,
+    subdomain_count INTEGER DEFAULT 0
 );
+
+-- Links one normalised registry host to every scan that observed it.
+CREATE TABLE IF NOT EXISTS registry_scan_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    registry_number INTEGER NOT NULL,
+    scan_job_id TEXT NOT NULL,
+    scan_type TEXT,
+    target TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE(registry_number, scan_job_id),
+    FOREIGN KEY(registry_number) REFERENCES registry_entries(registry_number)
+);
+CREATE INDEX IF NOT EXISTS idx_registry_scan_links_registry
+    ON registry_scan_links(registry_number, id);
+CREATE INDEX IF NOT EXISTS idx_registry_scan_links_job
+    ON registry_scan_links(scan_job_id);
 
 CREATE TABLE IF NOT EXISTS registry_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

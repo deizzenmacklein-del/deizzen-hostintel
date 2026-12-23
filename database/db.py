@@ -46,6 +46,18 @@ class Database:
             ("scan_jobs", "worker_id", "TEXT"),
             ("scan_jobs", "retry_of", "TEXT"),
             ("scan_jobs", "retry_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("registry_entries", "resolved_ip", "TEXT"),
+            ("registry_entries", "http_status", "INTEGER"),
+            ("registry_entries", "server_tech", "TEXT"),
+            ("registry_entries", "os_indicator", "TEXT"),
+            ("registry_entries", "cdn_proxy", "TEXT"),
+            ("registry_entries", "working_subdomains", "TEXT"),
+            ("registry_entries", "discovery_source", "TEXT"),
+            ("registry_entries", "last_verified", "TEXT"),
+            ("registry_entries", "monitoring_enabled", "INTEGER DEFAULT 0"),
+            ("registry_entries", "monitoring_interval", "INTEGER"),
+            ("registry_entries", "status", "TEXT DEFAULT 'ACTIVE'"),
+            ("registry_entries", "confidence", "TEXT DEFAULT 'UNKNOWN'"),
             ("registry_entries", "submitted_by", "INTEGER"),
             ("registry_entries", "submitted_username", "TEXT"),
             ("registry_entries", "submission_source", "TEXT"),
@@ -99,9 +111,51 @@ class Database:
             ("scheduled_reports", "claimed_at", "TEXT"),
             ("scheduled_reports", "lock_expires_at", "TEXT"),
             ("notification_outbox", "telegram_message_id", "INTEGER"),
+            ("registry_entries", "last_scan_id", "TEXT"),
+            ("registry_entries", "last_scan_type", "TEXT"),
+            ("registry_entries", "last_scan_at", "TEXT"),
+            ("registry_entries", "classification", "TEXT"),
+            ("registry_entries", "https_status", "INTEGER"),
+            ("registry_entries", "subdomain_count", "INTEGER DEFAULT 0"),
         )
         for table, column, ddl in migrations:
             await self._ensure_column(table, column, ddl)
+        # Indexes on migrated columns are created after the additive ALTERs so
+        # an old schema copy upgrades cleanly.
+        # Idempotent additive backfill: normalise unique host case variants and
+        # link existing last_scan_id rows.  Nothing is dropped or overwritten;
+        # case duplicates are reported by registry.audit_registry_consistency.
+        try:
+            await self.conn.execute(
+                "UPDATE registry_entries SET host=lower(trim(host)) "
+                "WHERE host != lower(trim(host)) AND NOT EXISTS ("
+                "SELECT 1 FROM registry_entries other WHERE other.id != registry_entries.id "
+                "AND lower(trim(other.host)) = lower(trim(registry_entries.host)))"
+            )
+            await self.conn.execute(
+                "INSERT OR IGNORE INTO registry_scan_links "
+                "(registry_number, scan_job_id, scan_type, target, created_at) "
+                "SELECT registry_number, last_scan_id, last_scan_type, lower(host), "
+                "coalesce(last_scan_at, first_discovered) FROM registry_entries "
+                "WHERE last_scan_id IS NOT NULL AND last_scan_id != ''"
+            )
+        except Exception as exc:
+            logger.warning("Registry backfill skipped: %s", exc)
+        for index_sql in (
+            "CREATE INDEX IF NOT EXISTS idx_registry_status ON registry_entries(status)",
+            "CREATE INDEX IF NOT EXISTS idx_registry_updated ON registry_entries(updated_at)",
+            "CREATE INDEX IF NOT EXISTS idx_registry_ip ON registry_entries(resolved_ip)",
+            "CREATE INDEX IF NOT EXISTS idx_registry_history_number ON registry_history(registry_number, id)",
+            "CREATE INDEX IF NOT EXISTS idx_scan_jobs_user_created ON scan_jobs(user_telegram_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_scan_jobs_target ON scan_jobs(target)",
+            "CREATE INDEX IF NOT EXISTS idx_host_scan_results_job ON host_scan_results(job_id)",
+            "CREATE INDEX IF NOT EXISTS idx_discovered_hosts_session ON discovered_hosts(session_id)",
+            "CREATE INDEX IF NOT EXISTS idx_discovered_hosts_host ON discovered_hosts(host)",
+            "CREATE INDEX IF NOT EXISTS idx_sni_results_job ON sni_results(job_id)",
+            "CREATE INDEX IF NOT EXISTS idx_websocket_results_job ON websocket_results(job_id)",
+            "CREATE INDEX IF NOT EXISTS idx_registry_last_scan ON registry_entries(last_scan_id)",
+        ):
+            await self.conn.execute(index_sql)
         await self.conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_message_batches_idem "
             "ON admin_message_batches(idempotency_key)"
@@ -110,6 +164,7 @@ class Database:
         for version, name in (
             (1, "phase1_complete_system_schema"),
             (2, "phase1_completion_hardening"),
+            (3, "registry_links_indexes_and_scan_columns"),
         ):
             cur = await self.conn.execute(
                 "SELECT COUNT(*) FROM schema_migrations WHERE version=?", (version,),

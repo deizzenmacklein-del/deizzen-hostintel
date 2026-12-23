@@ -75,7 +75,12 @@ async def test_centre_page_lists_every_category_with_a_glyph():
     for category in centre.CATEGORY_ORDER:
         glyph, title = centre.CATEGORIES[category]
         assert "%s %s" % (glyph, title) in text
-    assert len(category_buttons().inline_keyboard) == len(centre.CATEGORY_ORDER) + 1
+    buttons = [button for row in category_buttons().inline_keyboard for button in row]
+    assert len(buttons) == len(centre.CATEGORY_ORDER) + 1
+    assert any(button.callback_data == "notif:ALL" for button in buttons)
+    rows = category_buttons().inline_keyboard
+    assert all(len(row) == 2 for row in rows[:-1])
+    assert 1 <= len(rows[-1]) <= 2
 
 
 async def test_category_page_shows_host_detail_time_and_status():
@@ -105,7 +110,7 @@ def test_host_acknowledgement_leaves_the_main_page():
 def test_the_centre_is_reachable_from_both_panels():
     for name in ("user_kb.py", "admin_kb.py"):
         text = (ROOT / "bot" / "keyboards" / name).read_text(encoding="utf-8")
-        assert 'callback_data="notif:MENU"' in text
+        assert 'callback_data="notif:ALL"' in text
     main = (ROOT / "main.py").read_text(encoding="utf-8")
     assert 'CommandHandler("notifications"' in main
     assert 'pattern=r"^notif:"' in main

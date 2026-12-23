@@ -376,7 +376,7 @@ async def receive_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
             except Exception:
                 pass
         try:
-            await notify_user_request(user.id, "Request sent", text[:80])
+                            await notify_user_request(user.id, "Request sent", text[:80], request_id=request_id)
         except Exception:
             logger.error("request notification failed")
     else:

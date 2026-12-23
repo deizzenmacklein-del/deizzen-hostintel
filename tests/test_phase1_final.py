@@ -175,12 +175,12 @@ def test_exactly_two_main_panels_and_role_entries():
     assert not any("Full" in label and "Menu" in label for label in admin)
 
     # The old Full User Menu is an internal tools view, not a third panel.
-    assert "notif:MENU" not in _calls(user_main_menu(admin=False))
-    assert "notif:MENU" in _calls(full_user_menu())
+    assert "notif:ALL" not in _calls(user_main_menu(admin=False))
+    assert "notif:ALL" in _calls(full_user_menu())
     assert "admin:menu" not in _calls(user_main_menu(admin=False))
     assert "admin:menu" in _calls(user_main_menu(admin=True))
     assert "user:menu" in _calls(admin_main_menu())
-    assert "notif:MENU" in _calls(admin_full_menu())
+    assert "notif:ALL" in _calls(admin_full_menu())
 
     user_header = design.unstyle(plain(panel_text(False)))
     admin_header = design.unstyle(plain(panel_text(True)))
@@ -530,9 +530,9 @@ def test_excel_workbooks_are_valid_and_branding_is_separate_from_data():
         assert "<sheetData>" in data_sheet
         assert "DEIZZEN HOSTINTEL" not in data_sheet
         if name == "host":
-            registry_sheet = archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
-            assert "No." in registry_sheet and "Hostname" in registry_sheet
-            assert "Host Inventory" in workbook and "Scan Summary" in workbook
+            registry_sheet = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
+            assert "No." in registry_sheet and "Host" in registry_sheet
+            assert "Hosts" in workbook and "Host Inventory" not in workbook
             assert "<autoFilter " in registry_sheet and 'state="frozen"' in registry_sheet
 
 
@@ -546,10 +546,9 @@ def test_owner_identity_and_contact_branding_on_csv_txt_and_pdf():
     csv_doc = host_scan_csv(scan, job_id="SCAN-brand", owner=owner)
     assert csv_doc.startswith(b"\xef\xbb\xbf")
     csv_text = csv_doc.decode("utf-8-sig")
-    assert csv_text.splitlines()[0].startswith("Section,")
-    assert "DEIZZEN HOSTINTEL" in csv_text
-    assert "POWERED BY DEIZZEN 001" in csv_text
-    assert "@real_owner (ID 8001)" in csv_text
+    assert csv_text.splitlines()[0].startswith("No.,Host,")
+    assert "DEIZZEN HOSTINTEL" not in csv_text
+    assert "POWERED BY DEIZZEN 001" not in csv_text
     pdf = host_scan_pdf(scan, job_id="SCAN-brand", owner=owner)
     assert pdf[:4] == b"%PDF"
     txt = append_branding("Body data example.com", owner=owner, report_type="Host Scanner")
@@ -828,7 +827,7 @@ async def test_back_navigation_stack_walks_levels_and_falls_back_to_dashboard():
     update = _Update("nav:back", 8301)
     await callback_router(update, context)
     assert "MENU" in _text_screen(update.callback_query)
-    assert "user:reports" in _calls(_markup_screen(update.callback_query))
+    assert "user:account" in _calls(_markup_screen(update.callback_query))
 
     update = _Update("nav:back", 8301)
     await callback_router(update, context)

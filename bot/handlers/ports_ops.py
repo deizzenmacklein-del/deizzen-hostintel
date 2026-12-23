@@ -197,6 +197,7 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await update_from_scan(
                     scan, source="port_scan", submitted_by=tg_id,
                     submitted_username=getattr(update.effective_user, "username", None),
+                    job_id=job_id,
                 )
         except Exception as e:
             logger.error("registry port update failed: %s", e)

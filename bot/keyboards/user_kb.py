@@ -3,6 +3,7 @@ from bot.ui.emoji import get as _emoji_get
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot.ui import emoji
+from bot.keyboards import layout
 
 BACK = (_emoji_get("navigation.back", "↩️") + ' Back')
 BACK_SUBMENU = (_emoji_get("navigation.back", "↩️") + ' Back to Submenu')
@@ -87,7 +88,7 @@ def nav_rows(parent_callback, parent_label=BACK_SECTION, dashboard="user:menu",
             InlineKeyboardButton(label, callback_data=parent_callback),
             InlineKeyboardButton(dashboard_text(), callback_data=dashboard),
         ])
-    return rows
+    return layout.chunk_rows(rows)
 
 
 def _btn(key, text, callback_data, fallback=(_emoji_get('ui.glyph_pushpin_dde81c', '📌'))):
@@ -112,59 +113,58 @@ def user_main_menu(admin=False):
     ]
     if admin:
         rows.append([_btn("navigation.admin_panel", "Admin Panel", "admin:menu", (_emoji_get('ui.glyph_shield_6e1910', '🛡️')))])
-    return InlineKeyboardMarkup(rows)
+    return layout.make_keyboard(rows)
 
 
 def full_user_menu():
-    """USER PANEL secondary menu with exactly the eight required entries."""
-    return InlineKeyboardMarkup([
-        [
-            _btn("user.reports", "My Reports", "user:reports", (_emoji_get('ui.glyph_page_facing_up_c898d4', '📄'))),
-            _btn("user.history", "Scan History", "user:history", (_emoji_get('ui.glyph_card_index_dividers_e82c39', '🗂️'))),
-        ],
-        [
-            _btn("user.account", "My Account", "user:account", (_emoji_get('ui.glyph_bust_in_silhouette_ec12ea', '👤'))),
-            InlineKeyboardButton(
-                "%s Notifications" % emoji.get("notifications.center", (_emoji_get('ui.glyph_bell_6093f9', '🔔'))),
-                callback_data="notif:MENU",
-            ),
-        ],
-        [
-            _btn("user.import", "Import", "import:menu", (_emoji_get('ui.glyph_inbox_tray_c7c7f3', '📥'))),
-            _btn("user.help", "Help & Contact", "user:help", (_emoji_get('ui.glyph_black_question_mark_ornament_a7c1b8', '❓'))),
-        ],
-        [
-            _btn("user.request", "Send Request", "request:send", (_emoji_get('ui.glyph_memo_edc472', '📝'))),
-            _btn("user.invoices", "My Invoices", "user:invoices", (_emoji_get('ui.glyph_receipt_633592', '🧾'))),
-        ],
-        back_row(),
-        [InlineKeyboardButton(dashboard_text(), callback_data="user:menu")],
-    ])
+    """USER PANEL secondary menu.
+
+    My Reports lives inside My Account.  The old top-level My Reports and
+    Scan History buttons are removed; Notifications opens the All list.
+    """
+    content = [
+        _btn("user.account", "My Account", "user:account", (_emoji_get('ui.glyph_bust_in_silhouette_ec12ea', '👤'))),
+        InlineKeyboardButton(
+            "%s Notifications" % emoji.get("notifications.center", (_emoji_get('ui.glyph_bell_6093f9', '🔔'))),
+            callback_data="notif:ALL",
+        ),
+        _btn("user.import", "Import", "import:menu", (_emoji_get('ui.glyph_inbox_tray_c7c7f3', '📥'))),
+        _btn("user.help", "Help & Contact", "user:help", (_emoji_get('ui.glyph_black_question_mark_ornament_a7c1b8', '❓'))),
+        _btn("user.request", "Send Request", "request:send", (_emoji_get('ui.glyph_memo_edc472', '📝'))),
+        _btn("user.invoices", "My Invoices", "user:invoices", (_emoji_get('ui.glyph_receipt_633592', '🧾'))),
+    ]
+    navigation = [
+        InlineKeyboardButton(back_text(), callback_data="nav:back"),
+        InlineKeyboardButton(dashboard_text(), callback_data="user:menu"),
+    ]
+    return layout.make_keyboard(content, navigation)
 
 
 def back_to_user_menu(parent_callback="user:usermenu", parent_label=BACK_SECTION):
-    return InlineKeyboardMarkup(nav_rows(parent_callback, parent_label))
+    return layout.make_keyboard(nav_rows(parent_callback, parent_label))
 
 
 def scan_mode_kb():
-    return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton((_emoji_get('ui.automatic_scan_7ef1fb', '⚡') + " Automatic Scan"), callback_data="scan:auto"),
-            InlineKeyboardButton((_emoji_get('ui.custom_scan_d2b135', '🎛️') + " Custom Scan"), callback_data="scan:custom"),
-        ],
+    content = [
+        [InlineKeyboardButton((_emoji_get('ui.automatic_scan_7ef1fb', '⚡') + " Automatic Scan"), callback_data="scan:auto"),
+         InlineKeyboardButton((_emoji_get('ui.custom_scan_d2b135', '🎛️') + " Custom Scan"), callback_data="scan:custom")],
         [InlineKeyboardButton((_emoji_get('ui.bulk_scan_5809a1', '📦') + " Bulk Scan"), callback_data="scan:bulk")],
-        *nav_rows("user:usermenu", BACK_SECTION, include_back=True),
-    ])
+    ]
+    return layout.make_keyboard(content + flatten_nav("user:usermenu", BACK_SECTION, include_back=True))
+
+
+def flatten_nav(parent_callback, parent_label=BACK_SECTION, dashboard="user:menu", include_back=True):
+    return layout.flatten_rows(nav_rows(parent_callback, parent_label, dashboard, include_back))
 
 
 def scan_input_kb():
-    return InlineKeyboardMarkup(nav_rows("user:host_scanner", BACK_SECTION, include_back=True))
+    return layout.make_keyboard(nav_rows("user:host_scanner", BACK_SECTION, include_back=True))
 
 
 def scan_running_kb(job_id, kind="host"):
     """Cancel button shown while a scan runs."""
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton((_emoji_get('navigation.cancel', '❌') + " Cancel Scan"), callback_data=f"scan_cancel:{job_id}:{kind}")],
+    return layout.make_keyboard([
+        InlineKeyboardButton((_emoji_get('navigation.cancel', '❌') + " Cancel Scan"), callback_data=f"scan_cancel:{job_id}:{kind}"),
     ])
 
 
@@ -187,7 +187,7 @@ def custom_scan_categories_kb(selected=None):
         rows.append(row)
     rows.append([InlineKeyboardButton((_emoji_get('ui.run_custom_scan_682d34', '🔄') + " Run Custom Scan"), callback_data="scan:custom:run")])
     rows.extend(nav_rows("user:host_scanner", BACK_SECTION, include_back=True))
-    return InlineKeyboardMarkup(rows)
+    return layout.make_keyboard(rows)
 
 
 def main_panel_kb(admin=False, approved=False):
@@ -205,7 +205,7 @@ def main_panel_kb(admin=False, approved=False):
             "%s Request Access" % emoji.get("security.management", (_emoji_get('ui.glyph_closed_lock_with_key_0e524b', '🔐'))),
             callback_data="access:request",
         )])
-    return InlineKeyboardMarkup(rows)
+    return layout.make_keyboard(rows)
 
 
 def image_report_kb(job_id, image_origin=None):
@@ -261,13 +261,13 @@ def image_report_kb(job_id, image_origin=None):
         (_emoji_get('navigation.dashboard', '🏠') + " Main Dashboard"),
         callback_data="user:menu",
     )])
-    return InlineKeyboardMarkup(rows)
+    return layout.make_keyboard(rows)
 
 
 def handoff_report_kb(job_id, back_callback="user:usermenu",
                       back_label=BACK_SECTION):
     """The agreed actions after a Discovery-originated host scan."""
-    return InlineKeyboardMarkup([
+    return layout.make_keyboard([
         [InlineKeyboardButton((_emoji_get('ui.run_host_scan_7853b6', '🔍') + " Run Host Scan"), callback_data=f"scanview:{job_id}:rescan")],
         [InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Full Report"), callback_data=f"scanview:{job_id}:full")],
         [InlineKeyboardButton((_emoji_get('reports.download', '📥') + " Download"), callback_data=f"export:{job_id}:menu")],

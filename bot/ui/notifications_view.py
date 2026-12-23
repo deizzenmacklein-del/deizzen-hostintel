@@ -60,16 +60,20 @@ def category_lines(category, rows, unread=None):
 
 def category_buttons(prefix="notif", with_nav=False):
     """Rows of category buttons, so the centre is a working menu."""
-    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-    rows = []
+    from telegram import InlineKeyboardButton
+    from bot.keyboards import layout
+    content = [InlineKeyboardButton(
+        (_emoji_get('notifications.center', '🔔') + " All Notifications"),
+        callback_data="%s:ALL" % prefix,
+    )]
     for category in centre.CATEGORY_ORDER:
         glyph = centre.category_glyph(category)
-        rows.append([InlineKeyboardButton(
+        content.append(InlineKeyboardButton(
             "%s %s" % (glyph, centre.category_title(category)),
             callback_data="%s:%s" % (prefix, category),
-        )])
-    rows.append([InlineKeyboardButton((_emoji_get('notifications.center', '🔔') + " All Notifications"), callback_data="%s:MENU" % prefix)])
+        ))
+    navigation = []
     if with_nav:
         from bot.keyboards.user_kb import nav_rows
-        rows.extend(nav_rows("user:usermenu", include_back=True))
-    return InlineKeyboardMarkup(rows)
+        navigation = nav_rows("user:usermenu", include_back=True)
+    return layout.make_keyboard(content, navigation)

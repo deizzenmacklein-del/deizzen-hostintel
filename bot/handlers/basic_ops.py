@@ -21,21 +21,11 @@ async def history_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not allowed:
         await denied(update, f"Access not allowed: {reason}")
         return
-    db = await get_db()
-    rows = await db.fetchall("SELECT job_id, scan_type, target, status, created_at FROM scan_jobs WHERE user_telegram_id=? ORDER BY id DESC LIMIT 20", (tg_id,))
-    if not rows:
-        await reply(update, "Scan History", [design.note("No scans yet.")],
-                    emoji=design.GLYPH["history"], markup=back_to_user_menu())
-        return
-    lines = design.signature("Scan History")
-    lines.append("")
-    for r in rows:
-        glyph, _ = design.status_word(r["status"])
-        lines.append(f"{glyph} {r['job_id']} · {r['scan_type']}")
-        lines.append(f"{r['target']} · {r['status']} · {str(r['created_at'])[:16]}")
-        lines.append("")
+    from bot.handlers.user_reports import build_report_view, report_items
+    items = await report_items(tg_id)
+    text, markup = build_report_view(items, page=1)
     await update.message.reply_text(
-        render("\n".join(lines)), parse_mode="HTML", reply_markup=back_to_user_menu(),
+        render(text), parse_mode="HTML", reply_markup=markup,
     )
 
 async def account_command(update: Update, context: ContextTypes.DEFAULT_TYPE):

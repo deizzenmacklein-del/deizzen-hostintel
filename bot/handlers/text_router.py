@@ -30,6 +30,16 @@ async def text_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         for key in ADMIN_TEXT_PROMPT_KEYS:
             context.user_data.pop(key, None)
 
+    if context.user_data.get("reports_search_mode"):
+        context.user_data.pop("reports_search_mode", None)
+        from bot.handlers.user_reports import build_report_view, report_items
+        items = await report_items(update.effective_user.id, query=text)
+        body, markup = build_report_view(items, page=1, query=text)
+        await update.message.reply_text(
+            render(body), parse_mode="HTML", reply_markup=markup,
+        )
+        return
+
     if context.user_data.get("ws_mode"):
         context.user_data.pop("ws_mode", None)
         _clear_admin_prompts()
@@ -54,6 +64,7 @@ async def text_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ("bot.handlers.reporting_ops", "handle_text"),
             ("bot.handlers.message_users", "handle_text"),
             ("bot.handlers.invoice_admin", "handle_text"),
+            ("bot.handlers.registry_views", "handle_text"),
         ):
             try:
                 mod = __import__(module_name, fromlist=[func_name])
