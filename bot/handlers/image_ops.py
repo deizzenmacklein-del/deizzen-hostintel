@@ -394,8 +394,10 @@ async def process_image_upload(update, context, tg_id, raw, filename, mime_type)
                 await _finish_cancelled(progress, scan_id)
                 return
             rotated = image.rotate(angle, expand=True, resample=Image.BICUBIC)
+            # A rotated screenshot has no browser bar at the top edge, so the
+            # retry runs the full-image pass only (no address-bar crop).
             more = await asyncio.to_thread(
-                ocr.run_ocr, rotated, bool(settings.get("top_region", True)),
+                ocr.run_ocr, rotated, False,
             )
             lines.extend(more)
             if await _is_cancelled(scan_id):
@@ -1255,9 +1257,9 @@ async def _export(q, tg_id, scan_id, fmt):
             design.warning("That image scan does not belong to this account."),
         ]), markup=_back_main())
         return
-    fmt = str(fmt or "txt").lower()
-    if fmt not in ("pdf", "txt", "csv", "xlsx"):
-        fmt = "txt"
+    fmt = str(fmt or "pdf").lower()
+    if fmt not in ("pdf", "csv", "xlsx"):
+        fmt = "pdf"
     from bot.report_export import build_image_export
     from bot.user_identity import get_user_identity
     owner = await get_user_identity(scan.get("user_telegram_id") or tg_id)
@@ -1611,7 +1613,7 @@ async def handle_image_callback(q, context, tg_id, data):
         return
 
     if action == "export":
-        fmt = parts[3] if len(parts) > 3 else "txt"
+        fmt = parts[3] if len(parts) > 3 else "pdf"
         if fmt == "menu":
             await _screen(q, "\n".join([
                 design.category(_emoji_get('reports.download', '📥'), "Download Image Report"), "",
@@ -1620,12 +1622,9 @@ async def handle_image_callback(q, context, tg_id, data):
             ]), markup=InlineKeyboardMarkup([
                 [
                     InlineKeyboardButton((_emoji_get('reports.pdf', '📄') + " PDF"), callback_data="image:export:%s:pdf" % scan_id),
-                    InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data="image:export:%s:txt" % scan_id),
-                ],
-                [
                     InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data="image:export:%s:csv" % scan_id),
-                    InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel XLSX"), callback_data="image:export:%s:xlsx" % scan_id),
                 ],
+                [InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel XLSX"), callback_data="image:export:%s:xlsx" % scan_id)],
                 [InlineKeyboardButton(
                     (_emoji_get('reports.generate', '📄') + " Back to Image Reports"), callback_data="image:reports:%s" % scan_id,
                 )],

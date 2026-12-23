@@ -56,7 +56,7 @@ def test_scan_completion_summary_without_dns_or_http_evidence_is_inconclusive():
     text = scan_completion_summary(scan)
     assert "SCAN COMPLETED SUCCESSFULLY" not in text
     assert "SUCCESSFULLY" not in text
-    assert "Save it as PDF or TXT" in text
+    assert "Save it as PDF, CSV or Excel" in text
     assert "Status: ⚪ INCONCLUSIVE" in text
     assert "IP: —" in text
     assert "HTTP: —" in text

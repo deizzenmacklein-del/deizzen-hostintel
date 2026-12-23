@@ -533,11 +533,11 @@ async def test_candidate_full_report_and_txt_export_are_wired(monkeypatch):
     assert "user:menu" in callbacks
 
     await discover_ops.handle_discovery_callback(
-        q, None, 1001, "dscan:SCAN-boundary:inspectexport:1:txt",
+        q, None, 1001, "dscan:SCAN-boundary:inspectexport:1:pdf",
     )
     assert q.message.documents
     document, filename = q.message.documents[-1]
-    assert filename.endswith("-www.wattex.com.txt")
+    assert filename.endswith("-www.wattex.com.pdf")
     assert document is not None
 
 

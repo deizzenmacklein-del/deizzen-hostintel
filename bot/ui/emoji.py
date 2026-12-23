@@ -135,7 +135,6 @@ DEFAULT_MAPPINGS = {
     "documents.warnings": ("Reports and Exports", "Report warnings", "⚠️", "Report warnings heading"),
     "documents.report_header": ("Reports and Exports", "Report header", "📄", "Report document heading marker"),
     "reports.pdf": ("Reports and Exports", "PDF", "📄", "PDF export"),
-    "reports.txt": ("Reports and Exports", "TXT", "📝", "TXT export"),
     "reports.csv": ("Reports and Exports", "CSV", "📊", "CSV export"),
     "reports.excel": ("Reports and Exports", "Excel", "📊", "Excel export"),
     "reports.generate": ("Reports and Exports", "Generate Report", "📄", "Generate report"),

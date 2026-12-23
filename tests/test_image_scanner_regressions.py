@@ -183,7 +183,9 @@ async def test_callback_router_export_menu_has_no_inline_keyboard_shadowing():
     assert update.callback_query.message.edits or update.callback_query.message.replies
     calls = callbacks_in(message_markup(update.callback_query.message))
     assert "export:SCAN-ok:pdf" in calls
-    assert "export:SCAN-ok:txt" in calls
+    assert "export:SCAN-ok:csv" in calls
+    assert "export:SCAN-ok:xlsx" in calls
+    assert "export:SCAN-ok:txt" not in calls
     assert "export:SCAN-ok:menu" not in calls
 
 
@@ -216,17 +218,22 @@ async def test_pdf_report_download_is_confirmed_after_delivery():
 
 
 @pytest.mark.asyncio
-async def test_txt_report_download_is_confirmed_after_delivery():
+async def test_txt_export_is_removed_and_csv_download_is_confirmed_after_delivery():
     from bot.handlers.image_ops import handle_image_callback
 
     scan_id, _scan = await _stored_scan()
     q = FakeQuery()
-    await handle_image_callback(q, FakeContext(), 1001, "image:export:%s:txt" % scan_id)
-    assert [name for name, _doc in q.message.documents] == ["%s.txt" % scan_id]
-    body = q.message.documents[0][1].decode("utf-8")
-    assert "IMAGE INTELLIGENCE REPORT" in body
-    assert scan_id in body
+    await handle_image_callback(q, FakeContext(), 1001, "image:export:%s:csv" % scan_id)
+    assert [name for name, _doc in q.message.documents] == ["%s.csv" % scan_id]
+    body = q.message.documents[0][1].decode("utf-8-sig")
+    assert scan_id in body and "DEIZZEN HOSTINTEL" in body
     assert any("IMAGE REPORT DOWNLOAD SENT" in visible(text) for text, _ in q.message.replies)
+
+    # A legacy TXT callback never produces a TXT file.
+    q2 = FakeQuery()
+    await handle_image_callback(q2, FakeContext(), 1001, "image:export:%s:txt" % scan_id)
+    assert q2.message.documents
+    assert not any(name.endswith(".txt") for name, _doc in q2.message.documents)
 
 
 @pytest.mark.asyncio
@@ -795,10 +802,10 @@ async def test_reports_and_downloads_match_the_requested_scan():
     assert "IMG-aaaa000001" not in shown
 
     q = FakeQuery()
-    await handle_image_callback(q, FakeContext(), 1001, "image:export:%s:txt" % scan_a)
+    await handle_image_callback(q, FakeContext(), 1001, "image:export:%s:csv" % scan_a)
     filename, doc = q.message.documents[0]
-    assert filename == "IMG-aaaa000001.txt"
-    body = doc.decode("utf-8")
+    assert filename == "IMG-aaaa000001.csv"
+    body = doc.decode("utf-8-sig")
     assert "alpha.example.com" in body
     assert "beta.example.org" not in body
 
@@ -1159,5 +1166,5 @@ async def test_confirmation_failure_after_document_delivery_does_not_raise():
     scan_id, _scan = await _stored_scan()
     message = ConfirmFailMessage(1001)
     q = FakeQuery(message=message)
-    await handle_image_callback(q, FakeContext(), 1001, "image:export:%s:txt" % scan_id)
-    assert [name for name, _doc in message.documents] == ["%s.txt" % scan_id]
+    await handle_image_callback(q, FakeContext(), 1001, "image:export:%s:csv" % scan_id)
+    assert [name for name, _doc in message.documents] == ["%s.csv" % scan_id]

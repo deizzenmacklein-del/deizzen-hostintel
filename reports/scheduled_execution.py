@@ -538,7 +538,12 @@ async def _execute_claimed(row, run, token, now, bot=None):
     db = await get_db()
     config = _config_for(row)
     report_type = row.get("report_type") or config.get("report_type") or "CONSOLIDATED"
-    fmt = config.get("format") or "pdf"
+    fmt = str(config.get("format") or "pdf").lower()
+    if fmt == "txt":
+        # TXT downloads were removed.  A legacy schedule keeps working by
+        # producing the equivalent PDF report instead.
+        fmt = "pdf"
+    config["format"] = fmt
     scope = row.get("scope") or "all"
     try:
         recipients = _recipient_ids(row)

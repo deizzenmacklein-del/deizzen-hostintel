@@ -273,12 +273,12 @@ async def test_schedule_crud_validation_and_timezone_dst():
     await reporting_ops.ensure_template()
     sid = await reporting_ops.save_schedule(
         1001,
-        "Daily Host | HOST_SCAN | scan:SCAN-sched | 8201 | DAILY | txt | UTC | 09:00 | overview,dns | compact",
+        "Daily Host | HOST_SCAN | scan:SCAN-sched | 8201 | DAILY | pdf | UTC | 09:00 | overview,dns | compact",
     )
     db = await get_db()
     row = await db.fetchone("SELECT * FROM scheduled_reports WHERE schedule_id=?", (sid,))
     assert row["report_type"] == "HOST_SCAN"
-    assert row["format"] == "txt"
+    assert row["format"] == "pdf"
     assert row["time_of_day"] == "09:00"
     assert row["timezone"] == "UTC"
     assert json.loads(row["config_json"])["sections"] == ["overview", "dns"]
@@ -326,7 +326,7 @@ async def test_schedule_crud_validation_and_timezone_dst():
 
 
 async def _insert_schedule(schedule_id, *, next_run, report_type="HOST_SCAN",
-                           scope="scan:SCAN-sched", recipients="8201", fmt="txt",
+                           scope="scan:SCAN-sched", recipients="8201", fmt="pdf",
                            max_attempts=3, timezone_name="UTC", frequency="DAILY",
                            config=None, enabled=1):
     db = await get_db()
@@ -356,7 +356,7 @@ async def test_scheduled_report_success_delivery_and_duplicate_prevention():
     assert len(bot.documents) == 1
     sent = bot.documents[0]
     assert sent["chat_id"] == 8201
-    assert sent["filename"].endswith(".txt") and sent["document"]
+    assert sent["filename"].endswith(".pdf") and sent["document"]
     db = await get_db()
     run = await db.fetchone("SELECT * FROM scheduled_report_runs WHERE schedule_id='SCH-OK'")
     assert run["status"] == "COMPLETED"
@@ -496,7 +496,7 @@ async def _seed_archived_report(scan_id="SCAN-bcast"):
     from reports.generation import generate_and_record
     await _seed_scan(scan_id, target="example.com")
     result = await generate_and_record(
-        1001, "HOST_SCAN", "txt", "scan:%s" % scan_id,
+        1001, "HOST_SCAN", "pdf", "scan:%s" % scan_id,
         {"sections": ["overview"], "layout": "detailed"},
     )
     assert result["ok"], result
@@ -532,7 +532,7 @@ async def test_stored_report_broadcast_scopes_results_duplicate_and_retry():
     assert "REPORT BROADCAST RESULT" in result_text
     assert len(ctx.bot.documents) == 2
     assert {doc["chat_id"] for doc in ctx.bot.documents} == {8301, 8302}
-    assert all(doc["document"] and doc["filename"].endswith(".txt") for doc in ctx.bot.documents)
+    assert all(doc["document"] and doc["filename"].endswith(".pdf") for doc in ctx.bot.documents)
     db = await get_db()
     batch = await db.fetchone("SELECT * FROM admin_message_batches ORDER BY id DESC LIMIT 1")
     assert batch["message_type"] == "REPORT"
@@ -737,11 +737,11 @@ async def test_report_formats_layouts_template_and_failure_metrics():
 
     compact = await generation.prepare_report(
         "HOST_SCAN", "scan:SCAN-fmt",
-        {"format": "txt", "layout": "compact", "sections": ["overview", "dns"]},
+        {"format": "pdf", "layout": "compact", "sections": ["overview", "dns"]},
     )
     detailed = await generation.prepare_report(
         "HOST_SCAN", "scan:SCAN-fmt",
-        {"format": "txt", "layout": "detailed", "sections": ["overview", "dns"]},
+        {"format": "pdf", "layout": "detailed", "sections": ["overview", "dns"]},
     )
     assert compact["layout"] == "compact" and detailed["layout"] == "detailed"
     compact_text = generation._text_document(compact, None)
@@ -751,7 +751,7 @@ async def test_report_formats_layouts_template_and_failure_metrics():
     assert "DNS & DOMAIN DETAILS" in detailed_text
     assert "TLS & CERTIFICATES" not in detailed_text  # unselected section excluded
 
-    for fmt in ("pdf", "txt", "csv", "xlsx"):
+    for fmt in ("pdf", "csv", "xlsx"):
         prep = await generation.prepare_report(
             "HOST_SCAN", "scan:SCAN-fmt",
             {"format": fmt, "layout": "detailed", "sections": ["overview", "dns"]},
@@ -760,9 +760,6 @@ async def test_report_formats_layouts_template_and_failure_metrics():
         assert filename == "SCAN-fmt.%s" % fmt
         if fmt == "pdf":
             assert doc.startswith(b"%PDF")
-        elif fmt == "txt":
-            assert b"HOST SCAN REPORT" in doc or b"Host Scan Report" in doc
-            assert b"DNS & DOMAIN DETAILS" in doc
         elif fmt == "csv":
             assert doc.startswith(b"\xef\xbb\xbf")
             assert b"DNS & DOMAIN DETAILS" in doc
@@ -782,7 +779,7 @@ async def test_report_formats_layouts_template_and_failure_metrics():
         "branding": False, "footer": "CUSTOM FOOTER", "sections": ["overview"],
     })
     await db.update("report_templates", {"config_json": json.dumps(config)}, "template_id='default'")
-    prepared = await generation.prepare_report("HOST_SCAN", "scan:SCAN-fmt", {"format": "txt"})
+    prepared = await generation.prepare_report("HOST_SCAN", "scan:SCAN-fmt", {"format": "pdf"})
     assert prepared["sections"] == ["overview"]
     assert prepared["layout"] == "compact"
     custom_text = generation._text_document(prepared, None)
@@ -800,7 +797,7 @@ async def test_report_formats_layouts_template_and_failure_metrics():
     assert fallback["title"] == generation.DEFAULT_TEMPLATE_CONFIG["title"]
 
     # Failed generation is stored in report_records so metrics show it.
-    failure = await generation.generate_and_record(1001, "HOST_SCAN", "txt", "scan:SCAN-NOPE", {})
+    failure = await generation.generate_and_record(1001, "HOST_SCAN", "pdf", "scan:SCAN-NOPE", {})
     assert failure["ok"] is False
     failed = await db.fetchone("SELECT * FROM report_records WHERE report_id=?", (failure["report_id"],))
     assert failed["status"] == "FAILED" and failed["error"]
@@ -808,8 +805,8 @@ async def test_report_formats_layouts_template_and_failure_metrics():
     assert await db.fetchone("SELECT * FROM operation_failures WHERE category='REPORT'") is not None
     metrics = await reporting_ops.metrics("all")
     assert metrics["report_failures"] == 1
-    ok = await generation.generate_and_record(1001, "HOST_SCAN", "txt", "scan:SCAN-fmt",
-                                               {"sections": ["overview"], "format": "txt"})
+    ok = await generation.generate_and_record(1001, "HOST_SCAN", "pdf", "scan:SCAN-fmt",
+                                               {"sections": ["overview"], "format": "pdf"})
     assert ok["ok"] is True
     metrics = await reporting_ops.metrics("all")
     assert metrics["report_failures"] == 1  # success does not hide the real failure
@@ -817,12 +814,12 @@ async def test_report_formats_layouts_template_and_failure_metrics():
     # Archived report can be loaded and re-exported.
     record = await db.fetchone("SELECT * FROM report_records WHERE report_id=?", (ok["report_id"],))
     loaded, filename, _rtype = await generation.load_report_file(record)
-    assert loaded and filename.endswith(".txt")
+    assert loaded and filename.endswith(".pdf")
     await db.update("report_records", {"storage_path": None}, "report_id=?", (ok["report_id"],))
     regenerated, filename2, _rtype = await generation.load_report_file(record)
-    assert regenerated and filename2.endswith(".txt")
+    assert regenerated and filename2.endswith(".pdf")
     q_export = _Query()
-    doc, _fn = await reporting_ops.generate_export(q_export, 1001, "txt", "SCAN-fmt")
+    doc, _fn = await reporting_ops.generate_export(q_export, 1001, "pdf", "SCAN-fmt")
     assert doc and len(q_export.message.documents) == 1
 
     # Another real report type works without fiction.
@@ -1246,7 +1243,7 @@ async def test_suspended_admin_permissions_and_schedule_write_guards():
     })
     assert await has_permission(8801, PERM_REPORTS) is True
     sid = await reporting_ops.save_schedule(
-        8801, "Allowed | HOST_SCAN | all | 8201 | DAILY | txt | UTC | 09:00 | overview | compact",
+        8801, "Allowed | HOST_SCAN | all | 8201 | DAILY | pdf | UTC | 09:00 | overview | compact",
     )
     # A suspended administrator cannot keep using stale administrator rights.
     await set_user_state(8801, "SUSPENDED", actor_id=1001, reason="review",
@@ -1254,11 +1251,11 @@ async def test_suspended_admin_permissions_and_schedule_write_guards():
     assert await has_permission(8801, PERM_REPORTS) is False
     with pytest.raises(PermissionError):
         await reporting_ops.save_schedule(
-            8801, "Denied | HOST_SCAN | all | 8201 | DAILY | txt | UTC | 09:00 | overview | compact",
+            8801, "Denied | HOST_SCAN | all | 8201 | DAILY | pdf | UTC | 09:00 | overview | compact",
         )
     with pytest.raises(PermissionError):
         await reporting_ops.edit_schedule(
-            8801, sid, "Changed | HOST_SCAN | all | 8201 | DAILY | txt | UTC | 09:00 | overview | compact",
+            8801, sid, "Changed | HOST_SCAN | all | 8201 | DAILY | pdf | UTC | 09:00 | overview | compact",
         )
     row = await db.fetchone("SELECT name FROM scheduled_reports WHERE schedule_id=?", (sid,))
     assert row["name"] == "Allowed"

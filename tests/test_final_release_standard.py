@@ -195,32 +195,42 @@ def test_discovery_workbook_has_required_sheets_and_sequential_registry_rows():
     assert "POWERED BY DEIZZEN" not in verified
 
 
-def test_csv_outputs_start_with_headers_and_never_contain_branding_rows():
+def test_csv_outputs_match_the_pdf_report_information_and_branding():
     scan = _sample_scan()
     host_data = host_scan_csv(scan, job_id="SCAN-REG-1")
     assert host_data.startswith(b"\xef\xbb\xbf")
     assert b"\r\n" in host_data
-    rows = list(csv.reader(io.StringIO(host_data.decode("utf-8-sig"))))
-    assert rows[0] == list(HOST_REGISTRY_HEADERS)
-    assert len(rows) == 2
-    assert rows[1][0] == "001"
-    assert len(rows[1]) == len(rows[0])
-    assert "DOCUMENT INFORMATION" not in host_data.decode("utf-8-sig")
-    assert "POWERED BY DEIZZEN" not in host_data.decode("utf-8-sig")
-    assert rows[0][:3] == ["No.", "Host", "IP"]
-    assert not any(any(ord(ch) > 127 for ch in header) for header in rows[0])
+    host_text = host_data.decode("utf-8-sig")
+    rows = list(csv.reader(io.StringIO(host_text)))
+    header = rows[0]
+    assert header[0] == "Section"
+    for expected in HOST_REGISTRY_HEADERS:
+        assert expected in header
+    assert "Field" in header and "Value" in header
+    assert all(len(row) == len(header) for row in rows)
+    registry = [row for row in rows[1:] if row[0] == "HOST REGISTRY"]
+    assert len(registry) == 1
+    assert registry[0][header.index("No.")] == "001"
+    assert registry[0][header.index("Host")] == scan["host"]
+    assert "DEIZZEN HOSTINTEL" in host_text
+    assert "POWERED BY DEIZZEN 001" in host_text
+    assert "FINAL CLASSIFICATION" in host_text
+    assert "REPORT INFORMATION" in host_text
+    assert not any(any(ord(ch) > 127 for ch in cell) for cell in header)
 
     disc_text = discovery_csv(_discovery_payload()).decode("utf-8-sig")
     disc_rows = list(csv.reader(io.StringIO(disc_text)))
-    assert disc_rows[0] == list(DISCOVERY_HEADERS)
-    # Every host appears once, numbered sequentially from 001.
-    hosts = [row[1] for row in disc_rows[1:]]
+    assert disc_rows[0][0] == "Section"
+    dataset = [row for row in disc_rows[1:] if row[0] == "SUBDOMAIN DISCOVERY DATASET"]
+    no_index = disc_rows[0].index("No.")
+    host_index = disc_rows[0].index("Host")
+    hosts = [row[host_index] for row in dataset]
     assert len(hosts) == len(set(hosts))
-    assert [row[0] for row in disc_rows[1:]] == [
-        "%03d" % i for i in range(1, len(disc_rows))
+    assert [row[no_index] for row in dataset] == [
+        "%03d" % i for i in range(1, len(dataset) + 1)
     ]
     assert "www.example.com" in hosts and "gone.example.com" in hosts
-    assert "DOCUMENT INFORMATION" not in disc_text
+    assert "DEIZZEN HOSTINTEL" in disc_text
 
     image_text = image_scan_csv({
         "image_scan_id": "IMG-REG-1", "filename": "shot, one.png",
@@ -238,10 +248,12 @@ def test_csv_outputs_start_with_headers_and_never_contain_branding_rows():
     }).decode("utf-8-sig")
     image_rows = list(csv.reader(io.StringIO(image_text)))
     assert image_rows[0][0] == "Section"
-    assert len(image_rows) == 3
+    assert len(image_rows) > 3
     assert all(len(row) == len(image_rows[0]) for row in image_rows)
     joined = "\n".join(",".join(row) for row in image_rows)
-    assert "api.example.com" in joined and "Linked" in joined or "LINKED" in joined
+    assert "api.example.com" in joined
+    assert "HOST INVESTIGATION" in joined
+    assert "DEIZZEN HOSTINTEL" in image_text
 
     # Generic helper also keeps exact escaping and a single header row.
     clean = branded_csv([(

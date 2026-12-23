@@ -1,4 +1,4 @@
-"""Report generation (TXT, PDF, CSV)."""
+"""Legacy plain-text PDF helper (PDF and CSV exports live in reports/)."""
 from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
 import io
@@ -88,7 +88,3 @@ def text_to_pdf(title, text):
     c.save()
     buf.seek(0)
     return buf.read()
-
-
-def txt_bytes(text):
-    return text.encode("utf-8")

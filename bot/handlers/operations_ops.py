@@ -474,12 +474,9 @@ async def show_scan_detail(q, tg_id, job_id):
     if str(row.get("status") or "").upper() in ("COMPLETED", "SUCCESS", "PARTIAL"):
         kb.append([
             InlineKeyboardButton((_emoji_get('ui.pdf_661174', '📕') + " PDF"), callback_data="export:%s:pdf" % row.get("job_id")),
-            InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data="export:%s:txt" % row.get("job_id")),
-        ])
-        kb.append([
             InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data="export:%s:csv" % row.get("job_id")),
-            InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data="export:%s:xlsx" % row.get("job_id")),
         ])
+        kb.append([InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data="export:%s:xlsx" % row.get("job_id"))])
     kb.append([
         InlineKeyboardButton(("%s Refresh" % _emoji_get("navigation.refresh", '🔄')), callback_data="admin:ops:detail:%s" % row.get("job_id")),
         InlineKeyboardButton((_emoji_get('ui.scan_list_cc4fd3', '📋') + " Scan List"), callback_data="admin:ops:list:all:1"),

@@ -435,17 +435,18 @@ def _state(scan):
 
 def _report_information(scan, styles, owner=None, scan_type=None,
                         reference=None):
-    """Document identity, branding and the real report owner."""
-    rows = [
-        ("Brand", BRAND),
-        ("Prepared by", PREPARED_BY),
-        ("Report owner", owner_label(owner) if owner is not None else "Account not available"),
-        ("Scan type", scan_type or (scan or {}).get("scan_type") or "Host Scanner"),
-        ("Reference", reference or (scan or {}).get("job_id") or "-"),
-        ("Contact phone", CONTACT_PHONE),
-        ("Telegram", TELEGRAM_USERNAME),
-        ("WhatsApp", "%s (%s)" % (WHATSAPP, WHATSAPP_USERNAME)),
-    ]
+    """Document identity, branding and the real report owner.
+
+    Rows come from the shared report model so CSV and Excel carry the same
+    report information.
+    """
+    from reports.report_model import report_information_rows
+
+    rows = report_information_rows(
+        owner=owner,
+        scan_type=scan_type or (scan or {}).get("scan_type") or "Host Scanner",
+        reference=reference or (scan or {}).get("job_id") or "-",
+    )
     return _section("🧾 REPORT INFORMATION", rows, TEAL, styles)
 
 
@@ -494,31 +495,9 @@ def _executive_summary(scan, styles, job_id=None):
 
 def _final_classification(scan, styles):
     """Final shared classification and conclusion at the end of findings."""
-    http = scan.get("http") or {}
-    try:
-        from bot.handlers.scan_nav import host_classification
-        classification = host_classification(scan)
-    except Exception:
-        classification = scan.get("classification") or scan.get("status") or "INCONCLUSIVE"
-    result = scan.get("status") or scan.get("result") or classification
-    https = http.get("https_status")
-    http_code = http.get("http_status")
-    evidence = []
-    if https is not None:
-        evidence.append(f"HTTPS {https}")
-    if http_code is not None:
-        evidence.append(f"HTTP {http_code}")
-    conclusion = (
-        "The host is reachable and classified from observed scan evidence."
-        if classification and "WORKING" in str(classification).upper()
-        else "The classification follows the recorded HTTP, DNS and scanner evidence."
-    )
-    rows = [
-        ("Classification", classification),
-        ("Scan result", result),
-        ("Observed HTTP evidence", ", ".join(evidence) or "Not tested"),
-        ("Conclusion", conclusion),
-    ]
+    from reports.report_model import host_final_classification
+
+    rows = host_final_classification(scan)
     return _section("📊 FINAL CLASSIFICATION & CONCLUSION", rows, GREEN, styles)
 
 
@@ -527,48 +506,24 @@ def _story(scan, styles, owner=None, scan_type=None, reference=None):
 
     Findings come first; Report Information is always at the end.
     """
-    from bot.ui.host_report import section_definitions
+    from reports.report_model import host_findings_sections, host_warnings
 
     scan = scan or {}
     story = []
-    sections = {
-        item["key"]: item for item in section_definitions(scan, full=True)
-        if item["available"]
-    }
-    # Required report order: executive summary, host identity, IP/DNS,
-    # HTTP/HTTPS, redirect, hosting, TLS/WebSocket, security, subdomain
-    # discovery, diagnostics, final classification, report information.
-    ordered_keys = [
-        "summary", "dns", "http", "redirect", "ip", "tech", "cdn",
-        "tls", "ports", "security", "related", "dnssec", "perf",
-        "response", "hotspot",
-    ]
+    # Required report order comes from the shared report model: executive
+    # summary, findings in reporting order, warnings, final classification,
+    # report information and branding.
     story.extend(_executive_summary(scan, styles, job_id=reference))
     section_number = 0
-    for key in ordered_keys:
-        section = sections.get(key)
-        if not section:
-            continue
+    for section in host_findings_sections(scan):
         section_number += 1
-        rows = []
-        for kind, label, value in section.get("rows") or []:
-            if kind == "field" and value not in (None, "", [], {}):
-                rows.append((str(label), value))
-            elif kind == "bullet" and value not in (None, "", [], {}):
-                rows.append(("•", value))
-            elif kind == "note" and value not in (None, "", [], {}):
-                rows.append(("Note", value))
         story.extend(_section(
-            f"{section['emoji']} {section_number}. {section['title']}",
-            rows,
+            f"{section['emoji']} {section_number}. {section.get('name') or section['title']}",
+            section.get("rows") or [],
             BLUE if section_number % 2 else TEAL,
             styles,
         ))
-    errors = [
-        str(error) for error in
-        list(scan.get("errors") or []) + list((scan.get("http") or {}).get("errors") or [])
-        if str(error).strip()
-    ]
+    errors = host_warnings(scan)
     if errors:
         story.extend(_section(
             "⚠️ WARNINGS",

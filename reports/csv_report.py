@@ -1,9 +1,10 @@
 """Structured CSV exports with safe encoding and escaping.
 
-A CSV file is one clean tabular dataset: the first row is the real column
-header row and every following row is one record.  Branding and export
-metadata are never written before the header.  They live on the Metadata
-worksheet of an XLSX workbook or in the report body of a TXT/PDF document.
+A CSV file starts with a ``Section`` column so report information, findings,
+warnings and final classification follow the same order as the PDF.  The
+report information block is clearly labelled in that column rather than
+mixed into data records.  Branding and export metadata also live on the
+Metadata worksheet of an XLSX workbook and in the PDF document information.
 
 The table builders are shared with the Excel writer, so CSV and Excel keep the
 same columns and values.  Files use UTF-8 with BOM and CRLF line endings so
@@ -101,7 +102,7 @@ def _status_mark(value):
 
 
 def branded_csv(sections, owner=None, report_type=None, generated_at=None,
-                report_meta=None):
+                report_meta=None, column_order=None):
     """Build one clean CSV table with the real column headers on row 1.
 
     Multiple sections with identical headers are joined into the same table.
@@ -127,10 +128,14 @@ def branded_csv(sections, owner=None, report_type=None, generated_at=None,
         # Multiple sections stay in one consistent table and keep their
         # section name, even when they share the same field/value headers.
         headers = ["Section"]
+        ordered_headers = list(column_order or [])
         for _title, hdrs, _rows in prepared:
             for header in hdrs:
-                if header not in headers:
-                    headers.append(header)
+                if header not in ordered_headers:
+                    ordered_headers.append(header)
+        for header in ordered_headers:
+            if header not in headers:
+                headers.append(header)
         rows = []
         for title, hdrs, section_rows in prepared:
             for row in section_rows:
@@ -583,11 +588,48 @@ def host_scan_tables(scan, job_id=None, scan_type="HOST_SCAN"):
 
 def host_scan_csv(scan, job_id=None, owner=None, scan_type="HOST_SCAN",
                   generated_at=None):
-    """One clean horizontal host-registry table."""
-    sections, _meta, _report_type = host_scan_tables(scan, job_id, scan_type)
+    """Report CSV aligned with the PDF: same summary, registry, findings,
+    classification, report information and attribution."""
+    from reports.report_model import host_report_model
+
+    generated = generated_at or _now()
+    report_type = {
+        "HOST_SCAN": "Host Scanner Report",
+        "SNI_SCAN": "TLS & SNI Report",
+        "WS_TEST": "WebSocket Report",
+        "PORT_SCAN": "Port & Service Report",
+    }.get(str(scan_type or "").upper(), "Scan Report")
+    if str(scan_type or "").upper() != "HOST_SCAN":
+        sections, _meta, _report_type = host_scan_tables(scan, job_id, scan_type)
+        return branded_csv(
+            sections, owner=owner, report_type=report_type,
+            generated_at=generated,
+        )
+    model = host_report_model(
+        scan, job_id=job_id, owner=owner, scan_type="Host Scanner",
+        generated_at=generated,
+    )
+    sections = [
+        ("REPORT INFORMATION", ["Field", "Value"], model["branding"]),
+        ("EXECUTIVE SUMMARY", ["Field", "Value"],
+         model["executive_summary"] + model["stats"]),
+        ("HOST REGISTRY", model["registry"][0], model["registry"][1]),
+    ]
+    for section in model["sections"]:
+        sections.append((section["title"], ["Field", "Value"], section["rows"]))
+    if model["warnings"]:
+        sections.append((
+            "WARNINGS", ["Field", "Value"],
+            [("Warning %d" % (index + 1), error) for index, error in enumerate(model["warnings"])],
+        ))
+    sections.append((
+        "FINAL CLASSIFICATION & CONCLUSION", ["Field", "Value"],
+        model["final_classification"],
+    ))
     return branded_csv(
-        sections, owner=owner, report_type=_report_type,
-        generated_at=generated_at or _now(),
+        sections, owner=owner, report_type=report_type,
+        generated_at=generated,
+        column_order=list(HOST_REGISTRY_HEADERS) + ["Field", "Value"],
     )
 
 
@@ -828,13 +870,45 @@ def discovery_table(payload):
 
 
 def discovery_csv(payload, owner=None, generated_at=None):
-    """One structured discovery table with a clear Status column."""
+    """Discovery dataset with report information, summary and attribution."""
+    from reports.report_model import branding_information_rows
+
     payload = payload or {}
+    result = payload.get("discovery") or {}
     headers, rows, meta = discovery_table(payload)
+    generated = generated_at or _now()
+    reference = payload.get("job_id") or "-"
+    info = branding_information_rows(
+        owner=owner, scan_type="Subdomain Discovery Report",
+        reference=reference, generated_at=generated,
+    )
+    try:
+        verified = len(discovery_category_items(payload, "verified"))
+        priority = len(discovery_category_items(payload, "priority"))
+        unverified = len(discovery_category_items(payload, "unverified"))
+        rejected = len(discovery_category_items(payload, "rejected"))
+    except Exception:
+        verified = priority = unverified = rejected = 0
+    summary = [
+        ("Original target", result.get("domain") or payload.get("domain") or "-"),
+        ("Scan reference", reference),
+        ("Scan status", payload.get("status") or "-"),
+        ("Observed at", payload.get("timestamp") or result.get("observed_at") or "-"),
+        ("Total discovered hosts", len(result.get("candidates") or [])),
+        ("Verified hosts", verified),
+        ("Priority hosts", priority),
+        ("Unverified hosts", unverified),
+        ("Rejected hosts", rejected),
+    ]
     return branded_csv(
-        [("SUBDOMAIN DISCOVERY DATASET", headers, rows)],
+        [
+            ("REPORT INFORMATION", ["Field", "Value"], info),
+            ("EXECUTIVE SUMMARY", ["Field", "Value"], summary),
+            ("SUBDOMAIN DISCOVERY DATASET", headers, rows),
+        ],
         owner=owner, report_type="Subdomain Discovery Report",
-        generated_at=generated_at or _now(), report_meta=meta,
+        generated_at=generated, report_meta=meta,
+        column_order=list(DISCOVERY_HEADERS) + ["Field", "Value"],
     )
 
 
@@ -969,9 +1043,14 @@ def image_scan_tables(scan):
 
 
 def image_scan_csv(scan, owner=None, generated_at=None):
-    sections, meta = image_scan_tables(scan)
+    """Image report CSV with the same sections and branding as the PDF."""
+    from reports.report_model import image_report_model
+
+    model = image_report_model(
+        scan, owner=owner, generated_at=generated_at or _now(),
+    )
     return branded_csv(
-        sections,
+        list(model["sections"]),
         owner=owner, report_type="Image Scanner Report",
-        generated_at=generated_at or _now(), report_meta=meta,
+        generated_at=model["generated_at"],
     )

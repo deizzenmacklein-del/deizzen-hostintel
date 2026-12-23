@@ -412,7 +412,7 @@ def reports_text(scan):
         design.field("Linked investigations", len(scan.get("links") or [])),
         "",
         design.note("The report contains extraction evidence and linked investigation references."),
-        design.note("Choose PDF, TXT, CSV or Excel XLSX to download this scan's report."),
+        design.note("Choose PDF, CSV or Excel XLSX to download this scan's report."),
     ])
 
 
@@ -433,7 +433,7 @@ def settings_text(settings):
 
 
 def summary_report(scan):
-    """A complete, copyable image intelligence report for TXT and PDF."""
+    """A complete, copyable image intelligence report for the PDF view."""
     targets = scan.get("targets") or []
     links = scan.get("links") or []
     grouped = group_targets_by_root(targets)

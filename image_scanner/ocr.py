@@ -5,10 +5,14 @@ the OCR call are kept separate so the bot can report an honest unavailable
 state instead of crashing when an optional engine is missing, and so tests can
 use a deterministic engine without a network or model download.
 """
+import hashlib
 import importlib.util
 import io
+import re
 import threading
+import time
 import warnings
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
@@ -24,6 +28,18 @@ ALLOWED_FORMATS = {"PNG", "JPEG", "WEBP", "BMP", "GIF", "TIFF"}
 _RUN_LOCK = threading.Lock()
 _ENGINE = None
 _ENGINE_LOCK = threading.Lock()
+
+# A small cache for identical images.  Re-uploading the same screenshot (or a
+# duplicate in a batch) returns the stored OCR lines and skips the engine.
+_OCR_CACHE = OrderedDict()
+_OCR_CACHE_MAX = 24
+
+# A line that looks like a URL, hostname or IP address.  Used to decide whether
+# more OCR passes can add readable targets without repeating full-image OCR.
+_SIGNAL_RE = re.compile(
+    r"(?i)(?:https?://|www\.|[a-z0-9-]+\.[a-z]{2,63}\b|\b\d{1,3}(?:\.\d{1,3}){3}\b)"
+)
+_TOP_BAND = 0.30
 
 
 class ImageValidationError(ValueError):
@@ -87,10 +103,11 @@ def get_engine():
 
 
 def reset_engine():
-    """Drop the cached engine (tests and controlled reloads)."""
+    """Drop the cached engine and OCR cache (tests and controlled reloads)."""
     global _ENGINE
     with _ENGINE_LOCK:
         _ENGINE = None
+    _OCR_CACHE.clear()
 
 
 def validate_image(data):
@@ -170,7 +187,7 @@ def _bounded_resize(image, min_width=1000, max_width=2400):
 
 def _normalised(image):
     """A readable base image: dark mode inverted and size bounded."""
-    rgb = image.convert("RGB")
+    rgb = image if image.mode == "RGB" else image.convert("RGB")
     try:
         luminance = ImageOps.grayscale(rgb)
         mean = sum(luminance.resize((32, 32)).getdata()) / 1024.0
@@ -181,6 +198,28 @@ def _normalised(image):
     return _bounded_resize(rgb)
 
 
+def _base_variant(image):
+    """Base OCR image.  A small white border stops the detector clipping a
+    leading glyph at the image edge."""
+    return ImageOps.expand(_normalised(image), border=16, fill="white")
+
+
+def _enhanced_variant(base):
+    """Higher-contrast variant for faint or low-quality screenshots."""
+    enhanced = ImageOps.autocontrast(ImageOps.grayscale(base), cutoff=1).convert("RGB")
+    return ImageEnhance.Sharpness(enhanced).enhance(1.35)
+
+
+def _top_variant(base):
+    """Upscaled crop of the browser address-bar area."""
+    width, height = base.size
+    crop_height = max(48, int(height * _TOP_BAND))
+    if crop_height >= height:
+        return None
+    top = base.crop((0, 0, width, crop_height))
+    return _bounded_resize(top, min_width=1400, max_width=3000)
+
+
 def preprocess_variants(image, top_region=True):
     """Return named OCR variants, including an address-bar crop.
 
@@ -188,22 +227,15 @@ def preprocess_variants(image, top_region=True):
     smaller than page text.  A dedicated upscaled crop is the reason a URL in
     the address bar is read even when the rest of the page is low contrast.
     """
-    # A small white border stops the detector clipping a leading "l" or a
-    # one-pixel address-bar glyph at the image edge.
-    base = ImageOps.expand(_normalised(image), border=16, fill="white")
+    base = _base_variant(image)
     variants = [("full", base)]
     try:
-        enhanced = ImageOps.autocontrast(ImageOps.grayscale(base), cutoff=1).convert("RGB")
-        enhanced = ImageEnhance.Sharpness(enhanced).enhance(1.35)
-        variants.append(("enhanced", enhanced))
+        variants.append(("enhanced", _enhanced_variant(base)))
     except Exception:
         pass
     if top_region:
-        width, height = base.size
-        crop_height = max(48, int(height * 0.30))
-        if crop_height < height:
-            top = base.crop((0, 0, width, crop_height))
-            top = _bounded_resize(top, min_width=1400, max_width=3000)
+        top = _top_variant(base)
+        if top is not None:
             variants.append(("top", top))
     return variants
 
@@ -253,18 +285,108 @@ def _run_engine(engine, image, region):
     return lines
 
 
-def run_ocr(image, top_region=True, engine=None, variants=None):
+def _has_signal(lines):
+    return any(_SIGNAL_RE.search(line.text or "") for line in lines)
+
+
+def _top_band_needs_pass(lines, base_height):
+    """The address-bar crop is needed only when the full pass did not read
+    a reliable target from the top band of the screenshot."""
+    limit = base_height * _TOP_BAND
+    saw_text = False
+    for line in lines:
+        ys = []
+        for point in line.box or []:
+            if isinstance(point, (list, tuple)) and len(point) >= 2:
+                try:
+                    ys.append(float(point[1]))
+                except (TypeError, ValueError):
+                    pass
+        if not ys or min(ys) > limit:
+            continue
+        saw_text = True
+        if _SIGNAL_RE.search(line.text or "") and line.confidence >= 0.80:
+            return False
+    return True
+
+
+def _needs_enhanced(lines):
+    """Contrast enhancement is needed only when the full pass found no
+    target or only low-confidence text."""
+    if not lines:
+        return True
+    if not _has_signal(lines):
+        return True
+    try:
+        return max(line.confidence for line in lines) < 0.75
+    except ValueError:
+        return True
+
+
+def _cache_key(image, top_region):
+    try:
+        digest = hashlib.sha256(image.tobytes()).hexdigest()
+    except Exception:
+        return None
+    return (digest, image.size, bool(top_region))
+
+
+def run_ocr(image, top_region=True, engine=None, variants=None, timings=None):
     """OCR an image and return de-duplicated lines in reading order.
 
     ``engine`` is injectable for deterministic tests.  A missing production
     engine raises :class:`OcrUnavailable`, which the handler reports honestly
     instead of claiming that an image contained no hosts.
+
+    Passes are adaptive: the full image runs first; the address-bar crop runs
+    only when the full pass did not already read a reliable target in the top
+    band, and the contrast variant runs only when the full pass found no
+    target or only low-confidence text.  Supplied ``variants`` and an injected
+    ``engine`` always run every variant (deterministic tests).
     """
+    use_cache = engine is None and variants is None
+    cache_key = _cache_key(image, top_region) if use_cache else None
+    if cache_key and cache_key in _OCR_CACHE:
+        _OCR_CACHE.move_to_end(cache_key)
+        return [OcrLine(line.text, line.confidence, list(line.box), line.region)
+                for line in _OCR_CACHE[cache_key]]
     engine = engine or get_engine()
-    variants = variants if variants is not None else preprocess_variants(image, top_region)
+    prof = timings if isinstance(timings, dict) else None
+    if prof is not None:
+        prof.setdefault("passes", [])
     lines = []
-    for region, variant in variants:
-        lines.extend(_run_engine(engine, variant, "top" if region == "top" else "full"))
+    if variants is not None or not use_cache:
+        variants = variants if variants is not None else preprocess_variants(image, top_region)
+        for region, variant in variants:
+            started = time.perf_counter()
+            lines.extend(_run_engine(engine, variant, "top" if region == "top" else "full"))
+            if prof is not None:
+                prof["passes"].append((region, round(time.perf_counter() - started, 4)))
+    else:
+        base = _base_variant(image)
+        started = time.perf_counter()
+        full_lines = _run_engine(engine, base, "full")
+        lines.extend(full_lines)
+        if prof is not None:
+            prof["passes"].append(("full", round(time.perf_counter() - started, 4)))
+        # The contrast variant is kept for every image: it recovers tokens the
+        # flat pass joins or misses (for example "Server203.0.113.25").
+        try:
+            started = time.perf_counter()
+            enhanced_lines = _run_engine(engine, _enhanced_variant(base), "full")
+            lines.extend(enhanced_lines)
+            if prof is not None:
+                prof["passes"].append(("enhanced", round(time.perf_counter() - started, 4)))
+        except Exception:
+            enhanced_lines = []
+        combined = full_lines + enhanced_lines
+        if top_region:
+            top = _top_variant(base)
+            if top is not None and _top_band_needs_pass(combined, base.size[1]):
+                started = time.perf_counter()
+                lines.extend(_run_engine(engine, top, "top"))
+                if prof is not None:
+                    prof["passes"].append(("top", round(time.perf_counter() - started, 4)))
 
     best = {}
     for line in lines:
@@ -288,7 +410,14 @@ def run_ocr(image, top_region=True, engine=None, variants=None):
 
     ordered.sort(key=_sort_key)
     ordered = _drop_one_char_url_variants(ordered)
-    return ordered[:300]
+    ordered = ordered[:300]
+    if use_cache and cache_key:
+        _OCR_CACHE[cache_key] = [OcrLine(line.text, line.confidence, list(line.box), line.region)
+                                 for line in ordered]
+        _OCR_CACHE.move_to_end(cache_key)
+        while len(_OCR_CACHE) > _OCR_CACHE_MAX:
+            _OCR_CACHE.popitem(last=False)
+    return ordered
 
 
 def _url_parts(text):

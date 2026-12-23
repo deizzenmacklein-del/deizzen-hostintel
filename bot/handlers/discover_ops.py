@@ -477,7 +477,6 @@ def _format_menu(job_id, kind, back_callback, scope_arg=""):
     """One Download menu: format choices appear only after Download is chosen."""
     formats = (
         ("pdf", _emoji_get('reports.pdf', '📄') + " PDF"),
-        ("txt", _emoji_get('reports.txt', '📝') + " TXT"),
         ("csv", _emoji_get('reports.csv', '📊') + " CSV"),
         ("xlsx", _emoji_get('ui.excel_11eb15', '📗') + " Excel XLSX"),
     )
@@ -1614,7 +1613,7 @@ async def handle_discovery_callback(q, context, tg_id, data):
 
     if action == "catexport":
         category = arg if arg in discovery_view.CATEGORY_TITLES else discovery_view.VERIFIED
-        fmt = arg2 if arg2 in ("pdf", "txt", "csv", "xlsx") else "txt"
+        fmt = arg2 if arg2 in ("pdf", "csv", "xlsx") else "pdf"
         from bot.report_export import build_discovery_export
         from bot.user_identity import get_user_identity
         identity = await get_user_identity(owner if owner is not None else tg_id)
@@ -1711,7 +1710,7 @@ async def handle_discovery_callback(q, context, tg_id, data):
             if action == "inspectexport":
                 from bot.report_export import build_discovery_export
                 from bot.user_identity import get_user_identity
-                fmt = arg2 if arg2 in ("pdf", "txt", "csv", "xlsx") else "txt"
+                fmt = arg2 if arg2 in ("pdf", "csv", "xlsx") else "pdf"
                 identity = await get_user_identity(owner if owner is not None else tg_id)
                 doc, _filename = await build_discovery_export(
                     payload, fmt, owner=identity, text=report,
@@ -1895,12 +1894,9 @@ async def handle_discovery_callback(q, context, tg_id, data):
         markup = InlineKeyboardMarkup([
             [
                 InlineKeyboardButton((_emoji_get('ui.pdf_6a6c02', '📥') + " PDF"), callback_data=f"dscan:{job_id}:export:pdf"),
-                InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data=f"dscan:{job_id}:export:txt"),
-            ],
-            [
                 InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data=f"dscan:{job_id}:export:csv"),
-                InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data=f"dscan:{job_id}:export:xlsx"),
             ],
+            [InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel"), callback_data=f"dscan:{job_id}:export:xlsx")],
             *_submenu_nav(f"dscan:{job_id}:menu"),
         ])
         await _screen(q, text, markup)
@@ -1922,7 +1918,7 @@ async def handle_discovery_callback(q, context, tg_id, data):
         from bot.user_identity import get_user_identity
         scans = await _stored_batch_scans(batch)
         text = discovery_view.inspection_report(payload, batch, scans)
-        fmt = arg if arg in ("pdf", "txt", "csv", "xlsx") else "txt"
+        fmt = arg if arg in ("pdf", "csv", "xlsx") else "pdf"
         identity = await get_user_identity(owner if owner is not None else tg_id)
         doc, _filename = await build_discovery_export(
             payload, fmt, owner=identity, text=text, batch=batch, scans=scans,
@@ -1944,7 +1940,7 @@ async def handle_discovery_callback(q, context, tg_id, data):
         from bot.report_export import build_discovery_export
         from bot.user_identity import get_user_identity
         text = discovery_view.full_report(payload)
-        fmt = arg if arg in ("pdf", "txt", "csv", "xlsx") else "txt"
+        fmt = arg if arg in ("pdf", "csv", "xlsx") else "pdf"
         identity = await get_user_identity(owner if owner is not None else tg_id)
         doc, _filename = await build_discovery_export(
             payload, fmt, owner=identity, text=text,

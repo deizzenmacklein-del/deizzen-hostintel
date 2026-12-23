@@ -546,9 +546,10 @@ def test_owner_identity_and_contact_branding_on_csv_txt_and_pdf():
     csv_doc = host_scan_csv(scan, job_id="SCAN-brand", owner=owner)
     assert csv_doc.startswith(b"\xef\xbb\xbf")
     csv_text = csv_doc.decode("utf-8-sig")
-    assert csv_text.splitlines()[0].startswith("No.,")
-    assert "DOCUMENT INFORMATION" not in csv_text
-    assert "DEIZZEN HOSTINTEL" not in csv_text
+    assert csv_text.splitlines()[0].startswith("Section,")
+    assert "DEIZZEN HOSTINTEL" in csv_text
+    assert "POWERED BY DEIZZEN 001" in csv_text
+    assert "@real_owner (ID 8001)" in csv_text
     pdf = host_scan_pdf(scan, job_id="SCAN-brand", owner=owner)
     assert pdf[:4] == b"%PDF"
     txt = append_branding("Body data example.com", owner=owner, report_type="Host Scanner")
@@ -929,7 +930,7 @@ async def test_existing_scan_persistence_exports_and_schema_survive_reinit():
         "scan_type": "HOST_SCAN", "target": "example.com",
         "status": "COMPLETED", "created_at": now_iso(), "finished_at": now_iso(),
     })
-    for fmt in ("pdf", "txt", "csv", "xlsx"):
+    for fmt in ("pdf", "csv", "xlsx"):
         doc, filename, _text = await build_scan_export(
             "SCAN-persist", fmt,
             cached={"kind": "HOST_SCAN", "user_id": 8401, "result": scan},

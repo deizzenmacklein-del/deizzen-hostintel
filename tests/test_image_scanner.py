@@ -787,7 +787,7 @@ async def test_cancel_marks_scan_and_cancels_a_running_child(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_export_sends_pdf_and_txt_without_revealing_secrets():
+async def test_export_sends_pdf_csv_and_xlsx_without_revealing_secrets():
     scan_id = await store.create_scan(1001, "shot.png", "image/png", 10)
     await store.save_targets(scan_id, _scan_payload()["targets"])
     await store.update_scan(scan_id, status="COMPLETED")
@@ -795,11 +795,13 @@ async def test_export_sends_pdf_and_txt_without_revealing_secrets():
     from bot.handlers import image_ops
     q = FakeQuery()
     await image_ops.handle_image_callback(q, FakeContext(), 1001, "image:export:%s:pdf" % scan_id)
-    await image_ops.handle_image_callback(q, FakeContext(), 1001, "image:export:%s:txt" % scan_id)
+    await image_ops.handle_image_callback(q, FakeContext(), 1001, "image:export:%s:csv" % scan_id)
+    await image_ops.handle_image_callback(q, FakeContext(), 1001, "image:export:%s:xlsx" % scan_id)
     assert [name for name, _doc in q.message.documents] == [
-        "%s.pdf" % scan_id, "%s.txt" % scan_id,
+        "%s.pdf" % scan_id, "%s.csv" % scan_id, "%s.xlsx" % scan_id,
     ]
     assert q.message.documents[1][1]
+    assert q.message.documents[2][1][:2] == b"PK"
 
 
 # --- upload handler ---------------------------------------------------------

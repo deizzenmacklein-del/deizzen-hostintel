@@ -12,7 +12,7 @@ entry point and orchestration layer, not a second scanner.
 - **🖥️ Host Scanner** — open the target selection and run the existing Host Scanner on selected hosts.
 - **🔎 Subdomain Discovery** — choose public root domains and run the existing Subdomain Discovery engine.
 - **📊 Scan Results** — list linked Host Scanner and Subdomain Discovery operations and open their reports.
-- **📄 Image Reports** — view, download PDF or download TXT for the image intelligence report.
+- **📄 Image Reports** — view or download the PDF/CSV/Excel image intelligence report.
 - **🗂️ Image Scan History** — numbered, newest-first saved scans identified by their main root domain; opens one stored scan only.
 - **⚙️ Scanner Settings** — per-user settings that change the next scan.
 
@@ -25,7 +25,7 @@ entry point and orchestration layer, not a second scanner.
 4. The result screen shows counts and targets. Targets can be selected with Scan Selected (count shown), Select All, Clear Selection, or scanned with the existing Host Scanner, or grouped into root domains for Subdomain Discovery.
 5. Each investigation is linked to the image scan. Host Scanner and discovery
    keep their own references, progress, cancellation and reports.
-6. Image Scan History reopens stored extraction results; PDF and TXT exports
+6. Image Scan History reopens stored extraction results; PDF, CSV and Excel exports
    include the extracted evidence and linked investigation references.
 
 A single batch inspects at most 10 hosts or 3 root domains. Remaining targets

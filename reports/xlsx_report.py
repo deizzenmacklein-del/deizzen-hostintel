@@ -140,6 +140,11 @@ def _worksheet_xml(rows, bold_rows=(), header_row=False):
     return "".join(lines).encode("utf-8")
 
 
+def _clean_headers(headers):
+    """Plain report headings for a data worksheet (no interface emoji)."""
+    return [_clean(header) for header in (headers or [])]
+
+
 def _metadata_sheet_rows(owner, report_type, generated_at, report_meta=None,
                          extra=None):
     rows = [("🏷️ Field", "Value")]
@@ -147,6 +152,8 @@ def _metadata_sheet_rows(owner, report_type, generated_at, report_meta=None,
     rows.append(("🏷️ Prepared by line", "Prepared by: DEIZZEN"))
     for key, value in branding_rows(owner, report_type, generated_at):
         rows.append(("🏷️ %s" % key, value))
+    rows.append(("🏷️ Project owner", "Deizzen"))
+    rows.append(("🏷️ Developed by", "Team Deizzen"))
     for key, value in (report_meta or []):
         rows.append(("🏷️ %s" % key, value))
     for key, value in (extra or []):
@@ -537,10 +544,33 @@ def host_scan_xlsx(scan, job_id=None, owner=None, scan_type="HOST_SCAN",
         ("📈 Scan summary", summary),
         ("📊 Classification", classification),
     ]
+    # Shared report model: the same findings, classification and branding as
+    # the PDF and CSV, kept on clearly separated worksheets.
+    from reports.report_model import host_report_model
+
+    model = host_report_model(
+        scan, job_id=job_id, owner=owner, scan_type="Host Scanner",
+        generated_at=generated,
+    )
+    finding_rows = []
+    for section in model["sections"]:
+        for label, value in section["rows"]:
+            finding_rows.append((section["title"], label, value))
+    for index, error in enumerate(model["warnings"]):
+        finding_rows.append(("WARNINGS", "Warning %d" % (index + 1), error))
+    findings_sheet = (
+        ("Findings", ["Section", "Field", "Value"], finding_rows)
+        if finding_rows else None
+    )
+    classification_sheet = (
+        ("Final Classification", ["Field", "Value"], model["final_classification"])
+    )
     sheets = [
         ("📊 Overview", ["🏷️ Field", "Value"], overview_rows),
         ("🌐 Main Host Registry", headers, registry_rows),
         _host_details_sheet(scan, job_id=job_id, scan_type=scan_type),
+        findings_sheet,
+        classification_sheet,
     ]
     sheets = [sheet for sheet in sheets if sheet is not None]
     for optional in (
@@ -699,16 +729,34 @@ def discovery_inspection_xlsx(payload, batch, scans=None, owner=None,
 
 
 def image_scan_xlsx(scan, owner=None, generated_at=None):
-    sections, meta = image_scan_tables(scan)
+    """Image report workbook built from the shared report model."""
+    from reports.report_model import image_report_model
+
     generated = generated_at or _now()
+    model = image_report_model(scan, owner=owner, generated_at=generated)
     sheets = []
-    for title, headers, rows in sections:
-        clean_title = title.replace("🖼️ ", "").replace("🔗 ", "").strip() or "Image Data"
-        emoji = "🖼️" if "TARGET" in title.upper() else "🔗"
-        sheets.append((f"{emoji} {clean_title.title()}", headers, rows))
+    information_sheet = None
+    for title, headers, rows in model["sections"]:
+        clean_title = title.title()
+        sheet = (clean_title, _clean_headers(headers), rows)
+        if title == "REPORT INFORMATION":
+            # Keep report identity off the first data worksheet; it still has
+            # its own clearly named sheet before Metadata.
+            information_sheet = sheet
+        else:
+            sheets.append(sheet)
+    if information_sheet is not None:
+        sheets.append(information_sheet)
     metadata = _metadata_sheet_rows(
-        owner, "Image Scanner Report", generated, report_meta=meta,
-        extra=[("Export date and time", generated), ("Report", "Prepared by DEIZZEN")],
+        owner, "Image Scanner Report", generated,
+        report_meta=[
+            ("Image scan reference", model["reference"]),
+            ("Export date and time", generated),
+            ("Report", "Prepared by DEIZZEN"),
+            ("Field definitions",
+             "Each worksheet is one report section from the shared image "
+             "report model. Extracted Targets keeps full hostnames and URLs."),
+        ],
     )
     sheets.append(("🏷️ Metadata", ["🏷️ Field", "Value"], metadata))
     return branded_xlsx(

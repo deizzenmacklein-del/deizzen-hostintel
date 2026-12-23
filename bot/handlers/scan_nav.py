@@ -224,7 +224,7 @@ def scan_completion_summary(scan):
     return "\n".join([
         heading,
         "",
-        "Your scan information is ready. Save it as PDF or TXT below.",
+        "Your scan information is ready. Save it as PDF, CSV or Excel below.",
         "",
         f"{GLYPH['status']} Status: {host_state_line(scan)}",
         f"{GLYPH['ip']} IP: {ip_text}",
@@ -516,7 +516,7 @@ def section_text(scan, section):
 
     if section == "export":
         lines = [category(GLYPH["report"], "Export Report")]
-        lines.append(note("Tap PDF or TXT on the report menu to receive a file."))
+        lines.append(note("Tap PDF, CSV or Excel on the report menu to receive a file."))
         return "\n".join(lines)
 
     if section == "menu":

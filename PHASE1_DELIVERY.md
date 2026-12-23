@@ -43,7 +43,7 @@
   engine and cancellation behaviour preserved.
 - **Reporting & Analytics**: metrics by date range, analytics, scan/user/source
   statistics, report archive with re-export, report generation and export management,
-  genuine XLSX/PDF/TXT/CSV exports, image evidence gallery/detail/preview, report
+  genuine XLSX/PDF/CSV exports, image evidence gallery/detail/preview, report
   templates, and scheduled reports (create/toggle).
 - **System Administration**: validated general configuration, security policies,
   provider integrations (IPinfo, AbuseIPDB, Shodan, VirusTotal, SecurityTrails; env-only

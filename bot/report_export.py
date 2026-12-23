@@ -4,7 +4,6 @@ import logging
 from bot.scan_cache import load_scan
 from bot.user_identity import get_user_identity
 from bot.ui import design
-from reports.branding import append_branding, export_text
 from reports.csv_report import (
     discovery_candidate_csv,
     discovery_csv,
@@ -88,10 +87,13 @@ def _build_pdf(scan_result, kind, job_id, owner, text):
 
 
 async def build_scan_export(job_id, fmt, owner=None, cached=None):
-    """Return ``(document_bytes, filename, report_text)`` for a stored scan."""
-    fmt = str(fmt or "txt").lower()
-    if fmt not in ("pdf", "txt", "csv", "xlsx"):
-        fmt = "txt"
+    """Return ``(document_bytes, filename, report_text)`` for a stored scan.
+
+    Supported download formats are PDF, CSV and Excel (.xlsx).
+    """
+    fmt = str(fmt or "pdf").lower()
+    if fmt not in ("pdf", "csv", "xlsx"):
+        fmt = "pdf"
     cached = cached or await load_scan(job_id)
     if not cached or not isinstance(cached.get("result"), dict):
         return None
@@ -119,18 +121,16 @@ async def build_scan_export(job_id, fmt, owner=None, cached=None):
                 scan_result, job_id=job_id, owner=owner, scan_type=kind,
             )
     else:
-        doc = append_branding(
-            export_text(text), owner=owner, report_type=_report_title(kind),
-        ).encode("utf-8")
+        doc = _build_pdf(scan_result, kind, job_id, owner, text)
     return doc, "%s.%s" % (job_id, fmt), text
 
 
 async def build_discovery_export(payload, fmt, owner=None, text=None,
                                  candidate_number=None, batch=None, scans=None):
-    """Build a discovery PDF, TXT, CSV or Excel document with the owner identity."""
-    fmt = str(fmt or "txt").lower()
-    if fmt not in ("pdf", "txt", "csv", "xlsx"):
-        fmt = "txt"
+    """Build a discovery PDF, CSV or Excel document with the owner identity."""
+    fmt = str(fmt or "pdf").lower()
+    if fmt not in ("pdf", "csv", "xlsx"):
+        fmt = "pdf"
     payload = payload if isinstance(payload, dict) else {}
     job_id = payload.get("job_id") or "discovery"
     if owner is None:
@@ -139,17 +139,14 @@ async def build_discovery_export(payload, fmt, owner=None, text=None,
         from bot.ui.discovery_view import candidate_full_report
         text = text or candidate_full_report(payload, candidate_number)
         filename = "%s-candidate-%s.%s" % (job_id, candidate_number, fmt)
-        report_type = "Subdomain Discovery Candidate Report"
     elif batch is not None:
         from bot.ui.discovery_view import inspection_report
         text = text or inspection_report(payload, batch, scans or {})
         filename = "%s-inspection.%s" % (job_id, fmt)
-        report_type = "Discovery Inspection Report"
     else:
         from bot.ui.discovery_view import full_report
         text = text or full_report(payload)
         filename = "%s.%s" % (job_id, fmt)
-        report_type = "Subdomain Discovery Report"
     if fmt == "csv":
         if candidate_number is not None:
             doc = discovery_candidate_csv(payload, candidate_number, owner=owner)
@@ -175,15 +172,16 @@ async def build_discovery_export(payload, fmt, owner=None, text=None,
         except TypeError:
             doc = discovery_pdf(payload, text)
     else:
-        doc = append_branding(export_text(text), owner=owner, report_type=report_type).encode("utf-8")
+        from reports.pdf_report import discovery_pdf
+        doc = discovery_pdf(payload, text, owner=owner)
     return doc, filename
 
 
 async def build_image_export(scan, fmt, owner=None):
-    """Build an Image Scanner PDF, TXT, CSV or Excel document."""
-    fmt = str(fmt or "txt").lower()
-    if fmt not in ("pdf", "txt", "csv", "xlsx"):
-        fmt = "txt"
+    """Build an Image Scanner PDF, CSV or Excel document."""
+    fmt = str(fmt or "pdf").lower()
+    if fmt not in ("pdf", "csv", "xlsx"):
+        fmt = "pdf"
     from image_scanner import view
     scan = scan or {}
     if owner is None:
@@ -208,7 +206,10 @@ async def build_image_export(scan, fmt, owner=None):
                 target=scan.get("filename") or "image", reference=scan_id,
             )
     else:
-        doc = append_branding(
-            export_text(text), owner=owner, report_type="Image Scanner Report",
-        ).encode("utf-8")
+        from reports.pdf_report import text_report_pdf
+        doc = text_report_pdf(
+            "IMAGE INTELLIGENCE REPORT", _strip_own_signature(text),
+            target=scan.get("filename") or "image", reference=scan_id,
+            owner=owner, scan_type="Image Scanner",
+        )
     return doc, "%s.%s" % (scan_id, fmt)

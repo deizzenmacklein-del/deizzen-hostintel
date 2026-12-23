@@ -1,6 +1,6 @@
 """Shared document branding for every generated or downloadable file.
 
-One module owns the brand, signature and contact values.  PDF, TXT and CSV
+One module owns the brand, signature and contact values.  PDF, CSV and Excel
 writers call these helpers so the same identity appears in every document.
 """
 
@@ -26,7 +26,7 @@ _EMOJI_RE = re.compile(
 
 
 def export_text(value, arrow="->"):
-    """Return clean text for PDF, TXT, CSV and Excel files."""
+    """Return clean text for PDF, CSV and Excel files."""
     if value is None:
         return ""
     text = str(value)

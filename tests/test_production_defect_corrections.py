@@ -153,8 +153,11 @@ def test_image_discovery_dashboard_menu_and_host_report_use_one_classification()
     # Downloads use the same counts and concise category rows.
     csv_text = discovery_csv(payload).decode("utf-8-sig")
     rows = list(csv.reader(io.StringIO(csv_text)))
-    assert rows[0] == list(DISCOVERY_HEADERS)
-    assert len(rows) - 1 == 9
+    assert rows[0][0] == "Section"
+    assert all(header in rows[0] for header in DISCOVERY_HEADERS)
+    dataset = [row for row in rows[1:] if row[0] == "SUBDOMAIN DISCOVERY DATASET"]
+    assert len(dataset) == 9
+    assert any(row[0] == "REPORT INFORMATION" and "DEIZZEN HOSTINTEL" in row for row in rows[1:])
     assert list(HOST_REGISTRY_BASE_HEADERS) == [
         "No.", "Host", "IP", "HTTP", "Server",
         "System", "CDN", "Subdomains", "Date",

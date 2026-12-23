@@ -424,13 +424,17 @@ async def deliver_daily_report(owner_id, now=None):
 
 
 def report_file(report_row, text=None):
-    """Return ``(bytes, filename)`` for the daily report TXT file."""
+    """Return ``(bytes, filename)`` for the daily report PDF file."""
     from reports.branding import export_text
+    from reports.pdf_report import text_report_pdf
     body = export_text(text or _safe_text(report_row.get("text")))
-    filename = "daily-report-%s.txt" % _safe_text(
-        report_row.get("report_date") or "report",
+    report_date = _safe_text(report_row.get("report_date") or "report")
+    filename = "daily-report-%s.pdf" % report_date
+    doc = text_report_pdf(
+        "DAILY REPORT", body, target=report_date,
+        reference=report_row.get("report_id"), scan_type="Daily Report",
     )
-    return body.encode("utf-8"), filename
+    return doc, filename
 
 
 def rendered_report(report_text_value):

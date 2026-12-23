@@ -217,7 +217,7 @@ async def test_export_unauthorized_user():
     from config.settings import Config
     Config.PRIMARY_OWNER_ID = 1001
     job_id = await _store_test_scan("JOBEXPORT", 1001)
-    upd = FakeCallbackUpdate(f"export:{job_id}:txt", 9999)
+    upd = FakeCallbackUpdate(f"export:{job_id}:pdf", 9999)
     ctx = FakeContext()
     await callback_router(upd, ctx)
     from bot.ui import design
@@ -228,13 +228,13 @@ async def test_export_authorized_owner():
     from config.settings import Config
     Config.PRIMARY_OWNER_ID = 1001
     job_id = await _store_test_scan("JOBEXPORT2", 1001)
-    upd = FakeCallbackUpdate(f"export:{job_id}:txt", 1001)
+    upd = FakeCallbackUpdate(f"export:{job_id}:pdf", 1001)
     ctx = FakeContext()
     await callback_router(upd, ctx)
     from bot.ui import design
     edits = upd.callback_query.edits
     assert not any("unauthorized" in design.unstyle(e).lower() or "access denied" in design.unstyle(e).lower() or "not available" in design.unstyle(e).lower() for e in edits)
-    assert any(str(e).startswith("document:JOBEXPORT2.txt") for e in edits)
+    assert any(str(e).startswith("document:JOBEXPORT2.pdf") for e in edits)
 
 
 async def test_scan_admin_without_user_record_allowed():
@@ -389,7 +389,7 @@ async def test_export_blocked_admin_denied():
     db = await _make_admin(admin_id, state="BLOCKED", active=1)
     job_id = await _store_test_scan("JOBEXPORTBLOCK", 1001)
     try:
-        upd = FakeCallbackUpdate(f"export:{job_id}:txt", admin_id)
+        upd = FakeCallbackUpdate(f"export:{job_id}:pdf", admin_id)
         await callback_router(upd, FakeContext())
         edits = [design.unstyle(e).lower() for e in upd.callback_query.edits]
         assert edits

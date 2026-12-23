@@ -337,7 +337,7 @@ async def show_full_menu(q, context, tg_id, admin_only=False):
 
 
 async def send_export(q, tg_id, job_id, fmt):
-    """Send a stored report as a branded PDF, TXT or CSV file."""
+    """Send a stored report as a branded PDF, CSV or Excel file."""
     from bot.report_export import build_scan_export
     from bot.user_identity import get_user_identity
 
@@ -378,9 +378,9 @@ async def send_export(q, tg_id, job_id, fmt):
             emoji=design.GLYPH["denied"],
         )
         return
-    fmt = str(fmt or "txt").lower()
-    if fmt not in ("pdf", "txt", "csv", "xlsx"):
-        fmt = "txt"
+    fmt = str(fmt or "pdf").lower()
+    if fmt not in ("pdf", "csv", "xlsx"):
+        fmt = "pdf"
     identity = await get_user_identity(owner)
     built = await build_scan_export(job_id, fmt, owner=identity, cached=cached)
     if not built:
@@ -561,7 +561,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await show_my_requests(q, tg_id, page)
         return
 
-    # Report files are sent only on request (PDF / TXT buttons after a scan).
+    # Report files are sent only on request (PDF / CSV / Excel buttons after a scan).
     if data.startswith("export:"):
         if not await user_actions_allowed(tg_id):
             await page_message(
@@ -577,7 +577,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         parts = data.split(":")
         job_id = parts[1] if len(parts) > 1 else ""
-        fmt = parts[2] if len(parts) > 2 else "txt"
+        fmt = parts[2] if len(parts) > 2 else "pdf"
         if not _valid_job_id(job_id):
             await _deny(q, "Invalid Request", "The report reference is invalid.")
             return
@@ -591,12 +591,9 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 markup=InlineKeyboardMarkup([
                     [
                         InlineKeyboardButton((_emoji_get('reports.pdf', '📄') + " PDF"), callback_data=f"export:{job_id}:pdf"),
-                        InlineKeyboardButton((_emoji_get('reports.txt', '📝') + " TXT"), callback_data=f"export:{job_id}:txt"),
-                    ],
-                    [
                         InlineKeyboardButton((_emoji_get('reports.csv', '📊') + " CSV"), callback_data=f"export:{job_id}:csv"),
-                        InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel XLSX"), callback_data=f"export:{job_id}:xlsx"),
                     ],
+                    [InlineKeyboardButton((_emoji_get('ui.excel_11eb15', '📗') + " Excel XLSX"), callback_data=f"export:{job_id}:xlsx")],
                     [InlineKeyboardButton(
                         (_emoji_get('navigation.back', '↩️') + " Back"), callback_data="nav:back",
                     )],
@@ -604,8 +601,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 emoji=_emoji_get('reports.download', '📥'),
             )
             return
-        if fmt not in ("pdf", "txt", "csv", "xlsx"):
-            fmt = "txt"
+        if fmt not in ("pdf", "csv", "xlsx"):
+            fmt = "pdf"
         await send_export(q, tg_id, job_id, fmt)
         return
 
@@ -1739,7 +1736,7 @@ async def show_user_history(q, tg_id, page=1, per_page=8):
 
 
 async def show_user_reports(q, tg_id, page=1, per_page=8):
-    """The user's own eligible reports, with PDF, TXT and CSV exports."""
+    """The user's own eligible reports, with PDF, CSV and Excel exports."""
     from database.db import get_db
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
     db = await get_db()
@@ -1796,7 +1793,7 @@ async def show_user_reports(q, tg_id, page=1, per_page=8):
         design.category(design.GLYPH["report"], "My Reports"), "",
         design.field("Page", "%d of %d" % (page, pages)),
         design.field("Saved reports", total),
-        design.note("Open a report or download PDF, TXT or CSV."),
+        design.note("Open a report or download PDF, CSV or Excel."),
         design.note("Every report belongs to the account that owns the scan."),
     ]
     buttons = []

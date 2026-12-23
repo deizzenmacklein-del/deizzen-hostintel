@@ -23,12 +23,12 @@ assessment is an explicit handoff.
    the candidate lists.
 6. Selecting a verified, priority, limited-evidence or inconclusive candidate
    opens one compact discovery screen. It never starts a scan automatically.
-   The screen offers **Run Host Scan**, **View Full Report**, PDF and TXT, plus
+   The screen offers **Run Host Scan**, **View Full Report**, PDF and CSV, plus
    the two navigation options: **Back to Section** and **Back to Main
    Dashboard**.
 7. **Run Host Scan** performs the explicit handoff to the existing Host
    Scanner with a new scan reference and the selected hostname. The completed
-   host report offers only six actions: Rescan, Full Report, PDF, TXT, Back to
+   host report offers only six actions: Rescan, Full Report, PDF, CSV, Excel, Back to
    Discovery Session and Back to Main Dashboard. The normal Host Scanner
    section menu is deliberately absent. The discovery reference, category,
    candidate and page are stored with the scan, so Back to Discovery Session

@@ -388,9 +388,8 @@ async def test_daily_report_actions_do_not_edit_old_dashboard_and_document_owns_
     assert len(download_message.documents) == 1
     doc = download_message.documents[0]
     assert doc["filename"].startswith("daily-report-")
-    exported_txt = doc["document"].decode("utf-8")
-    assert exported_txt.startswith("DEIZZEN HOSTINTEL")
-    assert "⚡" not in exported_txt and "📊" not in exported_txt
+    assert doc["filename"].endswith(".pdf")
+    assert doc["document"].startswith(b"%PDF")
     assert _plain(doc["caption"]).find("DAILY REPORT DOWNLOAD") >= 0
     assert all(1 <= len(row) <= 2 for row in _rows(doc["reply_markup"]))
     doc_labels = [b.text for b in _buttons(doc["reply_markup"])]
@@ -640,10 +639,10 @@ async def test_preview_buttons_work_without_saving_report_and_reject_other_users
     )
     assert len(download_message.documents) == 1
     doc = download_message.documents[0]
-    assert doc["filename"] == "daily-report-%s.txt" % preview["report_date"]
-    body = doc["document"].decode("utf-8")
-    assert "DAILY-PREVIEW-" in body
-    assert "OWNER-ONLY PREVIEW" in body.upper()
+    assert doc["filename"] == "daily-report-%s.pdf" % preview["report_date"]
+    body = doc["document"]
+    assert body.startswith(b"%PDF")
+    assert b"OWNER-ONLY PREVIEW" in body.upper()
     assert [b.callback_data for b in _buttons(doc["reply_markup"])][:1] == [
         "daily:view:%s" % report_id,
     ]

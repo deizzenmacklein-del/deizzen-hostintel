@@ -41,7 +41,7 @@ Expected: approval, rejection, suspension, blocking and ownership checks work.
 1. Send `/scan example.com`.
 2. Confirm the summary shows `DATA: LIVE RESULT`, `DNS STATE`, `DNSSEC` and
    `POWERED BY DEIZZEN 001`.
-3. Confirm TXT and PDF files arrive. Open both and confirm they contain
+3. Confirm the PDF report file arrives. Open it and confirm it contains
    `PART 2: DOMAIN & DNS INTELLIGENCE` and `DNSSEC STATUS`.
 4. Press `📡 DNS & Domain`. Confirm resolver comparison and DNS state.
 5. Press `🔏 DNSSEC`. Confirm status, reason, chain steps, denial proof (when
@@ -64,7 +64,7 @@ Expected: approval, rejection, suspension, blocking and ownership checks work.
 5. Send `/ports example.com 9999`. Confirm the port is rejected and is not
    probed.
 6. Send `/ports 127.0.0.1 80`. Confirm the target is blocked (private address).
-7. Confirm the TXT and PDF export contain `DETAILED EVIDENCE`.
+7. Confirm the PDF export contains `DETAILED EVIDENCE`.
 
 ## 5. Persistence, ownership and comparison
 
@@ -102,7 +102,7 @@ For each step, record:
 - Job ID and scan type.
 - Start and completion time shown by the bot.
 - Whether the result came from a live check or from storage.
-- File names of the TXT and PDF exports.
+- File names of the PDF export.
 - Any error text.
 
 Only after these steps pass can the build be called **READY FOR LIMITED LIVE

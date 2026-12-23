@@ -1340,7 +1340,7 @@ async def schedule_add_prompt(q):
         design.note("Legacy short form also works: name | scope | recipients | frequency."),
         design.note("Report types: HOST_SCAN, IMAGE_SCAN, DISCOVERY, WS_TEST, SNI_SCAN, PORT_SCAN, CONSOLIDATED."),
         design.note("Scope: all, scan:<id>, image:<id>, source:<host>, user:<id>, range:today, range:7d, range:30d."),
-        design.note("Frequency: DAILY, WEEKLY or MONTHLY. Formats: pdf, txt, csv, xlsx. Layout: compact or detailed."),
+        design.note("Frequency: DAILY, WEEKLY or MONTHLY. Formats: pdf, csv, xlsx. Layout: compact or detailed."),
         design.note("Send /cancel to stop."),
     ]
     await _screen(q, "\n".join(lines), submenu_kb("admin:sec:reports", [[
@@ -1416,7 +1416,7 @@ def _normalize_schedule_payload(raw, existing=None):
     if frequency not in ("DAILY", "WEEKLY", "MONTHLY"):
         raise ValueError("Frequency must be DAILY, WEEKLY or MONTHLY.")
     if fmt not in FORMATS:
-        raise ValueError("Format must be pdf, txt, csv or xlsx.")
+        raise ValueError("Format must be pdf, csv or xlsx.")
     scope = _validate_scope(scope, report_type)
     recipients = [r.strip() for r in str(recipients_raw or "").split(",") if r.strip()]
     if not recipients:

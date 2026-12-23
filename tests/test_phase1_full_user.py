@@ -251,8 +251,8 @@ async def test_csv_exports_have_bom_crlf_columns_branding_and_owner():
             not any(ord(ch) > 127 for ch in cell) for cell in header
         ), header
         joined = "\n".join(" | ".join(row) for row in rows)
-        assert "DOCUMENT INFORMATION" not in joined
-        assert "POWERED BY DEIZZEN 001" not in joined
+        assert "DEIZZEN HOSTINTEL" in joined
+        assert "POWERED BY DEIZZEN 001" in joined
         # Real data rows are present with the same column count as the header.
         assert len(rows) >= 2
         assert all(len(row) == len(header) for row in rows[1:])
@@ -302,7 +302,9 @@ async def test_export_builder_uses_scan_owner_identity():
         },
     )
     assert filename == "SCAN-owner1.csv"
-    assert doc.decode("utf-8-sig").splitlines()[0].startswith("No.,")
+    csv_lines = doc.decode("utf-8-sig").splitlines()
+    assert csv_lines[0].startswith("Section,No.,")
+    assert "REPORT INFORMATION" in doc.decode("utf-8-sig")
     assert b"owner.example" in doc
     assert "owner.example" in text
 

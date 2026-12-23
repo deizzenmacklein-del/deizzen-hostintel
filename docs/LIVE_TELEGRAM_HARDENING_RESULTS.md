@@ -22,7 +22,7 @@ What still requires a real bot and a real Telegram account:
 - Ports & Services.
 - `/ports` and `/scan`.
 - Pagination and navigation.
-- TXT/PDF reports.
+- PDF reports (TXT download removed).
 - Ownership and authorization.
 - Persistence and recovery.
 - Error handling and retry behavior.

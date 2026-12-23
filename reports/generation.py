@@ -2,7 +2,7 @@
 
 Every format is built from the same resolved report data.  The selected
 report type, scope, sections, layout and template are therefore reflected in
-PDF, TXT, CSV and genuine XLSX output.
+PDF, CSV and genuine XLSX output.
 """
 import hashlib
 import io
@@ -17,7 +17,7 @@ from database.db import get_db, now_iso
 
 logger = logging.getLogger(__name__)
 
-FORMATS = ("pdf", "txt", "csv", "xlsx")
+FORMATS = ("pdf", "csv", "xlsx")
 
 DEFAULT_TEMPLATE_CONFIG = {
     "title": "DEIZZEN HOSTINTEL Report",
@@ -518,7 +518,7 @@ async def prepare_report(report_type, scope="all", config=None):
         raise ValueError("Unsupported report type.")
     fmt = str(config.get("format") or "pdf").lower()
     if fmt not in FORMATS:
-        raise ValueError("Unsupported output format. Use PDF, TXT, CSV or XLSX.")
+        raise ValueError("Unsupported output format. Use PDF, CSV or XLSX.")
     template_id = config.get("template_id") or "default"
     template = await load_template_config(template_id)
     allowed = supported_sections(report_type)
@@ -722,13 +722,9 @@ async def build_document(prepared, owner=None):
     if prepared.get("unavailable"):
         labels = section_labels(report_type)
         meta.append(("Unavailable sections", ", ".join(labels.get(k, k) for k in prepared["unavailable"])))
-    from reports.branding import append_branding, export_text
+    from reports.branding import export_text
     text = export_text(_text_document(prepared, owner))
-    if fmt == "txt":
-        if template.get("branding", True):
-            text = append_branding(text, owner=owner, report_type=title)
-        doc = text.encode("utf-8")
-    elif fmt == "pdf":
+    if fmt == "pdf":
         from reports.pdf_report import text_report_pdf
         doc = text_report_pdf(
             title, text, target=prepared["target"], reference=prepared["reference"],
@@ -736,16 +732,15 @@ async def build_document(prepared, owner=None):
         )
     elif fmt == "csv":
         from reports.csv_report import branded_csv
+        from reports.report_model import branding_information_rows
         tables = list(prepared["tables"] or [])
-        # Keep report identifiers and selected sections in the same clean
-        # field/value data table.  Branding and contact details stay out of CSV.
-        if tables and all(list(item[1]) == ["Type", "Field", "Value"] for item in tables):
-            safe_meta = [
-                ("meta", label, value) for label, value in meta
-                if label not in ("Contact", "Footer")
-            ]
-            if safe_meta:
-                tables.insert(0, ("REPORT METADATA", ["Type", "Field", "Value"], safe_meta))
+        if template.get("branding", True):
+            # Same report identification and attribution rows as PDF and Excel.
+            info = branding_information_rows(
+                owner=owner, scan_type=prepared["label"],
+                reference=prepared["reference"], generated_at=now_iso(),
+            )
+            tables.insert(0, ("REPORT INFORMATION", ["Field", "Value"], info))
         doc = branded_csv(
             tables or [("Report Data", ["Message"], [["No recorded data."]])],
             owner=owner if template.get("branding", True) else None,
@@ -893,6 +888,10 @@ async def load_report_file(report_row):
         except Exception:
             config = {}
     fmt = str(report_row.get("format") or config.get("format") or "pdf").lower()
+    if fmt == "txt":
+        # Legacy archived TXT records are regenerated as PDF; no TXT file is
+        # created or offered any more.
+        fmt = "pdf"
     if fmt not in FORMATS:
         return None, None, None
     config["format"] = fmt

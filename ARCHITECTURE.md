@@ -12,7 +12,7 @@
 - intelligence/: DNS, IP intel, CDN detection
 - registry/: automatic host registry
 - monitoring/: continuous monitoring, outage detection
-- reports/: PDF/TXT/CSV generation
+- reports/: PDF/CSV/XLSX generation with one shared report model
 - notifications/, backup/, workers/, administration/
 
 ## Data flow
