@@ -77,6 +77,9 @@ async def test_image_scan_preserves_multiple_targets_and_hands_off_without_dupli
     targets = extract_targets([
         {"text": line, "confidence": 0.96, "region": "top"} for line in lines
     ])
+    # Keep the test focused on the hand-off; select every extracted target.
+    for target in targets:
+        target["selected"] = True
     assert {t["normalized"] for t in targets} == {
         "login.skytrix.co.ke", "api.other.net", "8.8.8.8",
     }

@@ -152,13 +152,13 @@ def image_targets_kb(scan, page=1, per_page=8):
     if targets:
         rows.append(_pair(
             _btn(("🔍 Scan Selected (%d)") % len(selected), "image:scanselected:%s" % scan_id),
-            _btn(("🚀 Scan All (%d)") % len(targets), "image:scanall:%s" % scan_id),
-        ))
-        rows.append(_pair(
             _btn("🌐 Discover Subdomains", "image:roots:%s" % scan_id),
-            _btn("🔄 Clear Selection", "image:clearselection:%s" % scan_id),
         ))
-        rows.append([_btn("☑️ Select All", "image:selectall:%s" % scan_id)])
+        all_selected = len(targets) > 0 and len(selected) == len(targets)
+        if all_selected:
+            rows.append([_btn("🔄 Clear All", "image:clearselection:%s" % scan_id)])
+        else:
+            rows.append([_btn("☑️ Select All", "image:selectall:%s" % scan_id)])
     else:
         rows.append([_btn(
             (_emoji_get('ui.upload_another_fb648a', '🖼️') + " Upload Another"),

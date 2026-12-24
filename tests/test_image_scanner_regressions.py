@@ -473,13 +473,12 @@ def test_two_column_layout_across_all_image_keyboards():
     targets = image_kb.image_targets_kb(scan, 1)
     rows = targets.inline_keyboard
     assert layout.is_two_per_row(targets)
-    assert callbacks_in(targets)[2:8] == [
+    assert callbacks_in(targets)[2:7] == [
         "image:scanselected:IMG-abc12345",
-        "image:scanall:IMG-abc12345",
         "image:roots:IMG-abc12345",
-        "image:clearselection:IMG-abc12345",
         "image:selectall:IMG-abc12345",
         "user:image",
+        "user:menu",
     ]
     # One Download entry opens the format menu; no duplicate direct formats.
     for markup in (
