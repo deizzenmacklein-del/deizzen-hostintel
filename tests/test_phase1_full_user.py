@@ -82,6 +82,12 @@ def _last_screen(q):
     return q.edits[-1]
 
 
+class _V3Context:
+    def __init__(self):
+        self.user_data = {}
+        self.bot = None
+
+
 # --- Dashboard, navigation, emoji --------------------------------------------
 
 def test_main_dashboard_has_every_full_user_area_once():
@@ -92,38 +98,43 @@ def test_main_dashboard_has_every_full_user_area_once():
                      "user:ws", "user:usermenu"]
     menu_calls = _callbacks(full_user_menu())
     for expected in (
-        "user:account", "notif:ALL", "import:menu",
-        "user:help", "request:send", "user:invoices",
+        "v3:acct", "v3:notif:all:1", "v3:import",
+        "v3:help", "v3:req:new", "v3:inv:all:1",
     ):
-        assert expected in menu_calls
-    assert menu_calls.count("user:account") == 1
-    assert menu_calls.count("import:menu") == 1
+        assert expected in menu_calls, expected
+        assert menu_calls.count(expected) == 1, expected
+    assert "user:account" not in menu_calls
+    assert "notif:ALL" not in menu_calls
+    assert "import:menu" not in menu_calls
     assert "user:history" not in menu_calls and "user:reports" not in menu_calls
+    assert menu_calls[-2:] == ["v3:back", "v3:menu"]
     # Every action carries a meaningful leading emoji.
     for label in _labels(user_main_menu()) + _labels(full_user_menu()):
-        assert not label[0].isalnum(), label
+        assert label.strip() and not label.strip()[0].isalnum(), label
 
 
 def test_standard_navigation_labels_on_core_keyboards():
     from bot.keyboards.user_kb import back_to_user_menu, scan_mode_kb, main_panel_kb
     from bot.keyboards.scan_nav_kb import scan_result_menu, section_nav
     from bot.keyboards.image_kb import image_menu_kb, image_cancelled_kb
-    from bot.handlers.import_ops import import_menu_kb, import_module_kb
+    from bot.menu_v3.user import import_menu_kb
+    from bot.menu_v3.common import has_emoji
     from bot.keyboards.admin_kb import back_to_admin_menu
     for markup in (
         back_to_user_menu(), scan_mode_kb(), scan_result_menu("SCAN-a", "HOST_SCAN"),
         section_nav("SCAN-a", "dns"), image_menu_kb(), image_cancelled_kb(),
-        import_menu_kb(), import_module_kb("hosts"), back_to_admin_menu(),
+        back_to_admin_menu(),
     ):
         labels = _labels(markup)
         assert "↩️ Back to Section" in labels, labels
         assert "🏠 Back to Main Dashboard" in labels, labels
     assert "notif:MENU" not in _callbacks(main_panel_kb())
-    assert all(
-        not label[0].isalnum()
-        for markup in (import_menu_kb(), import_module_kb("hosts"), image_menu_kb())
-        for label in _labels(markup)
-    )
+    v3_labels = _labels(import_menu_kb())
+    assert v3_labels[-2:] == ["⬅️ Back", "🏠 Menu"]
+    assert all(has_emoji(label) for label in v3_labels)
+    for markup in (import_menu_kb(), image_menu_kb()):
+        for label in _labels(markup):
+            assert has_emoji(label), label
 
 
 def test_dead_host_keeps_report_and_user_actions_only():
@@ -319,8 +330,8 @@ async def test_export_builder_uses_scan_owner_identity():
 
 @pytest.mark.asyncio
 async def test_history_and_reports_merge_host_and_image_records_per_user():
-    from bot.handlers import callbacks
     from image_scanner import store
+    from bot.menu_v3.router import dispatch_v3
     db = await get_db()
     await db.insert("scan_jobs", {
         "job_id": "SCAN-merge1", "user_telegram_id": 1001,
@@ -341,68 +352,130 @@ async def test_history_and_reports_merge_host_and_image_records_per_user():
     }], {"targets": 1, "valid": 1, "roots": 1, "ips": 0})
     await store.update_scan(image_id, status="COMPLETED", finished_at=now_iso())
 
-    q = _Query(1001, "alice")
-    await callbacks.show_user_history(q, 1001)
+    # The merged Last 7 Days list shows own host and image records, newest
+    # first, and never another account's records.
+    q = _Query(1001, "alice", data="v3:acct:days:7:1")
+    await dispatch_v3(q, _V3Context(), 1001, "v3:acct:days:7:1")
     screen, kwargs = _last_screen(q)
     text = design.unstyle(plain(screen))
     assert "host-a.example" in text
-    assert "screen.png (wattex.com)" in text
-    assert "IMAGE SCANNER" in text.upper()
+    assert "screen.png" in text
     assert "private-other.example" not in text
     calls = _callbacks(kwargs["reply_markup"])
-    assert "scanview:SCAN-merge1:menu" in calls
+    assert "v3:acct:card:SCAN-merge1" in calls
     assert "image:open:%s" % image_id in calls
 
-    q = _Query(1001, "alice")
-    await callbacks.show_user_reports(q, 1001)
+    # All Reports groups host scans per website root and offers Images.
+    q = _Query(1001, "alice", data="v3:acct:reports:1")
+    await dispatch_v3(q, _V3Context(), 1001, "v3:acct:reports:1")
     screen, kwargs = _last_screen(q)
     text = design.unstyle(plain(screen))
     assert "host-a.example" in text
-    assert "screen.png (wattex.com)" in text
     assert "private-other.example" not in text
     calls = _callbacks(kwargs["reply_markup"])
-    assert "export:SCAN-merge1:menu" in calls
-    assert "image:export:%s:menu" % image_id in calls
+    assert "v3:acct:images:1" in calls
+    assert "v3:acct:search" in calls
+
+    # The Images view lists own image scans and opens the image card.
+    q = _Query(1001, "alice", data="v3:acct:images:1")
+    await dispatch_v3(q, _V3Context(), 1001, "v3:acct:images:1")
+    screen, kwargs = _last_screen(q)
+    text = design.unstyle(plain(screen))
+    assert "screen.png" in text
+    calls = _callbacks(kwargs["reply_markup"])
+    assert "image:open:%s" % image_id in calls
 
 
 @pytest.mark.asyncio
 async def test_account_shows_only_own_identity_and_activity():
-    from bot.handlers import callbacks
+    from bot.menu_v3.router import dispatch_v3
     from security.auth import create_user, set_user_state
+    from database.db import get_db
     await create_user(8001, username="alice", display_name="Alice")
     await set_user_state(8001, "APPROVED", actor_id=8001, reason="test")
     await create_user(9003, username="bob_secret", display_name="Bob")
-    q = _Query(8001, "alice")
-    await callbacks.show_account(q, 8001)
+    db = await get_db()
+    await db.insert("scan_jobs", {
+        "job_id": "SCAN-own", "user_telegram_id": 8001,
+        "scan_type": "HOST_SCAN", "target": "own.example",
+        "status": "COMPLETED", "created_at": now_iso(), "finished_at": now_iso(),
+    })
+    await db.insert("scan_jobs", {
+        "job_id": "SCAN-secret", "user_telegram_id": 9003,
+        "scan_type": "HOST_SCAN", "target": "secret.example",
+        "status": "COMPLETED", "created_at": now_iso(), "finished_at": now_iso(),
+    })
+
+    q = _Query(8001, "alice", data="v3:acct:profile")
+    await dispatch_v3(q, _V3Context(), 8001, "v3:acct:profile")
     screen, kwargs = _last_screen(q)
     text = design.unstyle(plain(screen))
     assert "ALICE" in text.upper()
     assert "8001" in text
-    assert "APPROVED" in text
+    assert "ACTIVE" in text.upper() or "APPROVED" in text.upper()
+    assert "bob_secret" not in text
+    assert _callbacks(kwargs["reply_markup"])[-2:] == ["v3:acct", "v3:menu"]
+
+    # Activity counts and lists include only the caller's own records.
+    q = _Query(8001, "alice", data="v3:acct:days:7:1")
+    await dispatch_v3(q, _V3Context(), 8001, "v3:acct:days:7:1")
+    screen, kwargs = _last_screen(q)
+    text = design.unstyle(plain(screen))
+    assert "own.example" in text
+    assert "secret.example" not in text
     assert "bob_secret" not in text
     calls = _callbacks(kwargs["reply_markup"])
-    assert "user:reports" in calls and "notif:ALL" in calls
-    assert "user:usermenu" in calls and "user:menu" in calls
+    assert "v3:acct:card:SCAN-own" in calls
+
+    q = _Query(8001, "alice", data="v3:acct")
+    await dispatch_v3(q, _V3Context(), 8001, "v3:acct")
+    screen, kwargs = _last_screen(q)
+    text = design.unstyle(plain(screen))
+    assert "1 scans" in text
+    calls = _callbacks(kwargs["reply_markup"])
+    assert "v3:acct:reports:1" in calls
+    assert "user:reports" not in calls and "notif:ALL" not in calls
 
 
 @pytest.mark.asyncio
 async def test_help_shows_correct_telegram_whatsapp_and_call_actions():
-    from bot.handlers import callbacks
-    q = _Query(1001, "alice")
-    await callbacks.show_help(q)
-    text = plain(q.message.replies[-1][0]) if q.message.replies else plain(q.edits[-1][0])
-    assert "@deizzen" in text
-    assert "https://t.me/deizzen" in text
-    assert "011 44895 22" in text
-    assert "@deizzen001" in text
-    assert "011 448 9522" in text
-    assert "@dzen" not in text.lower()
-    markup = (q.message.replies[-1][1] if q.message.replies else q.edits[-1][1])["reply_markup"]
-    urls = [b.url for row in markup.inline_keyboard for b in row if b.url]
-    assert "https://t.me/deizzen" in urls
-    assert any(url.startswith("https://wa.me/") for url in urls)
-    assert not any(url.startswith("tel:") for url in urls)
-    assert "011 448 9522" in text
+    from bot.menu_v3.router import dispatch_v3
+    from config.settings import Config
+    ctx = _V3Context()
+
+    q = _Query(1001, "alice", data="v3:help")
+    await dispatch_v3(q, ctx, 1001, "v3:help")
+    calls = _callbacks(q.edits[-1][1]["reply_markup"])
+    for expected in ("v3:help:telegram", "v3:help:whatsapp", "v3:help:phone",
+                     "v3:help:commands"):
+        assert expected in calls, expected
+
+    q_tg = _Query(1001, "alice", data="v3:help:telegram")
+    await dispatch_v3(q_tg, ctx, 1001, "v3:help:telegram")
+    tg_text = design.unstyle(plain(q_tg.edits[-1][0]))
+    assert "@deizzen" in tg_text
+    tg_markup = q_tg.edits[-1][1]["reply_markup"]
+    tg_urls = [b.url for row in tg_markup.inline_keyboard for b in row if b.url]
+    assert "https://t.me/deizzen" in tg_urls
+    assert not any(url.startswith("tel:") for url in tg_urls)
+
+    q_wa = _Query(1001, "alice", data="v3:help:whatsapp")
+    await dispatch_v3(q_wa, ctx, 1001, "v3:help:whatsapp")
+    wa_markup = q_wa.edits[-1][1]["reply_markup"]
+    wa_urls = [b.url for row in wa_markup.inline_keyboard for b in row if b.url]
+    expected_digits = "".join(ch for ch in str(Config.CONTACT_WHATSAPP) if ch.isdigit())
+    if expected_digits.startswith("0") and len(expected_digits) >= 10:
+        expected_digits = "254" + expected_digits[1:]
+    assert any(url == "https://wa.me/%s" % expected_digits for url in wa_urls)
+    assert not any(url.startswith("tel:") for url in wa_urls)
+
+    q_phone = _Query(1001, "alice", data="v3:help:phone")
+    await dispatch_v3(q_phone, ctx, 1001, "v3:help:phone")
+    phone_text = design.unstyle(plain(q_phone.edits[-1][0]))
+    assert str(Config.CONTACT_PHONE) in phone_text
+    phone_markup = q_phone.edits[-1][1]["reply_markup"]
+    phone_urls = [b.url for row in phone_markup.inline_keyboard for b in row if b.url]
+    assert not any(url.startswith("tel:") for url in phone_urls)
 
 
 # --- Notifications, admin delivery, schema -----------------------------------

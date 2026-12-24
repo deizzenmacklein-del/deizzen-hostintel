@@ -174,13 +174,20 @@ def test_exactly_two_main_panels_and_role_entries():
     assert any("Admin Panel" in label for label in admin)
     assert not any("Full" in label and "Menu" in label for label in admin)
 
-    # The old Full User Menu is an internal tools view, not a third panel.
-    assert "notif:ALL" not in _calls(user_main_menu(admin=False))
-    assert "notif:ALL" in _calls(full_user_menu())
-    assert "admin:menu" not in _calls(user_main_menu(admin=False))
+    # The rebuilt full user menu is not a third panel: it is the six user
+    # areas, and its Notifications button is the new screen.
+    main_calls = _calls(user_main_menu(admin=False))
+    assert not any("notif:" in str(call) for call in main_calls)
+    full_calls = _calls(full_user_menu())
+    assert "v3:notif:all:1" in full_calls
+    for expected in ("v3:acct", "v3:import", "v3:help", "v3:req:new", "v3:inv:all:1"):
+        assert expected in full_calls, expected
+    assert "notif:ALL" not in full_calls
+    assert "admin:menu" not in main_calls
     assert "admin:menu" in _calls(user_main_menu(admin=True))
     assert "user:menu" in _calls(admin_main_menu())
-    assert "notif:ALL" in _calls(admin_full_menu())
+    admin_full_calls = _calls(admin_full_menu())
+    assert "notif:ALL" in admin_full_calls or "v3:notif:all:1" in admin_full_calls
 
     user_header = design.unstyle(plain(panel_text(False)))
     admin_header = design.unstyle(plain(panel_text(True)))
@@ -211,48 +218,56 @@ async def test_ordinary_user_only_reaches_user_panel_and_admin_is_denied():
         await callback_router(update, _Context())
         text = _text_screen(update.callback_query)
         assert "Administrators only. You do not have permission to access this section." in text, forged
-        assert "⛔" in text
+        assert "⛔" in text or "⚠️" in text, forged
         calls = _calls(_markup_screen(update.callback_query))
         assert not any(value.startswith("admin:") for value in calls)
+        assert not any(value.startswith("v3:admin") for value in calls)
 
 
 @pytest.mark.asyncio
 async def test_administrator_can_enter_both_panels_and_panel_context_is_kept():
     from bot.handlers.callbacks import callback_router
+    from bot.menu_v3.router import menu_v3_router
+
+    def latest(query):
+        parts = list(query.message.replies) + list(query.message.edits)
+        return design.unstyle(plain(parts[-1][0])) if parts else ""
+
     context = _Context()
 
     update = _Update("user:menu", 1001)
     await callback_router(update, context)
-    text = _text_screen(update.callback_query)
+    text = latest(update.callback_query)
     assert "USER ACCESS" in text and "CONTROL CENTER" not in text
     calls = _calls(_markup_screen(update.callback_query))
     assert "user:host_scanner" in calls and "admin:menu" in calls
 
     update = _Update("admin:menu", 1001)
     await callback_router(update, context)
-    text = _text_screen(update.callback_query)
-    assert "ADMIN CONTROL CENTER" in text
+    text = latest(update.callback_query)
+    assert "ADMIN CONTROL CENTER" in text.upper()
     calls = _calls(_markup_screen(update.callback_query))
-    assert "admin:invoices" in calls and "user:menu" in calls
+    for expected in ("v3:admin:ov", "v3:admin:sys", "v3:admin:inv", "v3:back", "v3:admin"):
+        assert expected in calls, expected
+    assert not any(value.startswith("user:") for value in calls)
 
-    # Back from an admin submenu returns to the Admin Panel dashboard.
-    update = _Update("admin:invoices", 1001)
-    await callback_router(update, context)
-    assert "INVOICE MANAGEMENT" in _text_screen(update.callback_query).upper()
-    update = _Update("nav:back", 1001)
-    await callback_router(update, context)
-    assert "ADMIN CONTROL CENTER" in _text_screen(update.callback_query)
-    assert "admin:invoices" in _calls(_markup_screen(update.callback_query))
+    # Back from a new admin submenu returns to the Admin Panel menu.
+    update = _Update("v3:admin:sys", 1001)
+    await menu_v3_router(update, context)
+    assert "SYSTEM ADMINISTRATION" in latest(update.callback_query).upper()
+    update = _Update("v3:back", 1001)
+    await menu_v3_router(update, context)
+    assert "ADMIN CONTROL CENTER" in latest(update.callback_query).upper()
+    calls = _calls(_markup_screen(update.callback_query))
+    assert "v3:admin:inv" in calls
 
-    # Switching panels keeps each panel's own navigation history.
-    update = _Update("user:menu", 1001)
-    await callback_router(update, context)
-    assert "USER ACCESS" in _text_screen(update.callback_query)
-    update = _Update("admin:menu", 1001)
-    await callback_router(update, context)
-    update = _Update("nav:back", 1001)
-    await callback_router(update, context)
-    assert "ADMIN CONTROL CENTER" in _text_screen(update.callback_query)
+    # The administrator can also open the new user menu, which offers the
+    # Admin Panel switch only because the server sees an administrator.
+    update = _Update("v3:menu", 1001)
+    await menu_v3_router(update, context)
+    assert "MAIN MENU" in latest(update.callback_query).upper()
+    calls = _calls(_markup_screen(update.callback_query))
+    assert "v3:acct" in calls and "v3:admin" in calls
 
 
 # 5-7: IP handling, imports and dispatch --------------------------------------
@@ -689,7 +704,6 @@ async def test_invoice_creation_numbering_pdf_access_and_audit_trail():
 @pytest.mark.asyncio
 async def test_partial_payments_proof_review_and_permissions():
     from billing import invoices as inv
-    from bot.handlers.invoice_ops import handle_invoice_callback
     await _approved_user(8201, "payer", "Payer")
     await _approved_user(8202, "other_payer", "Other Payer")
 
@@ -721,14 +735,17 @@ async def test_partial_payments_proof_review_and_permissions():
     assert len(mine) == 1
     payment_id = mine[0]["payment_id"]
 
-    # Non-owner cannot submit proof; non-admin cannot review or view admin pages.
+    # Non-owner cannot submit proof; non-admin cannot review.
+    from bot.handlers.callbacks import callback_router
+    from bot.menu_v3.router import dispatch_v3, handle_legacy_callback
     with pytest.raises(inv.InvoiceError):
         await inv.submit_payment_proof(invoice_id, 8202, 10, proof_text="stolen")
-    q = _Query("admin:inv:proof:approve:%s" % payment_id, 8202)
-    await handle_invoice_callback(q, _Context(), 8202, "admin:inv:proof:approve:%s" % payment_id)
-    assert "administrators only" in _text_screen(q).lower()
-    assert "administrator" in _text_screen(q).lower()
-    # Still pending and unpaid after denied attempt.
+    denied = _Update("admin:inv:proof:approve:%s" % payment_id, 8202)
+    await callback_router(denied, _Context())
+    denied_text = _text_screen(denied.callback_query).lower()
+    assert "administrators only" in denied_text
+    assert "administrator" in denied_text
+    # Still pending and unpaid after the denied attempt.
     stored = await inv.load_invoice(invoice_id)
     assert stored["status"] == inv.PARTIALLY_PAID and stored["amount_paid"] == 40.0
 
@@ -753,24 +770,32 @@ async def test_partial_payments_proof_review_and_permissions():
     with pytest.raises(inv.InvoiceError):
         await inv.cancel_invoice(invoice_id, 1001)
 
-    # User PDF/view callbacks enforce ownership.
-    owner_q = _Query("invoice:pdf:%s" % invoice_id, 8201)
-    await handle_invoice_callback(owner_q, _Context(), 8201, "invoice:pdf:%s" % invoice_id)
+    # User PDF/view callbacks in menu v3 enforce ownership.
+    owner_q = _Query("v3:inv:pdf:%s" % invoice_id, 8201)
+    await dispatch_v3(owner_q, _Context(), 8201, "v3:inv:pdf:%s" % invoice_id)
     assert owner_q.message.documents and owner_q.message.documents[0][0][:4] == b"%PDF"
-    stranger_q = _Query("invoice:view:%s" % invoice_id, 8202)
-    await handle_invoice_callback(stranger_q, _Context(), 8202, "invoice:view:%s" % invoice_id)
+    stranger_q = _Query("v3:inv:view:%s" % invoice_id, 8202)
+    await dispatch_v3(stranger_q, _Context(), 8202, "v3:inv:view:%s" % invoice_id)
     assert "does not belong" in _text_screen(stranger_q)
-    assert not stranger_q.message.documents
+    stranger_pdf = _Query("v3:inv:pdf:%s" % invoice_id, 8202)
+    await dispatch_v3(stranger_pdf, _Context(), 8202, "v3:inv:pdf:%s" % invoice_id)
+    assert "does not belong" in _text_screen(stranger_pdf)
+    assert not stranger_pdf.message.documents
+    # A button in an old invoice message maps to the same owned PDF screen.
+    alias_q = _Query("invoice:pdf:%s" % invoice_id, 8201)
+    assert await handle_legacy_callback(alias_q, _Context(), 8201, "invoice:pdf:%s" % invoice_id)
+    assert alias_q.message.documents and alias_q.message.documents[0][0][:4] == b"%PDF"
 
 
 # 16: Emoji consistency ------------------------------------------------------
 
 def test_every_static_and_primary_menu_button_has_a_leading_emoji():
-    from bot.keyboards.user_kb import user_main_menu, main_panel_kb, scan_mode_kb
+    from bot.keyboards.user_kb import user_main_menu, main_panel_kb, scan_mode_kb, full_user_menu
     from bot.keyboards.admin_kb import admin_main_menu, admin_full_menu
     from bot.keyboards.image_kb import image_menu_kb, image_result_kb
     from bot.keyboards.scan_nav_kb import scan_result_menu
-    from bot.handlers.import_ops import import_menu_kb, import_module_kb
+    from bot.menu_v3.user import import_menu_kb
+    from bot.menu_v3.common import has_emoji
 
     root = pathlib.Path(__file__).resolve().parents[1] / "bot"
     offenders = []
@@ -801,70 +826,77 @@ def test_every_static_and_primary_menu_button_has_a_leading_emoji():
         user_main_menu(admin=True), admin_main_menu(), admin_full_menu(),
         scan_mode_kb(), scan_result_menu("SCAN-e", "HOST_SCAN"),
         image_menu_kb(), image_result_kb({"image_scan_id": "IMG-e", "targets": []}),
-        import_menu_kb(), import_module_kb("hosts"),
+        import_menu_kb(), full_user_menu(),
     )
     for markup in markups:
         for label in _labels(markup):
-            assert label.strip() and not label.strip()[0].isalnum(), label
+            assert label.strip() and has_emoji(label), label
 
 
 # 17: Back navigation and callback correctness -------------------------------
 
 @pytest.mark.asyncio
 async def test_back_navigation_stack_walks_levels_and_falls_back_to_dashboard():
-    from bot.handlers.callbacks import callback_router
+    from bot.menu_v3.router import menu_v3_router
     await _approved_user(8301, "nav_user")
     context = _Context()
 
-    update = _Update("user:menu", 8301)
-    await callback_router(update, context)  # stack: [user:menu]
-    update = _Update("user:usermenu", 8301)
-    await callback_router(update, context)  # stack: [user:menu, user:usermenu]
-    update = _Update("user:account", 8301)
-    await callback_router(update, context)  # stack: [..., user:account]
-    assert "ACCOUNT" in _text_screen(update.callback_query).upper()
+    def latest(query):
+        parts = list(query.message.replies) + list(query.message.edits)
+        return design.unstyle(plain(parts[-1][0])) if parts else ""
 
-    update = _Update("nav:back", 8301)
-    await callback_router(update, context)
-    assert "MENU" in _text_screen(update.callback_query)
-    assert "user:account" in _calls(_markup_screen(update.callback_query))
+    update = _Update("v3:menu", 8301)
+    await menu_v3_router(update, context)  # stack: [v3:menu]
+    assert "MAIN MENU" in latest(update.callback_query).upper()
+    update = _Update("v3:acct", 8301)
+    await menu_v3_router(update, context)  # stack: [v3:menu, v3:acct]
+    assert "MY ACCOUNT" in latest(update.callback_query).upper()
+    update = _Update("v3:acct:reports:1", 8301)
+    await menu_v3_router(update, context)  # stack: [..., v3:acct:reports:1]
+    assert "ALL REPORTS" in latest(update.callback_query).upper()
 
-    update = _Update("nav:back", 8301)
-    await callback_router(update, context)
-    assert "USER ACCESS" in _text_screen(update.callback_query)
-    assert "admin:menu" not in _calls(_markup_screen(update.callback_query))
+    update = _Update("v3:back", 8301)
+    await menu_v3_router(update, context)
+    assert "MY ACCOUNT" in latest(update.callback_query).upper()
+    assert "v3:acct:reports:1" in _calls(_markup_screen(update.callback_query))
 
-    # Back at the panel root falls back safely to the same panel dashboard.
-    update = _Update("nav:back", 8301)
-    await callback_router(update, context)
-    assert "USER ACCESS" in _text_screen(update.callback_query)
-    assert "user:host_scanner" in _calls(_markup_screen(update.callback_query))
+    update = _Update("v3:back", 8301)
+    await menu_v3_router(update, context)
+    assert "MAIN MENU" in latest(update.callback_query).upper()
+    assert "v3:acct" in _calls(_markup_screen(update.callback_query))
 
-    # Action callbacks do not enter the Back stack.
-    update = _Update("user:history", 8301)
-    await callback_router(update, context)
-    update = _Update("user:history:export", 8301)
-    await callback_router(update, context)
-    assert update.callback_query.message.documents
-    doc, filename = update.callback_query.message.documents[-1]
-    assert filename == "scan-history.xlsx" and doc[:2] == b"PK"
-    update = _Update("nav:back", 8301)
-    await callback_router(update, context)
-    assert "USER ACCESS" in _text_screen(update.callback_query)
+    # Back at the menu root falls back safely to the same menu, never admin.
+    update = _Update("v3:back", 8301)
+    await menu_v3_router(update, context)
+    assert "MAIN MENU" in latest(update.callback_query).upper()
+    root_calls = _calls(_markup_screen(update.callback_query))
+    assert "v3:acct" in root_calls
+    assert not any(value.startswith(("admin:", "v3:admin")) for value in root_calls)
+
+    # Repeating the same screen does not grow the Back stack.
+    update = _Update("v3:acct", 8301)
+    await menu_v3_router(update, context)
+    update = _Update("v3:acct", 8301)
+    await menu_v3_router(update, context)
+    update = _Update("v3:back", 8301)
+    await menu_v3_router(update, context)
+    assert "MAIN MENU" in latest(update.callback_query).upper()
 
 
 @pytest.mark.asyncio
 async def test_every_core_screen_exposes_back_section_and_dashboard_controls():
-    from bot.keyboards.user_kb import back_to_user_menu, scan_mode_kb
+    from bot.keyboards.user_kb import back_to_user_menu, scan_mode_kb, full_user_menu
     from bot.keyboards.admin_kb import back_to_admin_menu
     from bot.keyboards.scan_nav_kb import scan_result_menu, section_nav
     from bot.keyboards.image_kb import image_menu_kb, image_targets_kb
-    from bot.handlers.import_ops import import_menu_kb, import_module_kb
+    from bot.menu_v3.common import has_emoji
+    from bot.menu_v3.router import dispatch_v3
+    from bot.menu_v3.user import import_menu_kb
 
     for markup in (
         back_to_user_menu(), scan_mode_kb(), back_to_admin_menu(),
         scan_result_menu("SCAN-n", "HOST_SCAN"), section_nav("SCAN-n", "dns"),
-        image_menu_kb(), import_menu_kb(), import_module_kb("hosts"),
+        image_menu_kb(),
     ):
         labels = _labels(markup)
         assert "↩️ Back" in labels, labels
@@ -897,16 +929,24 @@ async def test_every_core_screen_exposes_back_section_and_dashboard_controls():
     assert "↩️ Back" in menu_labels
     assert "↩️ Back to Section" in menu_labels
     assert "🏠 Back to Main Dashboard" in menu_labels
-    # Invoice user screens carry the standard navigation controls too.
-    from billing import invoices as inv
-    from bot.handlers.invoice_ops import _user_invoice_markup
-    invoice_buttons = _labels(_user_invoice_markup({
-        "invoice_id": "INV-nav", "status": inv.UNPAID, "balance": 10,
-    }))
-    assert "↩️ Back" in invoice_buttons
-    assert "↩️ Back to Submenu" in invoice_buttons
-    assert "↩️ Back to Section" in invoice_buttons
-    assert "🏠 Back to Main Dashboard" in invoice_buttons
+
+    # Rebuilt menu v3 screens end with Back | Menu on every inner screen.
+    ctx = _Context()
+    for data in ("v3:menu", "v3:acct", "v3:import", "v3:help",
+                 "v3:req:open:1", "v3:inv:all:1", "v3:acct:profile",
+                 "v3:acct:settings", "v3:help:commands", "v3:admin",
+                 "v3:admin:sys", "v3:admin:inv", "v3:admin:msg"):
+        update = _Update(data, 1001)
+        await dispatch_v3(update.callback_query, ctx, 1001, data)
+        markup = _markup_screen(update.callback_query)
+        assert markup is not None, data
+        labels = _labels(markup)
+        assert labels[-2:] == ["⬅️ Back", "🏠 Menu"], (data, labels)
+        assert all(1 <= len(row) <= 2 for row in markup.inline_keyboard), data
+        for label in labels:
+            assert has_emoji(label), (data, label)
+    for markup in (import_menu_kb(), full_user_menu()):
+        assert _labels(markup)[-2:] == ["⬅️ Back", "🏠 Menu"]
 
 
 # 18: Existing scan functionality and database persistence -------------------

@@ -123,10 +123,20 @@ def _rows_from_text(text):
     return rows
 
 
+def doubled_scheme(value):
+    """True for malformed values such as https://a.comhttps://a.com."""
+    text = str(value or "").strip()
+    if text.count("://") > 1:
+        return True
+    return "http://" in text[7:] or "https://" in text[8:]
+
+
 def _validate_host(raw):
     value = str(raw or "").strip()
     if len(value) > MAX_FIELD_LENGTH:
         return None, "Value is too long."
+    if doubled_scheme(value):
+        return None, "Doubled scheme: use one https:// or http:// prefix."
     ok, host, error = validate_target(value)
     if not ok:
         return None, error or "Invalid target."
@@ -143,6 +153,8 @@ def _validate_domain(raw):
     value = str(raw or "").strip()
     if len(value) > MAX_FIELD_LENGTH:
         return None, "Value is too long."
+    if doubled_scheme(value):
+        return None, "Doubled scheme: use one https:// or http:// prefix."
     try:
         ok, host, error = validate_target(value)
     except Exception:

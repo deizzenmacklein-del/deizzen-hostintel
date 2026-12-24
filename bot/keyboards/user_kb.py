@@ -117,27 +117,29 @@ def user_main_menu(admin=False):
 
 
 def full_user_menu():
-    """USER PANEL secondary menu.
+    """USER PANEL menu rebuilt by menu v3 (section B).
 
-    My Reports lives inside My Account.  The old top-level My Reports and
-    Scan History buttons are removed; Notifications opens the All list.
+    The old screens were deleted; these buttons open the new screens.
     """
     content = [
-        _btn("user.account", "My Account", "user:account", (_emoji_get('ui.glyph_bust_in_silhouette_ec12ea', '👤'))),
-        InlineKeyboardButton(
-            "%s Notifications" % emoji.get("notifications.center", (_emoji_get('ui.glyph_bell_6093f9', '🔔'))),
-            callback_data="notif:ALL",
-        ),
-        _btn("user.import", "Import", "import:menu", (_emoji_get('ui.glyph_inbox_tray_c7c7f3', '📥'))),
-        _btn("user.help", "Help & Contact", "user:help", (_emoji_get('ui.glyph_black_question_mark_ornament_a7c1b8', '❓'))),
-        _btn("user.request", "Send Request", "request:send", (_emoji_get('ui.glyph_memo_edc472', '📝'))),
-        _btn("user.invoices", "My Invoices", "user:invoices", (_emoji_get('ui.glyph_receipt_633592', '🧾'))),
+        [
+            InlineKeyboardButton("👤 My Account", callback_data="v3:acct"),
+            InlineKeyboardButton("🔔 Notifications", callback_data="v3:notif:all:1"),
+        ],
+        [
+            InlineKeyboardButton("📥 Import", callback_data="v3:import"),
+            InlineKeyboardButton("🆘 Help & Contact", callback_data="v3:help"),
+        ],
+        [
+            InlineKeyboardButton("✉️ Send Request", callback_data="v3:req:new"),
+            InlineKeyboardButton("🧾 My Invoices", callback_data="v3:inv:all:1"),
+        ],
     ]
-    navigation = [
-        InlineKeyboardButton(back_text(), callback_data="nav:back"),
-        InlineKeyboardButton(dashboard_text(), callback_data="user:menu"),
-    ]
-    return layout.make_keyboard(content, navigation)
+    navigation = [[
+        InlineKeyboardButton(back_text() if back_text().startswith("⬅️") else "⬅️ Back", callback_data="v3:back"),
+        InlineKeyboardButton("🏠 Menu", callback_data="v3:menu"),
+    ]]
+    return InlineKeyboardMarkup(content + navigation)
 
 
 def back_to_user_menu(parent_callback="user:usermenu", parent_label=BACK_SECTION):

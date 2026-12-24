@@ -426,9 +426,18 @@ CREATE TABLE IF NOT EXISTS notifications (
     detail TEXT,
     created_at TEXT NOT NULL,
     read_at TEXT,
+    dismissed_at TEXT,
     dedupe_key TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_owner ON notifications(owner_telegram_id, category, id);
+
+-- Menu v3 user settings: Telegram alerts on/off and display timezone.
+CREATE TABLE IF NOT EXISTS user_settings (
+    user_telegram_id INTEGER PRIMARY KEY,
+    alerts_enabled INTEGER NOT NULL DEFAULT 1,
+    timezone TEXT NOT NULL DEFAULT 'UTC',
+    updated_at TEXT NOT NULL
+);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications(owner_telegram_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
 
 -- Measured HTTP engine benchmarks.  One row per engine per run, so a speed

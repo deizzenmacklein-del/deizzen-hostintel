@@ -478,6 +478,27 @@ async def submit_payment_proof(invoice_id, user_id, amount, reference=None,
             ),
             dedupe_key="proof_admin:%s" % payment_id,
         )
+    try:
+        from bot.menu_v3.alerts import alert_user, alert_admins
+        await alert_user(
+            user_id, "payment_proof_submitted",
+            invoice.get("invoice_number") or invoice_id,
+            "Payment proof received · amount %s · under review" % value,
+            "\u23f3 PAYMENT PROOF UNDER REVIEW\n\U0001f9fe %s\n\U0001f4b5 Amount: %s\n\n\u2139\ufe0f The invoice is not marked paid until an administrator approves it." % (
+                invoice.get("invoice_number") or invoice_id, value),
+            dedupe_key="proof_review_alert:%s" % payment_id,
+            ref_type="invoice", ref_id=invoice_id,
+        )
+        await alert_admins(
+            "payment_proof_submitted", "Payment proof waiting review",
+            "%s · amount %s" % (invoice.get("invoice_number") or invoice_id, value),
+            "\u23f3 NEW PAYMENT PROOF\n\U0001f9fe %s\n\U0001f4b5 Amount: %s\n\U0001f194 User: %s\n\n\U0001f449 Open Admin Panel \u2192 Invoices \u2192 Proofs." % (
+                invoice.get("invoice_number") or invoice_id, value, user_id),
+            dedupe_key="proof_admin_alert:%s" % payment_id,
+            ref_type="invoice", ref_id=invoice_id,
+        )
+    except Exception:
+        logger.debug("payment proof alert skipped")
     return await load_invoice(invoice_id)
 
 
@@ -531,6 +552,21 @@ async def review_payment_proof(payment_id, actor_id, approve, note=None):
                 "Invoice fully paid · total %s" % updated.get("total"),
                 dedupe_key="invoice_paid:%s" % invoice_id,
             )
+        try:
+            from bot.menu_v3.alerts import alert_user
+            await alert_user(
+                payment.get("submitted_by") or invoice.get("customer_telegram_id"),
+                "payment_proof_approved",
+                updated.get("invoice_number") or invoice_id,
+                "Payment proof approved · amount %s" % payment.get("amount"),
+                "\u2705 PAYMENT APPROVED\n\U0001f9fe %s\n\U0001f4b5 Amount: %s\n\u2705 Balance: %s\n\n\U0001f449 Open My Invoices to view it." % (
+                    updated.get("invoice_number") or invoice_id,
+                    payment.get("amount"), updated.get("balance")),
+                dedupe_key="proof_approved_alert:%s" % payment_id,
+                ref_type="invoice", ref_id=invoice_id,
+            )
+        except Exception:
+            logger.debug("payment approval alert skipped")
         return updated
     await db.update(
         "invoice_payments",
@@ -553,6 +589,21 @@ async def review_payment_proof(payment_id, actor_id, approve, note=None):
         ),
         dedupe_key="proof_rejected:%s" % payment_id,
     )
+    try:
+        from bot.menu_v3.alerts import alert_user
+        await alert_user(
+            payment.get("submitted_by") or invoice.get("customer_telegram_id"),
+            "payment_proof_rejected",
+            invoice.get("invoice_number") or invoice_id,
+            "Payment proof rejected%s" % ((" · " + review_note) if review_note else ""),
+            "\u274c PAYMENT PROOF REJECTED\n\U0001f9fe %s\n\U0001f4dd Reason: %s\n\n\U0001f449 Open My Invoices and send a new proof." % (
+                invoice.get("invoice_number") or invoice_id,
+                review_note or "No reason given"),
+            dedupe_key="proof_rejected_alert:%s" % payment_id,
+            ref_type="invoice", ref_id=invoice_id,
+        )
+    except Exception:
+        logger.debug("payment rejection alert skipped")
     return await load_invoice(invoice_id)
 
 

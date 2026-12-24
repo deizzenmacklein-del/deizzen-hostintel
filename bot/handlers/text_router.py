@@ -30,14 +30,9 @@ async def text_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         for key in ADMIN_TEXT_PROMPT_KEYS:
             context.user_data.pop(key, None)
 
-    if context.user_data.get("reports_search_mode"):
-        context.user_data.pop("reports_search_mode", None)
-        from bot.handlers.user_reports import build_report_view, report_items
-        items = await report_items(update.effective_user.id, query=text)
-        body, markup = build_report_view(items, page=1, query=text)
-        await update.message.reply_text(
-            render(body), parse_mode="HTML", reply_markup=markup,
-        )
+    # Menu v3 input flows own the next message while they are armed.
+    from bot.menu_v3.router import menu_v3_text_router
+    if await menu_v3_text_router(update, context, text):
         return
 
     if context.user_data.get("ws_mode"):

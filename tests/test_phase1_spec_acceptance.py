@@ -140,10 +140,11 @@ async def test_main_dashboard_and_panels():
     update = _Update("user:usermenu", 9101)
     await callback_router(update, ctx)
     calls = _calls(_markup(update.callback_query))
-    for expected in ("user:account", "notif:ALL",
-                     "import:menu", "user:help", "request:send", "user:invoices"):
+    for expected in ("v3:acct", "v3:notif:all:1",
+                     "v3:import", "v3:help", "v3:req:new", "v3:inv:all:1"):
         assert expected in calls, expected
     assert "user:history" not in calls and "user:reports" not in calls
+    assert "user:account" not in calls and "notif:ALL" not in calls
 
     for forged in ("admin:menu", "admin:features", "admin:sec:system",
                    "admin:sys:backups", "admin:invoices", "admin:message"):
@@ -160,10 +161,21 @@ async def test_admin_panel_and_features_menu():
     update = _Update("admin:menu", 1001)
     await callback_router(update, ctx)
     calls = _calls(_markup(update.callback_query))
-    assert "admin:message" in calls and "admin:invoices" in calls
-    assert "admin:features" in calls
+    # The rebuilt Admin Panel opens with every admin section.
+    for expected in ("v3:admin:ov", "v3:admin:users:pending:1",
+                     "v3:admin:regh:1", "v3:admin:scans:running:1",
+                     "v3:admin:an:7", "v3:admin:sys", "v3:admin:inv",
+                     "v3:admin:msg", "v3:admin:acct", "v3:admin:notif:all:1"):
+        assert expected in calls, expected
     for old in ("admin:users", "admin:registry", "admin:overview", "admin:settings"):
         assert old not in calls
+    # The System screen links the legacy Features menu, which still lists the
+    # six administrator sections.
+    update = _Update("v3:admin:sys", 1001)
+    from bot.menu_v3.router import dispatch_v3
+    await dispatch_v3(update.callback_query, ctx, 1001, "v3:admin:sys")
+    sys_calls = _calls(_markup(update.callback_query))
+    assert "admin:features" in sys_calls
     update = _Update("admin:features", 1001)
     await callback_router(update, ctx)
     calls = _calls(_markup(update.callback_query))

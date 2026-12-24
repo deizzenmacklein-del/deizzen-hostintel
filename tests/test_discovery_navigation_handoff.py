@@ -124,9 +124,12 @@ async def test_user_panel_and_admin_panel_are_separate_destinations():
     )
     assert "CONTROL CENTER" in text
     calls = callbacks_in((messages.edits + messages.replies)[-1][1])
-    assert "admin:features" in calls
-    assert "user:menu" in calls
-    assert "admin:invoices" in calls
+    assert "v3:admin:ov" in calls
+    assert "v3:admin:users:pending:1" in calls
+    assert "v3:admin:sys" in calls
+    assert "v3:admin:inv" in calls
+    assert "v3:back" in calls and "v3:admin" in calls
+    assert not any(value.startswith("user:") for value in calls)
 
 
 @pytest.mark.asyncio

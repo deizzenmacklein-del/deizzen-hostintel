@@ -8,7 +8,10 @@ from bot.handlers.commands import _job_id
 from bot.ui import design
 
 ROOT = Path(__file__).resolve().parents[1]
-USER_FACING_TREES = [ROOT / "bot" / "handlers", ROOT / "bot" / "ui", ROOT / "bot" / "keyboards", ROOT / "reports"]
+USER_FACING_TREES = [
+    ROOT / "bot" / "handlers", ROOT / "bot" / "ui",
+    ROOT / "bot" / "keyboards", ROOT / "bot" / "menu_v3", ROOT / "reports",
+]
 
 # Phrases that must not reach a user any more.
 BANNED = [
@@ -50,17 +53,28 @@ def test_no_job_wording_survives_in_user_facing_code():
 
 
 def test_scan_screens_use_the_new_labels():
-    # The scan history screen now lives in its own module.
+    # Scan history, reports and scan cards now live in menu v3.
+    from bot.menu_v3 import user as u
     screens = " ".join(
         f.read_text(encoding="utf-8")
-        for f in sorted((ROOT / "bot" / "handlers").glob("*.py"))
+        for f in sorted((ROOT / "bot" / "menu_v3").glob("*.py"))
     )
-    assert 'design.field("Scan ID"' in screens
-    assert "My Scan History" in screens
-    assert "Tap a scan to reopen" in screens
-    assert screens.count('design.field("Scan ID", job_id)') >= 10
-    assert '"Scan Cancelled"' in screens
-    assert '"Scan Completed"' in screens or "SCAN COMPLETE" in screens.upper()
+    assert "HOST SCAN" in screens
+    assert "Scan Not Found" in screens
+    assert "🏷️ Reference: %s" in screens
+    assert "No Scans Yet" in screens
+    assert "ALL REPORTS" in screens
+    assert "LAST %d DAYS" in screens
+    # The shared status and type helpers speak the agreed scan vocabulary.
+    assert u._status_mark("COMPLETED") == "✅ Completed"
+    assert u._status_mark("PARTIAL") == "🟡 Partial"
+    assert u._status_mark("CANCELLED") == "🛑 Cancelled"
+    assert u._status_mark("FAILED") == "❌ Failed"
+    assert u._type_title("HOST_SCAN")[1] == "🖥️ Host"
+    assert u._type_title("PORT_SCAN")[1] == "🔌 Ports"
+    assert u._type_title("DISCOVERY")[1] == "🗂️ Subdomains"
+    assert u._type_title("SNI_SCAN")[1] == "🔒 TLS"
+    assert u._type_title("WS_TEST")[1] == "🔗 WebSocket"
 
 
 def test_internal_identifiers_are_unchanged():
