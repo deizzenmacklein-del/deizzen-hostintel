@@ -591,7 +591,7 @@ async def test_my_reports_and_scan_history_paginate():
     for index in range(11):
         await db.insert("scan_jobs", {
             "job_id": "SCAN-page-%02d" % index, "user_telegram_id": 1001,
-            "scan_type": "HOST_SCAN", "target": "host%d.example.com" % index,
+            "scan_type": "HOST_SCAN", "target": "host%d.example" % index,
             "status": "COMPLETED", "created_at": now_iso(), "finished_at": now_iso(),
         })
     q = _Query()

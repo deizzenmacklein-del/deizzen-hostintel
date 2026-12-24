@@ -590,8 +590,9 @@ def host_scan_tables(scan, job_id=None, scan_type="HOST_SCAN"):
 
 def host_scan_csv(scan, job_id=None, owner=None, scan_type="HOST_SCAN",
                   generated_at=None):
-    """Report CSV aligned with the PDF: same summary, registry, findings,
-    classification, report information and attribution."""
+    """Approved host scan CSV: one host row, one fact per column."""
+    from reports.approved_export import host_scan_csv as approved_csv
+    return approved_csv(scan, job_id=job_id)
     from reports.report_model import host_report_model
 
     generated = generated_at or _now()
