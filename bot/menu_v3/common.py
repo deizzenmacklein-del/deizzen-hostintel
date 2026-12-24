@@ -64,12 +64,14 @@ def pager_row(prefix, page, pages):
     return [row] if row else []
 
 
-def keyboard(buttons, back="v3:back", menu="v3:menu", pager=None):
-    """Two buttons per row, optional pager row, then Back | Menu."""
+def keyboard(buttons, back="v3:back", menu="v3:menu", pager=None,
+            dashboard="user:menu"):
+    """Two buttons per row, optional pager row, then Back | Menu, then Main Dashboard."""
     rows = layout.chunk_buttons(list(buttons or []), 2)
     if pager:
         rows.extend(pager)
     rows.extend(nav_rows(back=back, menu=menu))
+    rows.append([btn("🏠 Main Dashboard", dashboard)])
     return InlineKeyboardMarkup(rows)
 
 

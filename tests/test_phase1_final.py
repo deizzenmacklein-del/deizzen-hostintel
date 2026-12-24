@@ -249,7 +249,8 @@ async def test_administrator_can_enter_both_panels_and_panel_context_is_kept():
     calls = _calls(_markup_screen(update.callback_query))
     for expected in ("v3:admin:ov", "v3:admin:sys", "v3:admin:inv", "v3:back", "v3:admin"):
         assert expected in calls, expected
-    assert not any(value.startswith("user:") for value in calls)
+    # The global Main Dashboard button is an allowed exception on admin screens.
+    assert not any(value.startswith("user:") and value != "user:menu" for value in calls)
 
     # Back from a new admin submenu returns to the Admin Panel menu.
     update = _Update("v3:admin:sys", 1001)
@@ -944,12 +945,14 @@ async def test_every_core_screen_exposes_back_section_and_dashboard_controls():
         markup = _markup_screen(update.callback_query)
         assert markup is not None, data
         labels = _labels(markup)
-        assert labels[-2:] == ["⬅️ Back", "🏠 Menu"], (data, labels)
+        assert labels[-3:-1] == ["⬅️ Back", "🏠 Menu"]
+        assert "Main Dashboard" in labels[-1], (data, labels)
         assert all(1 <= len(row) <= 2 for row in markup.inline_keyboard), data
         for label in labels:
             assert has_emoji(label), (data, label)
     for markup in (import_menu_kb(), full_user_menu()):
-        assert _labels(markup)[-2:] == ["⬅️ Back", "🏠 Menu"]
+        assert _labels(markup)[-3:-1] == ["⬅️ Back", "🏠 Menu"]
+        assert "Main Dashboard" in _labels(markup)[-1]
 
 
 # 18: Existing scan functionality and database persistence -------------------

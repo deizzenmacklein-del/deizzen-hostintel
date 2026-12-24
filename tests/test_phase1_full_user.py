@@ -107,7 +107,8 @@ def test_main_dashboard_has_every_full_user_area_once():
     assert "notif:ALL" not in menu_calls
     assert "import:menu" not in menu_calls
     assert "user:history" not in menu_calls and "user:reports" not in menu_calls
-    assert menu_calls[-2:] == ["v3:back", "v3:menu"]
+    assert menu_calls[-3:-1] == ["v3:back", "v3:menu"]
+    assert menu_calls[-1] == "user:menu"
     # Every action carries a meaningful leading emoji.
     for label in _labels(user_main_menu()) + _labels(full_user_menu()):
         assert label.strip() and not label.strip()[0].isalnum(), label
@@ -130,7 +131,8 @@ def test_standard_navigation_labels_on_core_keyboards():
         assert "🏠 Back to Main Dashboard" in labels, labels
     assert "notif:MENU" not in _callbacks(main_panel_kb())
     v3_labels = _labels(import_menu_kb())
-    assert v3_labels[-2:] == ["⬅️ Back", "🏠 Menu"]
+    assert v3_labels[-3:-1] == ["⬅️ Back", "🏠 Menu"]
+    assert "Main Dashboard" in v3_labels[-1]
     assert all(has_emoji(label) for label in v3_labels)
     for markup in (import_menu_kb(), image_menu_kb()):
         for label in _labels(markup):
@@ -414,7 +416,7 @@ async def test_account_shows_only_own_identity_and_activity():
     assert "8001" in text
     assert "ACTIVE" in text.upper() or "APPROVED" in text.upper()
     assert "bob_secret" not in text
-    assert _callbacks(kwargs["reply_markup"])[-2:] == ["v3:acct", "v3:menu"]
+    assert _callbacks(kwargs["reply_markup"])[-3:] == ["v3:acct", "v3:menu", "user:menu"]
 
     # Activity counts and lists include only the caller's own records.
     q = _Query(8001, "alice", data="v3:acct:days:7:1")

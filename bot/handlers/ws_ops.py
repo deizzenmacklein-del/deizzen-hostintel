@@ -27,22 +27,23 @@ def _job_id():
 
 
 async def ws_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    tg_id = update.effective_user.id
-    if await is_lockdown_active() and not await is_admin(tg_id):
-        await denied(update, "System is in emergency lockdown.", title="Emergency Lockdown")
-        return
-    allowed, reason = await check_user_access(tg_id)
-    if not allowed:
-        await denied(update, f"Access not allowed: {reason}")
-        return
     args = context.args
     if args:
         endpoint = " ".join(args)
     else:
-        text = update.message.text or ""
+        text = (getattr(update.effective_message, "text", None) or "")
         parts = text.split(None, 1)
         endpoint = parts[1].strip() if len(parts) > 1 else ""
     if not endpoint:
+        # Show usage only when the user is allowed to use the feature.
+        tg_id = update.effective_user.id
+        if await is_lockdown_active() and not await is_admin(tg_id):
+            await denied(update, "System is in emergency lockdown.", title="Emergency Lockdown")
+            return
+        allowed, reason = await check_user_access(tg_id)
+        if not allowed:
+            await denied(update, f"Access not allowed: {reason}")
+            return
         await usage(update, "/ws <endpoint>")
         return
     await ws_run(update, context, endpoint)
@@ -51,21 +52,32 @@ async def ws_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def ws_run(update: Update, context: ContextTypes.DEFAULT_TYPE, endpoint):
     """Run one WebSocket test for a validated endpoint."""
     tg_id = update.effective_user.id
+    message = getattr(update, "effective_message", None) or update.message
+    if await is_lockdown_active() and not await is_admin(tg_id):
+        await denied(update, "System is in emergency lockdown.", title="Emergency Lockdown")
+        return
+    allowed, reason = await check_user_access(tg_id)
+    if not allowed:
+        await denied(update, f"Access not allowed: {reason}")
+        return
+    from bot.middleware.auth_middleware import rate_limit_check
+    if not await rate_limit_check(tg_id, "scan"):
+        await denied(update, "Rate limit exceeded. Try again later.", title="Rate Limit")
+        return
     endpoint = str(endpoint or "").strip()
     if not endpoint or "://" not in endpoint:
-        await update.effective_message.reply_text(
+        await message.reply_text(
             (_emoji_get('ui.send_websocket_endpoint_starting_ws_ccff75', '⚠️') + " Send a WebSocket endpoint starting with ws:// or wss://."),
             reply_markup=back_to_user_menu(),
         )
         return
     scheme = endpoint.split("://", 1)[0].lower()
     if scheme not in ("ws", "wss"):
-        await update.effective_message.reply_text(
+        await message.reply_text(
             (_emoji_get('ui.endpoint_must_start_ws_wss_faf4ae', '⚠️') + " Endpoint must start with ws:// or wss://."),
             reply_markup=back_to_user_menu(),
         )
         return
-    message = getattr(update, "effective_message", None) or update.message
     job_id = _job_id()
     db = await get_db()
     await db.insert("scan_jobs", {
