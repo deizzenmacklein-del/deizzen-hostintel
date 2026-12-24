@@ -271,6 +271,7 @@ async def create_user(telegram_id, username=None, display_name=None):
         "state": "PENDING",
         "created_at": now_iso(),
         "updated_at": now_iso(),
+        "last_activity": now_iso(),
     })
     return await get_user(telegram_id)
 
@@ -304,7 +305,7 @@ async def restore_admin_on_approval(telegram_id, actor_id=None):
 async def set_user_state(telegram_id, state, actor_id=None, reason=None,
                          suspended_until=None):
     db = await get_db()
-    data = {"state": state, "updated_at": now_iso()}
+    data = {"state": state, "updated_at": now_iso(), "last_activity": now_iso()}
     if state == "APPROVED":
         data["approved_by"] = actor_id
         data["approved_at"] = now_iso()
@@ -415,6 +416,20 @@ async def log_user_activity(user_telegram_id, activity_type, detail=None,
     except Exception as e:
         logger.debug("user activity skipped: %s", e)
         return None
+
+async def update_last_activity(telegram_id):
+    """Touch the user's last_activity timestamp."""
+    if not telegram_id:
+        return False
+    db = await get_db()
+    try:
+        await db.update("users", {"last_activity": now_iso(), "updated_at": now_iso()},
+                        "telegram_id=?", (telegram_id,))
+        return True
+    except Exception as e:
+        logger.debug("last_activity update skipped: %s", e)
+        return False
+
 
 
 async def appoint_admin(telegram_id, permissions, actor_id, role=None):

@@ -729,7 +729,7 @@ async def test_admin_users_list_card_search_approve_with_confirmation():
     q = _Query(uid=1001, data="v3:admin:users:pending:1")
     await dispatch_v3(q, ctx, 1001, "v3:admin:users:pending:1")
     calls = _calls(_markup(q))
-    for expected in ("v3:admin:users:pending:1", "v3:admin:users:active:1",
+    for expected in ("v3:admin:users:pending:1", "v3:admin:users:approved:1",
                      "v3:admin:users:blocked:1", "v3:admin:usearch"):
         assert expected in calls
     assert "v3:admin:user:6006" in calls
