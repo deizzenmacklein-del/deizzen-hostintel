@@ -524,10 +524,18 @@ def test_excel_workbooks_are_valid_and_branding_is_separate_from_data():
                 assert expected in metadata, expected
             assert "DEIZZEN HOSTINTEL" not in archive.read("xl/worksheets/sheet2.xml").decode("utf-8")
             continue
-        # Operational workbooks hold data first and branding on Metadata last.
         worksheet_names = [
             item for item in re.findall(r'<sheet name="([^"]+)"', workbook)
         ]
+        if name == "host":
+            # Approved host export: one clean sheet, no branding or Metadata.
+            assert worksheet_names == ["Host Scan"], worksheet_names
+            registry_sheet = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
+            assert "No." in registry_sheet and "Host" in registry_sheet
+            assert "DEIZZEN HOSTINTEL" not in registry_sheet
+            assert "<autoFilter " in registry_sheet and 'state="frozen"' in registry_sheet
+            continue
+        # Operational workbooks hold data first and branding on Metadata last.
         assert worksheet_names[-1] == "Metadata", (name, worksheet_names)
         metadata = archive.read(
             "xl/worksheets/sheet%d.xml" % len(worksheet_names)
@@ -544,11 +552,6 @@ def test_excel_workbooks_are_valid_and_branding_is_separate_from_data():
         data_sheet = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
         assert "<sheetData>" in data_sheet
         assert "DEIZZEN HOSTINTEL" not in data_sheet
-        if name == "host":
-            registry_sheet = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
-            assert "No." in registry_sheet and "Host" in registry_sheet
-            assert "Hosts" in workbook and "Host Inventory" not in workbook
-            assert "<autoFilter " in registry_sheet and 'state="frozen"' in registry_sheet
 
 
 def test_owner_identity_and_contact_branding_on_csv_txt_and_pdf():

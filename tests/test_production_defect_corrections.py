@@ -302,30 +302,25 @@ def test_generated_host_xlsx_structured_inventory_and_subdomain_rows():
     })
     data = host_scan_xlsx(scan, job_id="SCAN-XLSX-1",
                           owner={"telegram_id": 8001, "username": "owner_one"})
+    from reports.approved_export import COLUMNS, GROUPS, verified_subdomain_rows
     archive = zipfile.ZipFile(io.BytesIO(data))
     workbook = archive.read("xl/workbook.xml").decode("utf-8")
     names = re.findall(r'<sheet name="([^"]+)"', workbook)
-    assert names[0] == "Hosts"
-    assert "Host Inventory" not in names and "Host Details" not in names
-    assert "Findings" not in names
-    assert names[-1] == "Metadata"
+    assert names == ["Host Scan"]
     hosts = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
     headers = re.findall(r'<is><t xml:space="preserve">([^<]*)</t></is>', hosts)
-    assert headers[:23] == [
-        "No.", "Host", "Parent domain", "Record type", "IP addresses",
-        "DNS status", "A/AAAA", "CNAME", "MX", "NS", "TXT", "HTTP", "HTTPS",
-        "Server", "Technology", "CDN", "TLS issuer", "TLS expiry",
-        "Open ports", "Subdomain count", "Classification", "Verification",
-        "Last scan",
-    ]
-    assert ">1<" in hosts and ">3<" in hosts
-    assert "api." + scan["host"] in hosts
-    assert long_subdomain in hosts
+    assert headers[:len(GROUPS)] == [group[0] for group in GROUPS]
+    assert headers[len(GROUPS):len(GROUPS) + len(COLUMNS)] == COLUMNS
+    assert "api." + scan["host"] not in hosts
+    assert long_subdomain not in hosts
     assert "<autoFilter " in hosts
     assert 'state="frozen"' in hosts
+    assert "mergeCells" in hosts
     assert "wrapText" in archive.read("xl/styles.xml").decode("utf-8")
-    metadata = archive.read("xl/worksheets/sheet%d.xml" % len(names)).decode("utf-8")
-    assert "Hosts" in metadata
+    subs = verified_subdomain_rows(scan, job_id="SCAN-XLSX-1")
+    assert len(subs) == 2
+    sub_hosts = [row[1] for row in subs]
+    assert "api." + scan["host"] in sub_hosts and long_subdomain in sub_hosts
 
 
 def test_generated_discovery_xlsx_keeps_six_sheets_and_compact_rows():

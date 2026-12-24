@@ -7,6 +7,7 @@ deep legacy screens are linked by their existing callbacks.
 """
 import csv
 import io
+import json
 import logging
 from datetime import datetime, timezone, timedelta
 
@@ -496,31 +497,166 @@ async def screen_host_detail(q, context, tg_id, registry_number):
     await show(q, "\n".join(lines), keyboard(buttons, menu="v3:admin"))
 
 
-async def send_registry_export(q, context, tg_id):
+async def _scan_result_for_export(job_id):
+    if not job_id:
+        return {}
+    db = await get_db()
+    row = await db.fetchone(
+        "SELECT result_json FROM scan_jobs WHERE job_id=? ORDER BY id DESC LIMIT 1",
+        (job_id,),
+    )
+    result = {}
+    if row and row.get("result_json"):
+        try:
+            parsed = json.loads(row.get("result_json") or "{}")
+            if isinstance(parsed, dict):
+                result = parsed
+        except Exception:
+            result = {}
+    if not result:
+        try:
+            from bot.scan_cache import load_scan
+            cached = await load_scan(job_id)
+            if cached and isinstance(cached.get("result"), dict):
+                result = cached["result"]
+        except Exception:
+            result = {}
+    return result if isinstance(result, dict) else {}
+
+
+def _registry_fallback_scan(entry):
+    host = entry.get("host") or "-"
+    ip = entry.get("resolved_ip")
+    dns = {"A": {"values": [ip]}} if ip else {}
+    http = {}
+    if entry.get("http_status") is not None:
+        http["http_status"] = entry.get("http_status")
+    if entry.get("https_status") is not None:
+        http["https_status"] = entry.get("https_status")
+    if entry.get("server_tech"):
+        http["server_header"] = entry.get("server_tech")
+    return {
+        "host": host, "target": host, "dns": dns, "http": http,
+        "server_tech": {"technologies": [entry.get("server_tech")]} if entry.get("server_tech") else {},
+        "timestamp": entry.get("last_scan_at") or entry.get("last_verified"),
+        "status": entry.get("status") or entry.get("verification_status"),
+        "job_id": entry.get("last_scan_id"),
+    }
+
+
+async def registry_export_rows(include_subdomains=False):
+    from reports.approved_export import approved_row, verified_subdomain_rows
+    entries = await _registry_rows("all")
+    rows = []
+    for entry in entries:
+        job_id = entry.get("last_scan_id")
+        result = await _scan_result_for_export(job_id)
+        if not result:
+            result = _registry_fallback_scan(entry)
+        else:
+            fallback = _registry_fallback_scan(entry)
+            result = {**fallback, **result}
+            result.setdefault("host", entry.get("host"))
+        if include_subdomains:
+            for sub_row in verified_subdomain_rows(result, job_id=job_id):
+                sub_row = list(sub_row)
+                sub_row[0] = str(len(rows) + 1)
+                rows.append(sub_row)
+        else:
+            rows.append(approved_row(result, job_id=job_id, number=len(rows) + 1))
+    return rows
+
+
+async def send_registry_export(q, context, tg_id, fmt="menu"):
     if not await _allowed(q, tg_id, "source_management", "scan_management"):
         return
-    rows = await _registry_rows("all")
-    buffer = io.StringIO()
-    writer = csv.writer(buffer)
-    writer.writerow(["No.", "Host", "IP", "HTTP", "HTTPS", "Server", "Classification",
-                     "Verification", "Status", "Last scan"])
-    for row in rows:
-        writer.writerow([
-            row.get("registry_number"), row.get("host"), row.get("resolved_ip") or "-",
-            row.get("http_status") or "-", row.get("https_status") or "-",
-            row.get("server_tech") or "-", row.get("classification") or "-",
-            row.get("verification_status") or "-", row.get("status") or "-",
-            row.get("last_scan_at") or "-",
-        ])
-    doc = io.BytesIO(("\ufeff" + buffer.getvalue()).encode("utf-8"))
-    doc.name = "host-registry.csv"
+    fmt = str(fmt or "menu").lower()
+    if fmt == "menu":
+        lines = [
+            "⬇️ REGISTRY EXPORT",
+            "",
+            "ℹ️ Main file: one row per registered host scan.",
+            "ℹ️ Verified live subdomains: admin-only separate file.",
+            "",
+            "👉 Choose a format below.",
+        ]
+        buttons = [
+            btn("📗 Excel", "v3:admin:regexp:xlsx"),
+            btn("📘 CSV", "v3:admin:regexp:csv"),
+            btn("🗂️ Subs Excel", "v3:admin:regexp:subs:xlsx"),
+            btn("🗂️ Subs CSV", "v3:admin:regexp:subs:csv"),
+        ]
+        await show(q, "\n".join(lines), keyboard(
+            buttons, back="v3:admin:regh:1", menu="v3:admin"))
+        return
+    include_subdomains = fmt.startswith("subs:")
+    actual = fmt.split(":", 1)[1] if include_subdomains else fmt
+    if actual not in ("xlsx", "csv"):
+        actual = "xlsx"
+    rows = await registry_export_rows(include_subdomains=include_subdomains)
+    from reports.approved_export import approved_csv, approved_xlsx
+    if actual == "csv":
+        doc = approved_csv(rows)
+        filename = "verified-subdomains.csv" if include_subdomains else "host-registry.csv"
+    else:
+        doc = approved_xlsx(
+            rows, sheet_title="Verified Subdomains" if include_subdomains else "Host Registry")
+        filename = "verified-subdomains.xlsx" if include_subdomains else "host-registry.xlsx"
+    buffer = io.BytesIO(doc)
+    buffer.name = filename
     controls = keyboard([btn("🗄️ Host Registry", "v3:admin:regh:1")], menu="v3:admin")
-    await q.message.reply_document(document=doc, filename="host-registry.csv",
+    await q.message.reply_document(document=buffer, filename=filename,
                                    reply_markup=controls)
     await show(q, "\n".join([
         "⬇️ REGISTRY EXPORT",
         "",
-        "✅ Sent host-registry.csv · 📊 %d hosts" % len(rows),
+        "✅ Sent %s · 📊 %d rows" % (filename, len(rows)),
+        "👉 Use the buttons below to return.",
+    ]), controls)
+
+
+async def send_scan_export(q, context, tg_id, job_id, fmt="xlsx"):
+    """Admin scan list export of the approved layout, or verified subdomains."""
+    if not await _allowed(q, tg_id, "scan_management", "scan_cancellation"):
+        return
+    fmt = str(fmt or "xlsx").lower()
+    subs = fmt.startswith("subs")
+    actual = "csv" if fmt.endswith("csv") else "xlsx"
+    result = await _scan_result_for_export(job_id)
+    if not result:
+        text, markup = error_page(
+            "Export Not Available", "This scan has no stored result yet.",
+            "Wait for the scan to finish, then export it again.",
+            menu="v3:admin",
+        )
+        await show(q, text, markup)
+        return
+    if subs:
+        from bot.report_export import build_subdomain_export
+        cached = {"result": result, "kind": "HOST_SCAN"}
+        built = await build_subdomain_export(job_id, actual, cached=cached)
+    else:
+        from bot.report_export import build_scan_export
+        cached = {"result": result, "kind": str(result.get("scan_type") or "HOST_SCAN")}
+        built = await build_scan_export(job_id, actual, cached=cached)
+    if not built:
+        text, markup = error_page(
+            "Export Not Available", "This scan could not be exported.",
+            "Open the scan again and try another format.", menu="v3:admin",
+        )
+        await show(q, text, markup)
+        return
+    doc, filename = built[0], built[1]
+    buffer = io.BytesIO(doc)
+    buffer.name = filename
+    controls = keyboard(
+        [btn("🛰️ Scans", "v3:admin:scans:7days:1")], menu="v3:admin")
+    await q.message.reply_document(document=buffer, filename=filename,
+                                   reply_markup=controls)
+    await show(q, "\n".join([
+        "⬇️ SCAN EXPORT",
+        "",
+        "✅ Sent %s" % filename,
         "👉 Use the buttons below to return.",
     ]), controls)
 
@@ -572,6 +708,10 @@ async def screen_admin_scans(q, context, tg_id, mode="running", page=1):
         buttons.append(btn("📄 %s · %s" % (str(row.get("target"))[:22],
                                            short_stamp(row.get("created_at"))),
                            "admin:ops:detail:%s" % row.get("job_id")))
+        buttons.append(btn("📗 Excel", "v3:admin:sexp:%s:xlsx" % row.get("job_id")))
+        buttons.append(btn("📘 CSV", "v3:admin:sexp:%s:csv" % row.get("job_id")))
+        buttons.append(btn("🗂️ Live Subs Excel", "v3:admin:sexp:%s:subsxlsx" % row.get("job_id")))
+        buttons.append(btn("🗂️ Live Subs CSV", "v3:admin:sexp:%s:subscsv" % row.get("job_id")))
     pager = pager_row("v3:admin:scans:%s" % mode, page, pages)
     await show(q, "\n".join(lines), keyboard(buttons, pager=pager, menu="v3:admin"))
 

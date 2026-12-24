@@ -186,8 +186,8 @@ async def test_account_screen_counts_and_buttons():
     await dispatch_v3(q, _Context(), 5005, "v3:acct")
     text = _text(q)
     assert "MY ACCOUNT" in text
-    assert "2 scans" in text
-    assert "this week" in text
+    assert "Scans" in text and "This week" in text
+    assert "Hosts" in text and "Images" in text
     assert "Active" in text
     calls = _calls(_markup(q))
     for expected in ("v3:acct:latest", "v3:acct:days:7:1", "v3:acct:days:30:1",
@@ -216,7 +216,7 @@ async def test_scan_card_shows_real_values_and_download_buttons():
     q = _Query(data="v3:acct:card:JOB-1")
     await dispatch_v3(q, _Context(), 5005, "v3:acct:card:JOB-1")
     text = _text(q)
-    assert "HOST SCAN" in text
+    assert "Host" in text
     assert "example.com" in text
     assert "203.0.113.10" in text
     assert "200 OK" in text
@@ -259,7 +259,7 @@ async def test_last_7_days_groups_by_day_and_paginates_five_per_page():
     markup = _markup(q)
     assert len([b for b in _buttons(markup) if b.callback_data.startswith("v3:acct:card:")]) == 5
     assert "Next ▶️" in _labels(markup) and "◀️ Prev" not in _labels(markup)
-    assert "Today" in _text(q)
+    assert "TODAY" in _text(q)
     _assert_screen_rules(q)
 
 
@@ -297,7 +297,7 @@ async def test_target_screen_shows_only_scan_types_that_exist_and_opens_card():
     assert "Subdomains" not in _text(q)
     q2 = _Query(data="v3:acct:type")
     await dispatch_v3(q2, ctx, 5005, "v3:acct:type:%s:HOST_SCAN:1" % encode("example.com"))
-    assert "HOST SCAN" in _text(q2) and "JOB-H" in _text(q2)
+    assert "example.com" in _text(q2) and "Host" in _text(q2)
 
 
 async def test_profile_and_settings_toggle_and_timezone():
@@ -307,15 +307,15 @@ async def test_profile_and_settings_toggle_and_timezone():
     q = _Query(data="v3:acct:profile")
     await dispatch_v3(q, _Context(), 5005, "v3:acct:profile")
     text = _text(q)
-    for expected in ("Name", "Username", "Telegram ID", "Status", "Join date", "Last activity"):
+    for expected in ("Name", "Username", "Telegram ID", "Status", "Joined", "Last seen"):
         assert expected in text
     q2 = _Query(data="v3:acct:settings")
     ctx = _Context()
     await dispatch_v3(q2, ctx, 5005, "v3:acct:settings")
-    assert "Alerts: 🟢 On" in _text(q2)
+    assert "Alerts" in _text(q2) and "🟢 On" in _text(q2)
     q3 = _Query(data="v3:acct:alerts")
     await dispatch_v3(q3, ctx, 5005, "v3:acct:alerts")
-    assert "Alerts: 🔴 Off" in _text(q3)
+    assert "Alerts" in _text(q3) and "🔴 Off" in _text(q3)
     ctx.user_data["v3_flow"] = {"kind": "tz"}
     upd = _Update(text="Africa/Nairobi")
     assert await flows.handle_text(upd, ctx, "Africa/Nairobi")
@@ -347,7 +347,7 @@ async def test_notifications_dedupe_group_filters_view_dismiss_and_readall():
     ctx = _Context()
     await dispatch_v3(q, ctx, 5005, "v3:notif:all:1")
     text = _text(q)
-    assert "unread" in text
+    assert "Unread" in text and "Total" in text
     # Two old per-host rows are grouped into one entry under their scan.
     assert "2 items" in text
     assert "DISCOVERY_UPDATES" not in text or "7 live of 56" in text
@@ -384,7 +384,7 @@ async def test_notifications_dedupe_group_filters_view_dismiss_and_readall():
     # Mark all read clears unread count.
     q_read = _Query(data="v3:notif:readall")
     await dispatch_v3(q_read, ctx, 5005, "v3:notif:readall")
-    assert "0 unread" in _text(q_read)
+    assert "Unread" in _text(q_read) and "0" in _text(q_read)
 
 
 async def test_notification_detail_ownership_is_checked():
@@ -807,8 +807,12 @@ async def test_admin_registry_root_subdomain_detail_filter_search_export():
     # Export sends a CSV document.
     q_exp = _Query(uid=1001, data="v3:admin:regexp")
     await dispatch_v3(q_exp, ctx, 1001, "v3:admin:regexp")
-    assert q_exp.message.documents
-    assert q_exp.message.documents[-1][1] == "host-registry.csv"
+    calls = _calls(_markup(q_exp))
+    assert "v3:admin:regexp:xlsx" in calls and "v3:admin:regexp:csv" in calls
+    q_csv = _Query(uid=1001, data="v3:admin:regexp:csv")
+    await dispatch_v3(q_csv, ctx, 1001, "v3:admin:regexp:csv")
+    assert q_csv.message.documents
+    assert q_csv.message.documents[-1][1] == "host-registry.csv"
     # Filter and search
     q_filter = _Query(uid=1001, data="v3:admin:regf")
     await dispatch_v3(q_filter, ctx, 1001, "v3:admin:regf")

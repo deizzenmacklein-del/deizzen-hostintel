@@ -1,15 +1,18 @@
 """User screens for menu v3: Account, Notifications, Import, Help, Requests, Invoices."""
 import logging
+import re
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 from database.db import get_db, now_iso
+from bot.ui.formatting import esc
 from notifications import centre
 from billing import invoices as inv
 from bot.menu_v3.common import (
     PER_PAGE, btn, keyboard, pager_row, encode, decode, paginate, show, answer,
     error_page, empty_page, fmt_date, fmt_datetime, day_label, short_stamp,
-    datetime_now, safe_text, nav_rows,
+    datetime_now, safe_text, nav_rows, parse_dt,
 )
 
 logger = logging.getLogger(__name__)
@@ -23,6 +26,101 @@ STATE_WORD = {
     "REJECTED": "❌ Rejected",
     "REVOKED": "⛔ Revoked",
 }
+
+DEFAULT_TIMEZONE = "Africa/Nairobi"
+TWO_COL_WIDTH = 32
+LEFT_COL_WIDTH = 16
+
+
+def _zone(name):
+    try:
+        return ZoneInfo(str(name or DEFAULT_TIMEZONE))
+    except Exception:
+        return ZoneInfo(DEFAULT_TIMEZONE)
+
+
+async def _timezone(tg_id):
+    settings = await get_user_settings(tg_id)
+    return _zone((settings or {}).get("timezone") or DEFAULT_TIMEZONE)
+
+
+def _local(value, tz):
+    dt = parse_dt(value)
+    if dt is None:
+        return None
+    return dt.astimezone(tz or _zone(DEFAULT_TIMEZONE))
+
+
+def _local_text(value, tz, pattern="%d %b, %H:%M", empty="-"):
+    dt = _local(value, tz)
+    return dt.strftime(pattern) if dt else empty
+
+
+def _local_stamp(value, tz, today=None):
+    dt = _local(value, tz)
+    if dt is None:
+        return "-"
+    now = today.astimezone(dt.tzinfo) if today else datetime.now(dt.tzinfo)
+    if dt.date() == now.date():
+        return "Today, %s" % dt.strftime("%H:%M")
+    return dt.strftime("%d %b %Y, %H:%M")
+
+
+def _day_heading(value, tz, today=None):
+    dt = _local(value, tz)
+    if dt is None:
+        return "UNKNOWN DATE"
+    now = today.astimezone(dt.tzinfo) if today else datetime.now(dt.tzinfo)
+    if dt.date() == now.date():
+        return "TODAY"
+    if dt.date() == (now.date() - timedelta(days=1)):
+        return "YESTERDAY"
+    return dt.strftime("%a %d %b").upper()
+
+
+def _pair(left, right=None):
+    """Two columns in at most 32 characters; a long value gets its own line."""
+    left = str(left if left not in (None, "") else "-")
+    if right is None:
+        return [left]
+    right = str(right if right not in (None, "") else "-")
+    if len(left) > LEFT_COL_WIDTH or len(right) > TWO_COL_WIDTH - LEFT_COL_WIDTH:
+        return [left, right]
+    line = left.ljust(LEFT_COL_WIDTH) + right
+    return [line.rstrip()]
+
+
+def _pairs(rows):
+    lines = []
+    for left, right in rows:
+        lines.extend(_pair(left, right))
+    return lines
+
+
+def _pre(message, keyboard_markup):
+    return message, keyboard_markup
+
+
+def _mono(lines):
+    return "<pre>%s</pre>" % esc("\n".join(lines))
+
+
+def _status_icon(status):
+    st = str(status or "").upper()
+    if st in ("COMPLETED", "SUCCESS", "APPROVED", "ACTIVE"):
+        return "✅"
+    if st == "PARTIAL":
+        return "🟡"
+    if st in ("RUNNING", "PENDING"):
+        return "⏳"
+    if st in ("FAILED", "ERROR"):
+        return "❌"
+    if st in ("CANCELLED", "CANCELED"):
+        return "🛑"
+    if st == "INTERRUPTED":
+        return "⚠️"
+    return "⚪"
+
 
 SCAN_TYPES = {
     "HOST_SCAN": ("🖥️ HOST SCAN", "🖥️ Host"),
@@ -159,17 +257,20 @@ async def screen_account(q, context, tg_id):
     user = await _user(tg_id) or {}
     scans = await _scan_rows(tg_id)
     images = await _image_rows(tg_id)
-    total = len(scans) + len(images)
     week_ago = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
     this_week = sum(1 for r in scans if str(r.get("created_at") or "") >= week_ago) + \
         sum(1 for r in images if str(r.get("created_at") or "") >= week_ago)
+    hosts = len(_root_rows(scans, []))
     state = STATE_WORD.get(str(user.get("state") or "").upper(), "⚪ Unknown")
     lines = [
         "👤 MY ACCOUNT",
-        "👋 %s · %s" % (safe_text(_user_name(user)), state),
-        "📊 %d scans · 🗓️ %d this week" % (total, this_week),
+        "👋 %s · %s" % (_user_name(user), state),
         "",
-        "👉 Choose a view below.",
+        *_pair("Scans", "This week"),
+        *_pair(str(len(scans)), str(this_week)),
+        "",
+        *_pair("Hosts", "Images"),
+        *_pair(str(hosts), str(len(images))),
     ]
     buttons = [
         btn("🕘 Latest Scan", "v3:acct:latest"),
@@ -179,7 +280,7 @@ async def screen_account(q, context, tg_id):
         btn("🪪 My Profile", "v3:acct:profile"),
         btn("⚙️ Settings", "v3:acct:settings"),
     ]
-    await show(q, "\n".join(lines), keyboard(buttons))
+    await show(q, _mono(lines), keyboard(buttons), raw=True)
 
 
 def _all_items(scans, images):
@@ -254,38 +355,102 @@ async def screen_latest_scan(q, context, tg_id):
     await screen_scan_card(q, context, tg_id, item["job_id"])
 
 
+def _day_host_groups(items, tz):
+    """Group items by local date, then by root host, newest first."""
+    groups = {}
+    for item in items:
+        root, _norm = _parse_root(item.get("target"))
+        root = root or str(item.get("target") or "-")
+        dt = _local(item.get("created_at"), tz)
+        day_key = dt.date().isoformat() if dt else ""
+        key = (day_key, root)
+        group = groups.get(key)
+        if group is None:
+            group = {
+                "day": day_key, "created_at": item.get("created_at") or "",
+                "root": root, "latest": item, "kinds": [],
+            }
+            groups[key] = group
+        if str(item.get("created_at") or "") > str(group["latest"].get("created_at") or ""):
+            group["latest"] = item
+        if item.get("kind") not in group["kinds"]:
+            group["kinds"].append(item.get("kind"))
+    result = list(groups.values())
+    result.sort(key=lambda g: str(g.get("created_at") or ""), reverse=True)
+    return result
+
+
+def _kind_short(kind):
+    return {
+        "DISCOVERY": "🗂️ Subs", "HOST_SCAN": "🖥️ Host", "PORT_SCAN": "🔌 Ports",
+        "SNI_SCAN": "🔒 TLS", "WS_TEST": "🔗 WS", "IMAGE_SCAN": "🖼️ Image",
+    }.get(str(kind or "").upper(), "🔎 Scan")
+
+
 async def screen_days(q, context, tg_id, days, page):
     days = 30 if int(days or 7) == 30 else 7
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     scans = await _scan_rows(tg_id, since=cutoff)
     images = [r for r in await _image_rows(tg_id, since=cutoff)]
     items = _all_items(scans, images)
-    shown, page, pages, total = paginate(items, page)
+    tz = await _timezone(tg_id)
+    groups = _day_host_groups(items, tz)
+    shown, page, pages, total = paginate(groups, page)
     lines = [
         "📅 LAST %d DAYS" % days,
-        "📊 %d scans" % total,
-        "",
+        "📊 %d scans · %d hosts" % (len(items), len(groups)),
     ]
     buttons = []
     if not shown:
-        lines += ["📭 No scans in this period.", "👉 Run a new scan or open All Reports."]
+        lines += ["", "📭 No scans in this period.", "👉 Run a new scan or open All Reports."]
         buttons.append(btn("🛰️ Open Host Scanner", "user:host_scanner"))
         buttons.append(btn("🗂️ All Reports", "v3:acct:reports:1"))
     current_day = None
-    for item in shown:
-        label = day_label(item["created_at"])
-        if label != current_day:
-            lines.append("")
-            lines.append("🗓️ " + label)
-            current_day = label
-        title = _type_title(item["kind"])[1]
-        lines.append("- %s · %s · %s" % (title, item["target"], _status_mark(item["status"])))
-        lines.append("  🕘 %s" % short_stamp(item["created_at"]))
-        cb = ("v3:acct:card:%s" % item["job_id"] if item["source"] == "scan"
-              else "image:open:%s" % item["job_id"])
-        buttons.append(btn("%s %s" % (title.split(" ", 1)[0], str(item["target"])[:30]), cb))
+    for group in shown:
+        heading = _day_heading(group["created_at"], tz)
+        if heading != current_day:
+            lines += ["", "━━ %s ━━" % heading]
+            current_day = heading
+        lines.append("🌐 %s" % group["root"])
+        part_rows = []
+        for kind in ("HOST_SCAN", "DISCOVERY", "PORT_SCAN", "SNI_SCAN", "WS_TEST", "IMAGE_SCAN"):
+            if kind not in group["kinds"]:
+                continue
+            matching = [
+                item for item in items
+                if item.get("kind") == kind
+                and (_parse_root(item.get("target"))[0] or item.get("target")) == group["root"]
+                and (_local(item.get("created_at"), tz).date().isoformat()
+                     if _local(item.get("created_at"), tz) else "") == group["day"]
+            ]
+            if not matching:
+                continue
+            latest = max(matching, key=lambda r: str(r.get("created_at") or ""))
+            part_rows.append((
+                str(latest.get("created_at") or ""),
+                "%s  %s %s" % (
+                    _kind_short(kind), _status_icon(latest.get("status")),
+                    _local_text(latest.get("created_at"), tz, "%H:%M"),
+                ),
+            ))
+        part_rows.sort(key=lambda entry: entry[0], reverse=True)
+        parts = [entry[1] for entry in part_rows]
+        if parts:
+            lines.append("  ".join(parts))
+        latest = group["latest"]
+        cb = ("v3:acct:card:%s" % latest["job_id"] if latest["source"] == "scan"
+              else "image:open:%s" % latest["job_id"])
+        buttons.append(btn("🌐 %s" % str(group["root"])[:32], cb))
+        if latest.get("source") == "scan" and str(latest.get("status") or "").upper() in (
+            "COMPLETED", "SUCCESS", "PARTIAL",
+        ):
+            buttons.append(btn("📗 Excel", "export:%s:xlsx" % latest["job_id"]))
+            buttons.append(btn("📘 CSV", "export:%s:csv" % latest["job_id"]))
+        lines.append("")
+    if lines and lines[-1] == "":
+        lines.pop()
     pager = pager_row("v3:acct:days:%d" % days, page, pages)
-    await show(q, "\n".join(lines), keyboard(buttons, pager=pager))
+    await show(q, _mono(lines), keyboard(buttons, pager=pager), raw=True)
 
 
 def _root_rows(scans, images):
@@ -309,11 +474,11 @@ def _root_rows(scans, images):
 async def screen_reports(q, context, tg_id, page):
     scans = await _scan_rows(tg_id)
     roots = _root_rows(scans, [])
+    tz = await _timezone(tg_id)
     shown, page, pages, total = paginate(roots, page)
     lines = [
         "🗂️ ALL REPORTS",
-        "🌐 Websites & Hosts · 📊 %d" % total,
-        "",
+        "📊 %d hosts" % total,
     ]
     buttons = [
         btn("🌐 Websites & Hosts", "v3:acct:reports:1"),
@@ -321,33 +486,46 @@ async def screen_reports(q, context, tg_id, page):
         btn("🔎 Search", "v3:acct:search"),
     ]
     if not shown:
-        lines += ["📭 No reports yet.", "👉 Run a scan to create your first report."]
+        lines += ["", "📭 No reports yet.", "👉 Run a scan to create your first report."]
         buttons.insert(0, btn("🛰️ Open Host Scanner", "user:host_scanner"))
     for group in shown:
-        lines.append("🌐 %s" % group["root"])
-        lines.append("📊 %d scans · 🕘 %s" % (len(group["scans"]), fmt_date(group["latest"])))
+        lines += [
+            "", "🌐 %s" % group["root"],
+            *_pair("Scans", "Last"),
+            *_pair(str(len(group["scans"])),
+                   _local_text(group["latest"], tz, "%d %b, %H:%M")),
+        ]
         buttons.append(btn("🌐 %s · 📊 %d" % (group["root"][:28], len(group["scans"])),
                            "v3:acct:t:%s" % encode(group["root"])))
+        latest = max(group["scans"], key=lambda r: str(r.get("created_at") or ""))
+        if str(latest.get("status") or "").upper() in ("COMPLETED", "SUCCESS", "PARTIAL"):
+            buttons.append(btn("📗 Excel", "export:%s:xlsx" % latest.get("job_id")))
+            buttons.append(btn("📘 CSV", "export:%s:csv" % latest.get("job_id")))
     pager = pager_row("v3:acct:reports", page, pages)
-    await show(q, "\n".join(lines), keyboard(buttons, pager=pager))
+    await show(q, _mono(lines), keyboard(buttons, pager=pager), raw=True)
 
 
 async def screen_images(q, context, tg_id, page):
     images = await _image_rows(tg_id)
+    tz = await _timezone(tg_id)
     shown, page, pages, total = paginate(images, page)
-    lines = ["🖼️ IMAGE SCANS", "📊 %d images" % total, ""]
+    lines = ["🖼️ IMAGE SCANS", "📊 %d images" % total]
     buttons = []
     if not shown:
-        lines += ["📭 No image scans yet.", "👉 Upload a screenshot in Image Scanner."]
+        lines += ["", "📭 No image scans yet.", "👉 Upload a screenshot in Image Scanner."]
         buttons.append(btn("🖼️ Open Image Scanner", "user:image"))
     for row in shown:
-        lines.append("- 📷 %s · %s" % (row.get("filename") or "image",
-                                       _status_mark(row.get("status"))))
-        lines.append("  🕘 %s" % short_stamp(row.get("created_at")))
+        lines += [
+            "", "📷 %s" % (row.get("filename") or "image"),
+            *_pair("Status", "Date"),
+            *_pair(_status_mark(row.get("status")),
+                   _local_text(row.get("created_at"), tz, "%d %b, %H:%M")),
+        ]
         buttons.append(btn("🖼️ %s" % str(row.get("filename") or "image")[:30],
                            "image:open:%s" % row.get("image_scan_id")))
     pager = pager_row("v3:acct:images", page, pages)
-    await show(q, "\n".join(lines), keyboard(buttons, pager=pager))
+    await show(q, _mono(lines), keyboard(
+        [b for b in buttons if b is not None], pager=pager), raw=True)
 
 
 async def screen_search(q, context, tg_id, token="", page=1):
@@ -358,34 +536,37 @@ async def screen_search(q, context, tg_id, token="", page=1):
             "ℹ️ Send a host, target, report reference or status to search.",
             "👉 Type the search text as your next message.",
         ]
-        await show(q, "\n".join(lines), keyboard(
+        await show(q, _mono(lines), keyboard(
             [btn("❌ Cancel Search", "v3:acct:reports:1")],
-        ))
+        ), raw=True)
         return
     query = decode(token).strip().lower()
     items = _all_items(await _scan_rows(tg_id), await _image_rows(tg_id))
+    tz = await _timezone(tg_id)
     matches = [
         item for item in items
         if query in " ".join(str(item.get(k) or "") for k in
                              ("target", "job_id", "kind", "status")).lower()
     ]
     shown, page, pages, total = paginate(matches, page)
-    lines = ["🔎 SEARCH RESULTS", "🔤 Query: %s" % safe_text(query),
-             "📊 %d matches" % total, ""]
+    lines = ["🔎 SEARCH RESULTS", *_pair("Query", query), *_pair("Matches", str(total))]
     buttons = []
     if not shown:
-        lines += ["📭 No reports match this search.", "👉 Try another search or open All Reports."]
+        lines += ["", "📭 No reports match this search.", "👉 Try another search or open All Reports."]
         buttons.append(btn("🔎 Search Again", "v3:acct:search"))
         buttons.append(btn("🗂️ All Reports", "v3:acct:reports:1"))
     for item in shown:
-        lines.append("- %s · %s · %s" % (_type_title(item["kind"])[1],
-                                         item["target"], _status_mark(item["status"])))
+        lines += [
+            "", "%s %s" % (_type_title(item["kind"])[1], item["target"]),
+            *_pair("Status", _status_mark(item["status"])),
+            *_pair("Time", _local_text(item["created_at"], tz, "%d %b, %H:%M")),
+        ]
         cb = ("v3:acct:card:%s" % item["job_id"] if item["source"] == "scan"
               else "image:open:%s" % item["job_id"])
         buttons.append(btn("%s %s" % (_type_title(item["kind"])[1].split(" ", 1)[0],
                                       str(item["target"])[:28]), cb))
     pager = pager_row("v3:acct:search:%s" % token, page, pages)
-    await show(q, "\n".join(lines), keyboard(buttons, pager=pager))
+    await show(q, _mono(lines), keyboard(buttons, pager=pager), raw=True)
 
 
 async def screen_target(q, context, tg_id, root_enc, page=1):
@@ -404,15 +585,14 @@ async def screen_target(q, context, tg_id, root_enc, page=1):
         rows = [r for r in scans if str(r.get("scan_type") or "").upper() == kind]
         if rows:
             kinds.append((kind, rows))
-    lines = ["🌐 %s" % root, "📊 %d scans" % len(scans), "",
-             "👉 Choose a scan type below."]
+    lines = ["🌐 %s" % root, *_pair("Scans", str(len(scans))), "", "Scan types"]
     buttons = []
     for kind, rows in kinds:
         title = SCAN_TYPES[kind][1]
         buttons.append(btn("%s · 📊 %d" % (title, len(rows)),
                            "v3:acct:type:%s:%s:1" % (root_enc, kind)))
-        lines.append("- %s · 📊 %d scans" % (title, len(rows)))
-    await show(q, "\n".join(lines), keyboard(buttons))
+        lines.extend(_pair(title, "%d scans" % len(rows)))
+    await show(q, _mono(lines), keyboard(buttons), raw=True)
 
 
 async def screen_type_scans(q, context, tg_id, root_enc, kind, page=1):
@@ -424,22 +604,25 @@ async def screen_type_scans(q, context, tg_id, root_enc, kind, page=1):
     if len(rows) == 1:
         await screen_scan_card(q, context, tg_id, rows[0]["job_id"])
         return
+    tz = await _timezone(tg_id)
     shown, page, pages, total = paginate(rows, page)
     lines = ["%s" % SCAN_TYPES.get(kind, ("🔎 SCAN", "🔎 Scan"))[0],
-             "🌐 %s · 📊 %d scans" % (root, total), ""]
+             "🌐 %s" % root, *_pair("Scans", str(total))]
     buttons = []
     if not shown:
-        lines += ["📭 No scans of this type.", "👉 Run a new scan from the dashboard."]
+        lines += ["", "📭 No scans of this type.", "👉 Run a new scan from the dashboard."]
     for row in shown:
-        lines.append("- %s · %s" % (row.get("target"),
-                                    _status_mark(row.get("status"))))
-        lines.append("  🕘 %s · 🆔 %s" % (short_stamp(row.get("created_at")),
-                                           row.get("job_id")))
+        lines += [
+            "", "🌐 %s" % row.get("target"),
+            *_pair("Status", _status_mark(row.get("status"))),
+            *_pair("Time", _local_text(row.get("created_at"), tz, "%d %b, %H:%M")),
+            *_pair("Reference", row.get("job_id")),
+        ]
         buttons.append(btn("📄 %s · %s" % (str(row.get("target"))[:22],
-                                           short_stamp(row.get("created_at"))),
+                                           _local_text(row.get("created_at"), tz, "%d %b")),
                            "v3:acct:card:%s" % row.get("job_id")))
     pager = pager_row("v3:acct:type:%s:%s" % (root_enc, kind), page, pages)
-    await show(q, "\n".join(lines), keyboard(buttons, pager=pager))
+    await show(q, _mono(lines), keyboard(buttons, pager=pager), raw=True)
 
 
 async def _scan_details(job_id):
@@ -467,6 +650,50 @@ async def _scan_details(job_id):
     return result, ip, https, server
 
 
+def _http_label(code):
+    if code is None:
+        return "-"
+    try:
+        from http import HTTPStatus
+        number = int(code)
+        try:
+            return "%d %s" % (number, HTTPStatus(number).phrase)
+        except ValueError:
+            return str(number)
+    except (TypeError, ValueError):
+        return str(code)
+
+
+def _card_addresses(result, fallback):
+    dns = result.get("dns") if isinstance(result.get("dns"), dict) else {}
+    values = []
+    for rtype in ("A", "AAAA"):
+        record = dns.get(rtype) or {}
+        if isinstance(record, dict):
+            values.extend(str(v) for v in (record.get("values") or []) if str(v).strip())
+    if not values:
+        ip = result.get("ip") or result.get("host_ip") or fallback
+        if ip and str(ip) != "-":
+            values.append(str(ip))
+    return "; ".join(dict.fromkeys(values)) or "-"
+
+
+def _card_certificate(result):
+    try:
+        from bot.ui.host_report import certificate_state
+        state = certificate_state(result)
+    except Exception:
+        return "-", "-"
+    expiry = state.get("not_after")
+    remaining = state.get("remaining")
+    if remaining is None:
+        remaining = result.get("cert_remaining_days")
+    return (
+        expiry.strftime("%d %b %Y") if expiry else "-",
+        str(remaining) if remaining is not None else "-",
+    )
+
+
 async def screen_scan_card(q, context, tg_id, job_id):
     db = await get_db()
     row = await db.fetchone(
@@ -481,22 +708,44 @@ async def screen_scan_card(q, context, tg_id, job_id):
         await show(q, text, markup)
         return
     result, ip, https, server = await _scan_details(job_id)
+    if not result and row.get("result_json"):
+        import json as _json
+        try:
+            parsed = _json.loads(row.get("result_json") or "{}")
+            if isinstance(parsed, dict):
+                result = parsed
+        except Exception:
+            result = {}
     kind = str(row.get("scan_type") or "HOST_SCAN").upper()
-    title = SCAN_TYPES.get(kind, ("📄 SCAN", "📄 Scan"))[0]
+    kind_label = SCAN_TYPES.get(kind, ("📄 SCAN", "📄 Scan"))[1]
     target = result.get("target") or result.get("host") or row.get("target") or "-"
     status = str(row.get("status") or "").upper()
-    stamp = fmt_datetime(row.get("finished_at") or row.get("created_at"))
-    https_text = ("%s" % ("%s OK" % https if int(https or 0) and int(https) < 400
-                          else ("%s" % https if https else "-")))
+    tz = await _timezone(tg_id)
+    stamp = _local_text(row.get("finished_at") or row.get("created_at"), tz,
+                        "%d %b, %H:%M")
+    http_block = result.get("http") if isinstance(result.get("http"), dict) else {}
+    http_code = http_block.get("http_status")
+    https_code = http_block.get("https_status")
+    server_text = (http_block.get("server_header") if isinstance(http_block, dict) else None) \
+        or ((result.get("server_tech") or {}).get("server_header")
+            if isinstance(result.get("server_tech"), dict) else None) \
+        or (server if server not in (None, "") else "-")
+    ip_text = _card_addresses(result, ip)
+    expiry, days_left = _card_certificate(result)
     lines = [
-        title,
         "🌐 %s" % target,
-        "%s · 📅 %s" % (_status_mark(status), stamp),
-        "📡 IP: %s" % ip,
-        "🔐 HTTPS: %s · 🧱 Server: %s" % (https_text, server),
+        "%s · %s %s" % (kind_label, _status_icon(status), stamp),
         "",
-        "🏷️ Reference: %s" % job_id,
+        *_pair("IP", "Server"),
+        *_pair(ip_text, server_text),
+        "",
+        *_pair("HTTP", "HTTPS"),
+        *_pair(_http_label(http_code), _http_label(https_code)),
     ]
+    if expiry != "-" or days_left != "-":
+        lines += ["", *_pair("Expires", "Days left"), *_pair(expiry, days_left)]
+    if kind != "HOST_SCAN":
+        lines += ["", "%s" % (SCAN_TYPES.get(kind, ("📄 SCAN", "📄 Scan"))[0])]
     buttons = []
     if status in ("COMPLETED", "PARTIAL"):
         buttons += [
@@ -506,9 +755,9 @@ async def screen_scan_card(q, context, tg_id, job_id):
             btn("🔁 Scan Again", "v3:acct:again:%s" % job_id),
         ]
     else:
-        lines += ["ℹ️ Report downloads are available for completed or partial scans."]
+        lines += ["", "ℹ️ Downloads open for completed or partial scans."]
         buttons.append(btn("🔁 Scan Again", "v3:acct:again:%s" % job_id))
-    await show(q, "\n".join(lines), keyboard(buttons))
+    await show(q, _mono(lines), keyboard(buttons), raw=True)
 
 
 async def screen_scan_again(q, context, tg_id, job_id):
@@ -577,17 +826,23 @@ async def screen_scan_again(q, context, tg_id, job_id):
 
 async def screen_profile(q, context, tg_id):
     user = await _user(tg_id) or {}
+    tz = await _timezone(tg_id)
+    state = STATE_WORD.get(str(user.get("state") or "").upper(), "⚪ Unknown")
+    username = "@" + str(user.get("username")) if user.get("username") else "-"
     lines = [
         "🪪 MY PROFILE",
         "",
-        "🏷️ Name: %s" % safe_text(_user_name(user, "-")),
-        "👤 Username: %s" % ("@" + str(user.get("username")) if user.get("username") else "-"),
-        "🆔 Telegram ID: %s" % (user.get("telegram_id") or tg_id),
-        "📊 Status: %s" % STATE_WORD.get(str(user.get("state") or "").upper(), "⚪ Unknown"),
-        "📅 Join date: %s" % fmt_date(user.get("created_at")),
-        "🕘 Last activity: %s" % fmt_datetime(user.get("last_activity")),
+        *_pair("Name", "Status"),
+        *_pair(_user_name(user, "-"), state),
+        "",
+        *_pair("Joined", "Last seen"),
+        *_pair(_local_text(user.get("created_at"), tz, "%d %b %Y"),
+               _local_stamp(user.get("last_activity"), tz)),
+        "",
+        *_pair("Username", username),
+        *_pair("Telegram ID", user.get("telegram_id") or tg_id),
     ]
-    await show(q, "\n".join(lines), keyboard([], back="v3:acct"))
+    await show(q, _mono(lines), keyboard([], back="v3:acct"), raw=True)
 
 
 async def get_user_settings(tg_id):
@@ -597,7 +852,7 @@ async def get_user_settings(tg_id):
     )
     if not row:
         return {"user_telegram_id": tg_id, "alerts_enabled": 1,
-                "timezone": "UTC", "_exists": False}
+                "timezone": DEFAULT_TIMEZONE, "_exists": False}
     row = dict(row)
     row["_exists"] = True
     return row
@@ -606,12 +861,12 @@ async def get_user_settings(tg_id):
 async def screen_settings(q, context, tg_id):
     settings = await get_user_settings(tg_id)
     alerts_on = bool(settings.get("alerts_enabled", 1))
-    tz = settings.get("timezone") or "UTC"
+    tz = settings.get("timezone") or DEFAULT_TIMEZONE
     lines = [
         "⚙️ SETTINGS",
         "",
-        "🔔 Alerts: %s" % ("🟢 On" if alerts_on else "🔴 Off"),
-        "🌍 Timezone: %s" % tz,
+        *_pair("Alerts", "🟢 On" if alerts_on else "🔴 Off"),
+        *_pair("Timezone", tz),
         "",
         "👉 Choose a setting to change below.",
     ]
@@ -619,7 +874,7 @@ async def screen_settings(q, context, tg_id):
         btn("🔔 Alerts %s" % ("Off" if alerts_on else "On"), "v3:acct:alerts"),
         btn("🌍 Timezone", "v3:acct:tz"),
     ]
-    await show(q, "\n".join(lines), keyboard(buttons, back="v3:acct"))
+    await show(q, _mono(lines), keyboard(buttons, back="v3:acct"), raw=True)
 
 
 async def toggle_alerts(q, context, tg_id):
@@ -716,6 +971,62 @@ NOTIF_ICON = {
 }
 
 
+NOTIF_TITLE = {
+    "discovery_completed": "Discovery finished",
+    "discovery_started": "Discovery started",
+    "scan_completed": "Scan finished",
+    "scan_failed": "Scan failed",
+    "scan_cancelled": "Scan cancelled",
+    "image_completed": "Image scan finished",
+    "image_failed": "Image scan failed",
+    "image_cancelled": "Image scan cancelled",
+    "request_answered": "Request answered",
+    "request_received": "New request",
+    "invoice_issued": "Invoice issued",
+    "invoice_cancelled": "Invoice cancelled",
+    "invoice_paid": "Invoice paid",
+    "payment_recorded": "Payment recorded",
+    "payment_proof_submitted": "Payment proof sent",
+    "payment_proof_approved": "Payment proof approved",
+    "payment_proof_rejected": "Payment proof rejected",
+    "host_registered": "Host registered",
+    "host_updated": "Host updated",
+    "report_ready": "Report ready",
+    "admin_message": "Message from the team",
+    "access_change": "Account access updated",
+    "system": "System update",
+}
+
+
+def _event_title(row):
+    event = str((row or {}).get("event") or "")
+    return NOTIF_TITLE.get(event) or event.replace("_", " ").strip().title() or "Update"
+
+
+def _clean_detail(text):
+    value = str(text or "").strip()
+    value = re.sub(r"\s*·\s*report ready\b", "", value, flags=re.I)
+    value = re.sub(r"\b(?:JOB|SCAN|IMG)-[A-Za-z0-9-]+\b", "", value)
+    value = re.sub(r"\s{2,}", " ", value)
+    value = re.sub(r"\s*·\s*$", "", value).strip(" ·")
+    return value
+
+
+def _subject_line(row, fallback=""):
+    ref_type = str(row.get("ref_type") or "").lower()
+    subject = str(row.get("subject") or "").strip()
+    if not subject:
+        subject = str(fallback or "").strip() or "Update"
+    for prefix in ("Request ", "Invoice "):
+        if ref_type in ("request", "invoice") and subject.lower().startswith(prefix.lower()):
+            subject = subject[len(prefix):].strip() or subject
+    glyph = {
+        "request": "🎫", "invoice": "🧾", "image": "🖼️",
+        "image_scan": "🖼️", "host": "🗂️",
+    }.get(ref_type, "🌐")
+    return "%s %s" % (glyph, subject)
+
+
 async def _notif_rows(tg_id):
     db = await get_db()
     return await db.fetchall(
@@ -727,46 +1038,63 @@ async def _notif_rows(tg_id):
 
 async def screen_notifications(q, context, tg_id, mode="all", page=1, admin_ctx=False):
     mode = mode if mode in NOTIF_FILTERS else "all"
-    rows = [r for r in await _notif_rows(tg_id) if _notif_matches(r, mode)]
+    all_rows = await _notif_rows(tg_id)
+    rows = [r for r in all_rows if _notif_matches(r, mode)]
     groups = group_notifications(rows)
     shown, page, pages, total = paginate(groups, page)
-    unread = sum(1 for r in await _notif_rows(tg_id) if not r.get("read_at"))
+    unread = sum(1 for r in all_rows if not r.get("read_at"))
+    total_count = len(all_rows)
+    tz = await _timezone(tg_id)
     menu = "v3:admin" if admin_ctx else "v3:menu"
     lines = [
         "🔔 NOTIFICATIONS",
-        "🆕 %d unread" % unread,
-        "",
-        "🗂️ Filter: %s · 📊 %d entries" % (NOTIF_FILTERS[mode], total),
-        "",
+        *_pair("Unread", "Total"),
+        *_pair(str(unread), str(total_count)),
     ]
+    prefix = "v3:admin:notif" if admin_ctx else "v3:notif"
     buttons = [
-        btn("🆕 Unread", "v3:notif:unread:1"),
-        btn("🗃️ All", "v3:notif:all:1"),
-        btn("🛰️ Scans", "v3:notif:scans:1"),
-        btn("✉️ Requests", "v3:notif:requests:1"),
-        btn("🧾 Invoices", "v3:notif:invoices:1"),
-        btn("✅ Mark All Read", "v3:notif:readall"),
+        btn("🆕 Unread", "%s:unread:1" % prefix),
+        btn("🗃️ All", "%s:all:1" % prefix),
+        btn("🛰️ Scans", "%s:scans:1" % prefix),
+        btn("✉️ Requests", "%s:requests:1" % prefix),
+        btn("🧾 Invoices", "%s:invoices:1" % prefix),
+        btn("✅ Mark All Read", "%s:readall" % prefix),
     ]
     if not shown:
-        lines += ["📭 No notifications in this view.",
+        lines += ["", "📭 No notifications in this view.",
                   "👉 Choose another filter or mark all as read."]
+    current_day = None
     for group in shown:
         row = group["primary"]
         event = str(row.get("event") or "")
-        icon = NOTIF_ICON.get(event, "🔔")
+        icon = NOTIF_ICON.get(event, centre.event_glyph(event))
         mark = "🆕" if not row.get("read_at") else "📖"
-        subject = str(row.get("subject") or event or "Update")
-        detail = str(row.get("detail") or "").strip()
+        title = _event_title(row)
+        detail = _clean_detail(row.get("detail"))
+        heading = _day_heading(row.get("created_at"), tz)
+        if heading != current_day:
+            lines += ["", "━━ %s ━━" % heading]
+            current_day = heading
+        lines.append("%s %s %s" % (mark, icon, title))
+        stamp = _local_text(row.get("created_at"), tz, "%H:%M")
+        detail_icon = "🟢" if "live" in detail.lower() else "🕘"
         extra = ""
         if group["count"] > 1:
             extra = " · 📊 %d items" % group["count"]
-        lines.append("%s %s %s" % (mark, icon, subject))
-        lines.append("🌐 %s · 🕘 %s%s" % (detail or "-", short_stamp(row.get("created_at")), extra))
-        buttons.append(btn("%s %s · %s" % (mark, subject[:26], short_stamp(row.get("created_at"))),
+        if detail:
+            lines.append(_subject_line(row, title))
+            lines.append("%s %s · %s%s" % (detail_icon, detail, stamp, extra))
+        else:
+            lines.append("%s · %s%s" % (_subject_line(row, title), stamp, extra))
+        lines.append("")
+        subject = str(row.get("subject") or "").strip()
+        buttons.append(btn("%s %s" % (mark, (subject or title)[:26]),
                            "v3:notif:view:%s:%s:%d%s" % (
                                row.get("id"), mode, page, ":a" if admin_ctx else "")))
-    pager = pager_row("v3:notif:%s" % mode, page, pages)
-    await show(q, "\n".join(lines), keyboard(buttons, pager=pager, menu=menu))
+    while lines and lines[-1] == "":
+        lines.pop()
+    pager = pager_row("%s:%s" % (prefix, mode), page, pages)
+    await show(q, _mono(lines), keyboard(buttons, pager=pager, menu=menu), raw=True)
 
 
 def notification_ref_callback(row):
@@ -804,19 +1132,29 @@ async def screen_notification_detail(q, context, tg_id, notif_id, mode="all",
     if not row.get("read_at"):
         row = await centre.mark_one(tg_id, notif_id) or row
     event = str(row.get("event") or "")
-    icon = NOTIF_ICON.get(event, "🔔")
+    icon = NOTIF_ICON.get(event, centre.event_glyph(event))
     try:
         page = int(page or 1)
     except (TypeError, ValueError):
         page = 1
+    tz = await _timezone(tg_id)
+    detail = _clean_detail(row.get("detail"))
+    subject = str(row.get("subject") or "").strip()
     lines = [
         "🔔 NOTIFICATION",
         "",
-        "%s %s" % (icon, str(row.get("subject") or event or "Update")),
-        "🗂️ %s" % str(row.get("detail") or "No extra detail."),
-        "🕘 %s" % fmt_datetime(row.get("created_at")),
-        "📖 Read",
+        "%s %s" % (icon, _event_title(row)),
+        "",
+        *_pair("Status", "Read" if row.get("read_at") else "Unread"),
+        *_pair("Time", _local_text(row.get("created_at"), tz, "%d %b, %H:%M")),
     ]
+    if subject:
+        lines += _pair("Subject", subject)
+    ref_type = str(row.get("ref_type") or "").lower()
+    ref_id = str(row.get("ref_id") or "").strip()
+    if ref_id and ref_type in ("request", "invoice"):
+        lines += _pair("Reference", ref_id)
+    lines += ["", "Message", detail or subject or _event_title(row)]
     buttons = []
     open_cb = notification_ref_callback(row)
     if open_cb:
@@ -824,7 +1162,7 @@ async def screen_notification_detail(q, context, tg_id, notif_id, mode="all",
     buttons.append(btn("🗑️ Dismiss",
                        "v3:notif:dismiss:%s:%s:%d%s" % (
                            notif_id, mode, page, ":a" if admin_ctx else "")))
-    await show(q, "\n".join(lines), keyboard(buttons, menu=menu))
+    await show(q, _mono(lines), keyboard(buttons, menu=menu), raw=True)
 
 
 async def dismiss_notification(q, context, tg_id, notif_id, mode="all",

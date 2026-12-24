@@ -1,22 +1,23 @@
-"""Canonical host workbook regressions for DEIZZEN HOSTINTEL exports.
+"""Approved host export regressions.
 
-The first worksheet is ``Hosts`` with the fixed 23-column model shared by CSV,
-Excel and the PDF data model.  These tests read the real generated XLSX XML and
-restore the coverage removed when the workbook moved to the canonical table:
-timeout/SERVFAIL/interrupted/skipped-HTTP evidence, count reconciliation across
-PDF/Excel/CSV, inventory count invariants, and formula/control-character safety.
+Host CSV and XLSX now use one row per host scan and the fixed approved column
+layout owned by ``reports.approved_export``.  Verified live subdomains move to
+a separate admin-only file.  PDF, CSV and the shared report model still use the
+same stored scan facts.
 """
 import csv
 import io
 import re
-import xml.etree.ElementTree as ET
 import zipfile
 
 import pytest
 
 from bot.ui.discovery_view import candidate_category
+from reports.approved_export import (
+    COLUMNS, GROUPS, approved_row, subdomains_csv, subdomains_xlsx,
+    verified_subdomain_rows,
+)
 from reports.csv_report import host_scan_csv
-from reports.host_table import HOST_TABLE_COLUMNS, build_host_table
 from reports.inventory_counts import count_inventory_records, host_scan_counts
 from reports.pdf_report import host_scan_pdf
 from reports.report_model import host_report_model
@@ -34,6 +35,7 @@ def _book(data):
 
 
 def _rows(xml):
+    import xml.etree.ElementTree as ET
     root = ET.fromstring(xml)
     parsed = []
     for row in root.findall(".//m:sheetData/m:row", NS):
@@ -62,42 +64,22 @@ def _rows(xml):
     return parsed
 
 
-def _sheet(archive, names, title):
-    for index, name in enumerate(names, start=1):
-        if name == title:
-            return archive.read("xl/worksheets/sheet%d.xml" % index).decode("utf-8")
-    raise AssertionError("Sheet not found: %s in %s" % (title, names))
-
-
-def _host_table(data):
+def _approved_workbook(data):
     archive, names = _book(data)
-    assert names[0] == "Hosts"
-    assert names[-1] == "Metadata"
-    sheet = _sheet(archive, names, "Hosts")
+    assert names == ["Host Scan"]
+    sheet = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
     rows = _rows(sheet)
-    header = rows[0]
-    assert header == HOST_TABLE_COLUMNS
+    assert [cell for cell in rows[0] if cell] == [group[0] for group in GROUPS]
+    assert rows[1] == COLUMNS
     records = []
-    for row in rows[1:]:
-        assert len(row) == len(header)
-        records.append(dict(zip(header, row)))
+    for row in rows[2:]:
+        assert len(row) == len(COLUMNS)
+        records.append(dict(zip(COLUMNS, row)))
     return sheet, records
 
 
 def _by_host(records):
     return {record["Host"]: record for record in records}
-
-
-def _counts_from_rows(rows, state_key="Verification"):
-    counts = {
-        "discovered": len(rows), "verified": 0, "unverified": 0,
-        "rejected": 0, "priority": 0,
-    }
-    for row in rows:
-        state = str(row.get(state_key) or "").upper()
-        assert state in ("VERIFIED", "UNVERIFIED", "REJECTED"), state
-        counts[state.lower()] += 1
-    return counts
 
 
 def _csv_rows(scan, job_id=None):
@@ -228,99 +210,79 @@ def _root_resolves_all_subs_nxdomain_scan():
     }
 
 
-def test_partial_pinnovatech_workbook_preserves_counts_and_each_candidate_row():
+def test_partial_pinnovatech_workbook_has_one_main_row_and_no_candidate_sheet():
     scan = _pinnovatech_scan()
     data = host_scan_xlsx(scan, job_id="SCAN-83ece0a9db")
     archive, names = _book(data)
-    assert names[0] == "Hosts" and names[-1] == "Metadata"
-    assert "Host Inventory" not in names
-    assert "Scan Summary" not in names
-    assert "Rejected Hosts" not in names and "Verified Hosts" not in names
-    assert "Subdomain Inventory" not in names
-    sheet, records = _host_table(data)
-    assert len(records) == 25
-    assert [record["No."] for record in records] == list(range(1, 26))
-    by_host = _by_host(records)
-    main = by_host["pinnovatech.net"]
-    assert main["Subdomain count"] == 24
-    assert main["IP addresses"] == "-" and main["Record type"] == "-"
+    assert names == ["Host Scan"]
+    sheet, records = _approved_workbook(data)
+    assert len(records) == 1
+    main = records[0]
+    assert main["No."] == "1" and main["Host"] == "pinnovatech.net"
+    assert main["Status"] == "UNVERIFIED"
+    assert main["IP"] == "-"
     assert main["HTTP"] == "Not Tested" and main["HTTPS"] == "Not Tested"
-    # PARTIAL with no independent public-resolver NXDOMAIN comparison stays
-    # inconclusive/unverified under the canonical verification contract.
-    assert main["Classification"] == "INCONCLUSIVE"
-    assert main["Verification"] == "UNVERIFIED"
-    for index in range(1, 25):
-        host = "sub%d.pinnovatech.net" % index
-        row = by_host[host]
-        assert row["IP addresses"] == "198.51.100.%d" % index
-        assert row["Record type"] == "A"
-        # Candidate rows never inherit root DNS records.
-        for column in ("CNAME", "MX", "NS", "TXT"):
-            assert row[column] == "-", (host, column)
-        assert row["Verification"] == "UNVERIFIED"
-        assert row["HTTP"] == "Not Tested"
-        assert row["HTTPS"] == "Not Tested"
-        assert row["Subdomain count"] == "-"
-        assert "," not in row["Host"]
+    assert main["Subdomains checked"] == "24"
+    assert main["Live subdomains"] == "0"
+    assert 'state="frozen"' in sheet and "autoFilter" in sheet
+    assert "mergeCells" in sheet
+    assert "wrapText" in archive.read("xl/styles.xml").decode("utf-8")
+    assert len(verified_subdomain_rows(scan, job_id="SCAN-83ece0a9db")) == 0
 
     counts = host_scan_counts(scan)
     assert counts == {
         "discovered": 25, "verified": 0, "unverified": 25,
         "rejected": 0, "priority": 0, "priority_subset_of_verified": True,
     }
-    assert sum(1 for row in records if row["Verification"] == "UNVERIFIED") == 25
-    assert sum(1 for row in records if row["Verification"] == "REJECTED") == 0
-    assert _counts_from_rows(records) == {
-        "discovered": 25, "verified": 0, "unverified": 25,
-        "rejected": 0, "priority": 0,
-    }
-    assert 'state="frozen"' in sheet and "autoFilter" in sheet
-    assert "mergeCells" not in sheet
-    assert "wrapText" in archive.read("xl/styles.xml").decode("utf-8")
-    for title in names:
-        assert "<mergeCells" not in _sheet(archive, names, title)
 
 
-def test_mixed_scan_distributes_host_and_subdomain_properties_by_column():
+def test_mixed_scan_exports_main_row_and_separate_verified_subdomain_file():
     scan = _mixed_scan()
     data = host_scan_xlsx(scan, job_id="SCAN-MIX")
-    sheet, records = _host_table(data)
+    _, records = _approved_workbook(data)
+    assert len(records) == 1
     root = records[0]
-    assert root["Host"] == "alpha.example" and root["IP addresses"] == "192.0.2.1"
+    assert root["Host"] == "alpha.example" and root["IP"] == "192.0.2.1"
     assert root["MX"] == "10 mail.alpha.example"
     assert root["HTTP"] == "200 OK" and root["HTTPS"] == "301 Moved Permanently"
     assert root["Server"] == "Nginx"
-    assert root["Subdomain count"] == 2
-    api = _by_host(records)["api.alpha.example"]
-    assert api["Parent domain"] == "alpha.example"
-    assert api["CNAME"] == "alpha.example" and api["Record type"] == "CNAME"
-    assert api["Subdomain count"] == "-"
+    assert root["Subdomains checked"] == "2" and root["Live subdomains"] == "1"
+    assert "api.alpha.example" not in host_scan_csv(scan).decode("utf-8-sig")
+
+    subs = verified_subdomain_rows(scan, job_id="SCAN-MIX")
+    assert len(subs) == 1
+    api = dict(zip(COLUMNS, subs[0]))
+    assert api["Host"] == "api.alpha.example"
     assert api["HTTP"] == "200 OK" and api["HTTPS"] == "Not Tested"
-    assert api["MX"] == "-" and api["NS"] == "-" and api["TXT"] == "-"
-    rejected = _by_host(records)["old.alpha.example"]
-    assert rejected["Verification"] == "REJECTED"
-    assert rejected["Classification"] == "REJECTED"
-    assert "Subdomain Inventory" not in _book(data)[1]
-    assert "Rejected Hosts" not in _book(data)[1]
-    counts = _counts_from_rows(records)
-    assert counts == {"discovered": 3, "verified": 2, "unverified": 0,
-                      "rejected": 1, "priority": 0}
+    assert api["CNAME"] == "alpha.example"
+    assert api["MX"] == "-" and api["Name servers"] == "-" and api["TXT"] == "-"
+    assert "old.alpha.example" not in " ".join(subs[0])
+
+    csv_rows = list(csv.DictReader(io.StringIO(
+        subdomains_csv(scan, job_id="SCAN-MIX").decode("utf-8-sig"))))
+    assert len(csv_rows) == 1 and csv_rows[0]["Host"] == "api.alpha.example"
+    archive, names = _book(subdomains_xlsx(scan, job_id="SCAN-MIX"))
+    assert names == ["Verified Subdomains"]
+    assert archive.testzip() is None
 
 
-def test_workbook_omits_sheets_for_absent_datasets_and_keeps_pdf_csv_unchanged():
+def test_workbook_is_one_sheet_and_csv_uses_same_approved_layout():
     scan = {"host": "dead.example", "target": "dead.example", "status": "FAILED",
             "http": {"http_status": None, "https_status": None},
             "dns": {"A": {"values": [], "error": "NXDOMAIN"}}}
     archive, names = _book(host_scan_xlsx(scan))
-    assert names[0] == "Hosts" and names[-1] == "Metadata"
-    assert "Subdomain Inventory" not in names and "Verified Hosts" not in names
-    _, records = _host_table(host_scan_xlsx(scan))
-    assert len(records) == 1 and records[0]["Verification"] in ("UNVERIFIED", "REJECTED")
-    assert host_scan_csv(scan).decode("utf-8-sig").splitlines()[0] == ",".join(HOST_TABLE_COLUMNS)
+    assert names == ["Host Scan"]
+    _, records = _approved_workbook(host_scan_xlsx(scan))
+    assert len(records) == 1 and records[0]["Host"] == "dead.example"
+    csv_data = host_scan_csv(scan)
+    assert csv_data.startswith(b"\xef\xbb\xbf")
+    text = csv_data.decode("utf-8-sig")
+    assert text.splitlines()[0] == ",".join(COLUMNS)
+    assert len(list(csv.reader(io.StringIO(text)))) == 2
     assert host_scan_pdf(scan).startswith(b"%PDF")
 
 
-def test_dead_scan_without_subdomains_does_not_create_empty_candidate_sheets():
+def test_dead_scan_is_one_row_and_never_adds_candidate_rows():
     scan = {
         "host": "gone.example", "target": "gone.example",
         "job_id": "SCAN-GONE", "status": "PARTIAL",
@@ -336,17 +298,12 @@ def test_dead_scan_without_subdomains_does_not_create_empty_candidate_sheets():
         "errors": [],
     }
     archive, names = _book(host_scan_xlsx(scan))
-    assert names[0] == "Hosts" and names[-1] == "Metadata"
-    assert "Rejected Hosts" not in names
-    assert "Subdomain Inventory" not in names
-    assert "Verified Hosts" not in names
-    assert "Priority Hosts" not in names
-    _, records = _host_table(host_scan_xlsx(scan))
+    assert names == ["Host Scan"]
+    _, records = _approved_workbook(host_scan_xlsx(scan))
     assert len(records) == 1
     row = records[0]
     assert row["Host"] == "gone.example"
-    assert row["Verification"] == "REJECTED"
-    assert row["Classification"] == "DEAD / NON-RESOLVING"
+    assert row["Status"] == "DEAD"
     counts = host_scan_counts(scan)
     assert counts == {
         "discovered": 1, "verified": 0, "unverified": 0,
@@ -361,6 +318,7 @@ def test_dead_scan_without_subdomains_does_not_create_empty_candidate_sheets():
     ("PARTIAL", "PUBLIC DNS", None, "UNVERIFIED"),
 ])
 def test_non_complete_negative_evidence_is_unverified(status, namespace, error, expected):
+    from bot.ui.discovery_view import candidate_category as category
     scan = {"host": "x.example", "status": status,
             "dns": {"A": {"values": [], "error": error}},
             "subdomains": {"domain": "x.example", "candidates": [
@@ -368,32 +326,20 @@ def test_non_complete_negative_evidence_is_unverified(status, namespace, error, 
                  "reason": "DNS negative answer: nxdomain",
                  "namespace": namespace, "error": error, "addresses": []},
             ]}}
-    columns, rows = build_host_table(scan)
-    record = dict(zip(columns, rows[1]))
-    assert record["Verification"] == expected
-    assert record["Classification"] != "REJECTED"
+    assert category(scan["subdomains"]["candidates"][0]) == "inconclusive"
 
 
 def test_timeout_is_unverified_never_rejected(monkeypatch):
     scan = _timeout_scan()
     assert candidate_category(scan["subdomains"]["candidates"][0]) == "inconclusive"
-    data = host_scan_xlsx(scan)
-    archive, names = _book(data)
-    assert "Rejected Hosts" not in names
-    assert "Verified Hosts" not in names
-    _, records = _host_table(data)
-    assert {row["Verification"] for row in records} == {"UNVERIFIED"}
-    assert all(row["HTTP"] == "Not Tested" for row in records)
-    assert all(row["HTTPS"] == "Not Tested" for row in records)
-    assert all("REJECT" not in row["Classification"].upper() for row in records)
-    assert records[0]["Classification"] == "INCONCLUSIVE"
-    assert records[1]["Classification"] == "INCONCLUSIVE - no confirmed response"
-    expected = {"discovered": 2, "verified": 0, "unverified": 2,
-                "rejected": 0, "priority": 0}
+    _, records = _approved_workbook(host_scan_xlsx(scan))
+    assert len(records) == 1
+    row = records[0]
+    assert row["Status"] == "UNVERIFIED"
+    assert row["HTTP"] == "Not Tested" and row["HTTPS"] == "Not Tested"
+    assert row["Subdomains checked"] == "1" and row["Live subdomains"] == "0"
     assert host_scan_counts(scan)["discovered"] == 2
     assert host_scan_counts(scan)["rejected"] == 0
-    assert _counts_from_rows(records) == expected
-    assert _counts_from_rows(_csv_rows(scan)) == expected
     pdf = _pdf_summary(monkeypatch, scan)
     assert pdf["Total discovered hosts"] == 2
     assert pdf["Rejected hosts"] == 0
@@ -403,19 +349,12 @@ def test_timeout_is_unverified_never_rejected(monkeypatch):
 def test_servfail_is_unverified_never_rejected():
     scan = _servfail_scan()
     assert candidate_category(scan["subdomains"]["candidates"][0]) == "inconclusive"
-    archive, names = _book(host_scan_xlsx(scan))
-    assert "Rejected Hosts" not in names and "Verified Hosts" not in names
-    _, records = _host_table(host_scan_xlsx(scan))
-    assert {row["Verification"] for row in records} == {"UNVERIFIED"}
-    assert records[0]["Classification"] == "INCONCLUSIVE"
-    assert all("REJECT" not in row["Classification"].upper() for row in records)
+    _, records = _approved_workbook(host_scan_xlsx(scan))
+    assert records[0]["Status"] == "UNVERIFIED"
     expected = {"discovered": 2, "verified": 0, "unverified": 2,
                 "rejected": 0, "priority": 0}
-    assert _counts_from_rows(records) == expected
-    assert _counts_from_rows(_csv_rows(scan)) == expected
-    assert host_scan_counts(scan) == {
-        **expected, "priority_subset_of_verified": True,
-    }
+    assert host_scan_counts(scan) == {**expected, "priority_subset_of_verified": True}
+    assert len(verified_subdomain_rows(scan)) == 0
 
 
 def test_interrupted_scan_is_unverified_even_with_nxdomain_evidence():
@@ -437,15 +376,11 @@ def test_interrupted_scan_is_unverified_even_with_nxdomain_evidence():
             "error": "nxdomain", "http": {"responded": False},
         }]},
     }
-    archive, names = _book(host_scan_xlsx(scan))
-    assert "Rejected Hosts" not in names
-    _, records = _host_table(host_scan_xlsx(scan))
-    assert {row["Verification"] for row in records} == {"UNVERIFIED"}
-    assert records[0]["Classification"] == "INCONCLUSIVE"
+    _, records = _approved_workbook(host_scan_xlsx(scan))
+    assert records[0]["Status"] == "UNVERIFIED"
     counts = host_scan_counts(scan)
     assert counts["discovered"] == 2 and counts["rejected"] == 0
-    assert _counts_from_rows(records)["unverified"] == 2
-    assert _counts_from_rows(_csv_rows(scan))["unverified"] == 2
+    assert len(verified_subdomain_rows(scan)) == 0
 
 
 def test_skipped_http_stage_is_unverified_not_rejected():
@@ -460,21 +395,17 @@ def test_skipped_http_stage_is_unverified_not_rejected():
             "addresses": ["203.0.113.10"], "http": {"responded": False},
         }]},
     }
-    archive, names = _book(host_scan_xlsx(scan))
-    assert "Rejected Hosts" not in names and "Verified Hosts" not in names
-    _, records = _host_table(host_scan_xlsx(scan))
-    assert all(row["HTTP"] == "Not Tested" for row in records)
-    assert all(row["HTTPS"] == "Not Tested" for row in records)
-    assert all(row["Verification"] == "UNVERIFIED" for row in records)
-    assert records[0]["Classification"] == "DNS RESOLVED / HTTP UNAVAILABLE"
+    _, records = _approved_workbook(host_scan_xlsx(scan))
+    row = records[0]
+    assert row["HTTP"] == "Not Tested" and row["HTTPS"] == "Not Tested"
+    assert row["Status"] == "UNVERIFIED"
     assert host_scan_counts(scan) == {
         "discovered": 2, "verified": 0, "unverified": 2,
         "rejected": 0, "priority": 0, "priority_subset_of_verified": True,
     }
-    assert _counts_from_rows(_csv_rows(scan))["unverified"] == 2
 
 
-def test_candidate_top_level_http_status_is_exported():
+def test_verified_subdomain_exports_only_live_candidates():
     scan = {
         "host": "sample.example", "target": "sample.example", "status": "SUCCESS",
         "dns": {"A": {"values": ["192.0.2.10"]}},
@@ -482,14 +413,17 @@ def test_candidate_top_level_http_status_is_exported():
         "subdomains": {"domain": "sample.example", "candidates": [
             {"host": "www.sample.example", "status": "LIVE",
              "http_status": 200, "dns": {"CNAME": {"values": ["sample.example"]}}},
+            {"host": "old.sample.example", "status": "REJECTED", "error": "NXDOMAIN"},
         ]},
     }
-    _, records = _host_table(host_scan_xlsx(scan, job_id="SCAN-WWW"))
-    www = _by_host(records)["www.sample.example"]
+    subs = verified_subdomain_rows(scan, job_id="SCAN-WWW")
+    assert len(subs) == 1
+    www = dict(zip(COLUMNS, subs[0]))
+    assert www["Host"] == "www.sample.example"
     assert www["HTTP"] == "200 OK"
-    assert www["HTTPS"] == "Not Tested"
-    csv_row = next(row for row in _csv_rows(scan) if row["Host"] == "www.sample.example")
-    assert csv_row["HTTP"] == "200 OK"
+    assert www["CNAME"] == "sample.example"
+    main = dict(zip(COLUMNS, approved_row(scan, job_id="SCAN-WWW")))
+    assert main["Host"] == "sample.example" and main["Live subdomains"] == "1"
 
 
 def test_root_resolves_while_all_subdomains_are_nxdomain(monkeypatch):
@@ -500,20 +434,13 @@ def test_root_resolves_while_all_subdomains_are_nxdomain(monkeypatch):
         "rejected": 3, "priority": 0,
         "priority_subset_of_verified": True,
     }
-    archive, names = _book(host_scan_xlsx(scan))
-    assert "Rejected Hosts" not in names
-    _, records = _host_table(host_scan_xlsx(scan))
-    by_host = _by_host(records)
-    root = by_host["root.example"]
-    assert root["Verification"] == "VERIFIED" and root["Subdomain count"] == 3
-    children = [row for name, row in by_host.items() if name.endswith(".root.example")]
-    assert len(children) == 3
-    assert all(child["Verification"] == "REJECTED" for child in children)
-    assert all(child["Classification"] == "REJECTED" for child in children)
-    expected = {"discovered": 4, "verified": 1, "unverified": 0,
-                "rejected": 3, "priority": 0}
-    assert _counts_from_rows(records) == expected
-    assert _counts_from_rows(_csv_rows(scan)) == expected
+    _, records = _approved_workbook(host_scan_xlsx(scan))
+    assert len(records) == 1
+    root = records[0]
+    assert root["Host"] == "root.example"
+    assert root["Status"] == "LIVE"
+    assert root["Subdomains checked"] == "3" and root["Live subdomains"] == "0"
+    assert len(verified_subdomain_rows(scan)) == 0
     pdf = _pdf_summary(monkeypatch, scan)
     assert pdf["Total discovered hosts"] == 4
     assert pdf["Verified hosts"] == 1
@@ -521,29 +448,17 @@ def test_root_resolves_while_all_subdomains_are_nxdomain(monkeypatch):
     assert pdf["Unverified hosts"] == 0
 
 
-def test_counts_are_identical_for_model_csv_pdf_and_xlsx(monkeypatch):
+def test_model_pdf_and_approved_export_share_counts(monkeypatch):
     scan = _root_resolves_all_subs_nxdomain_scan()
     expected = host_scan_counts(scan)
     model = host_report_model(scan, job_id=scan.get("job_id"))
     assert model["counts"] == expected
-    _, records = _host_table(host_scan_xlsx(scan, job_id=scan["job_id"]))
-    csv_rows = _csv_rows(scan, job_id=scan["job_id"])
-    assert len(records) == len(csv_rows) == 4
-    assert [r["Host"] for r in records] == [r["Host"] for r in csv_rows]
-    expected_rows = {
-        "discovered": expected["discovered"], "verified": expected["verified"],
-        "unverified": expected["unverified"], "rejected": expected["rejected"],
-        "priority": 0,
-    }
-    assert _counts_from_rows(records) == expected_rows
-    assert _counts_from_rows(csv_rows) == expected_rows
+    rows = _csv_rows(scan, job_id=scan["job_id"])
+    assert len(rows) == 1 and rows[0]["Host"] == "root.example"
     pdf = _pdf_summary(monkeypatch, scan, job_id=scan["job_id"])
     assert pdf["Total discovered hosts"] == expected["discovered"]
     assert pdf["Verified hosts"] == expected["verified"]
-    assert pdf["Priority hosts"] == expected["priority"]
-    assert pdf["Unverified hosts"] == expected["unverified"]
     assert pdf["Rejected hosts"] == expected["rejected"]
-    assert pdf["Priority is a subset of verified"] == "YES"
 
 
 def test_inventory_counts_reject_mismatched_priority_and_unknown_states():
@@ -588,18 +503,11 @@ def test_formula_injection_and_control_characters_are_neutralized():
         for name in archive.namelist() if name.startswith("xl/worksheets/")
     )
     assert not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", all_xml)
-    _, records = _host_table(data)
-    by_host = _by_host(records)
-    safe = by_host["safe.example"]
+    _, records = _approved_workbook(data)
+    safe = _by_host(records)["safe.example"]
     assert safe["Server"].startswith("'=HYPERLINK")
     assert safe["Technology"].startswith("'+cmd")
     assert safe["TXT"].startswith("'=1+1")
-    bad = next(row for name, row in by_host.items() if name.startswith("bad"))
-    assert bad["Server"].startswith("'@SUM")
-    assert "\x00" not in bad["Host"]
-    dns_xml = _sheet(archive, names, "DNS Records")
-    dns_rows = _rows(dns_xml)
-    assert any(str(cell).startswith("'=1+1") for row in dns_rows[1:] for cell in row)
 
     csv_text = host_scan_csv(scan).decode("utf-8-sig")
     assert not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", csv_text)

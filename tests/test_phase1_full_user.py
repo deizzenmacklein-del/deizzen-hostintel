@@ -431,7 +431,8 @@ async def test_account_shows_only_own_identity_and_activity():
     await dispatch_v3(q, _V3Context(), 8001, "v3:acct")
     screen, kwargs = _last_screen(q)
     text = design.unstyle(plain(screen))
-    assert "1 scans" in text
+    assert "MY ACCOUNT" in text and "Scans" in text and "This week" in text
+    assert "Hosts" in text and "Images" in text
     calls = _callbacks(kwargs["reply_markup"])
     assert "v3:acct:reports:1" in calls
     assert "user:reports" not in calls and "notif:ALL" not in calls

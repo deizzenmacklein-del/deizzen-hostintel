@@ -411,8 +411,26 @@ async def handle_admin_callback(q, context, tg_id, data):
         await a.screen_admin_account(q, context, tg_id)
         return
     if sub == "notif":
+        action = parts[3] if len(parts) > 3 else "all"
+        if action == "readall":
+            await u.mark_all_read(q, context, tg_id, "all", 1, True)
+            return
+        if action in ("view", "dismiss"):
+            try:
+                notif_id = int(parts[4]) if len(parts) > 4 else 0
+            except (TypeError, ValueError):
+                notif_id = 0
+            mode = parts[5] if len(parts) > 5 else "all"
+            page = parts[6] if len(parts) > 6 else 1
+            if action == "view":
+                await u.screen_notification_detail(
+                    q, context, tg_id, notif_id, mode, page, True)
+            else:
+                await u.dismiss_notification(
+                    q, context, tg_id, notif_id, mode, page, True)
+            return
         await a.screen_admin_notifications(
-            q, context, tg_id, parts[3] if len(parts) > 3 else "all",
+            q, context, tg_id, action,
             parts[4] if len(parts) > 4 else 1)
         return
     if sub == "users":
@@ -471,7 +489,17 @@ async def handle_admin_callback(q, context, tg_id, data):
         ]), keyboard([btn("❌ Cancel", "v3:admin:regh:1")], menu="v3:admin"))
         return
     if sub == "regexp":
-        await a.send_registry_export(q, context, tg_id)
+        rest = parts[3:]
+        if rest and rest[0] == "subs":
+            fmt = "subs:%s" % (rest[1] if len(rest) > 1 else "xlsx")
+        else:
+            fmt = rest[0] if rest else "menu"
+        await a.send_registry_export(q, context, tg_id, fmt)
+        return
+    if sub == "sexp":
+        job_id = parts[3] if len(parts) > 3 else ""
+        fmt = parts[4] if len(parts) > 4 else "xlsx"
+        await a.send_scan_export(q, context, tg_id, job_id, fmt)
         return
     if sub == "host":
         await a.screen_host_detail(q, context, tg_id, parts[3] if len(parts) > 3 else 0)

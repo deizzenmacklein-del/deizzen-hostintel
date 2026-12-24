@@ -98,7 +98,7 @@ def chunk(items, size, prefix, suffix=""):
     return list(items)
 
 
-async def show(q, text, markup):
+async def show(q, text, markup, raw=False):
     """Edit the tapped message in place, with safe fallbacks.
 
     Older messages that no longer own navigation are edited too: the spec
@@ -106,7 +106,7 @@ async def show(q, text, markup):
     messages open the matching new screen.
     """
     from bot.ui import screens
-    body = text if "<b>" in str(text or "") or "<i>" in str(text or "") else render(text)
+    body = text if raw or "<b>" in str(text or "") or "<i>" in str(text or "") else render(text)
     try:
         await q.edit_message_text(
             body, reply_markup=markup, parse_mode="HTML",

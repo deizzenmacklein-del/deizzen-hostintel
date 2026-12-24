@@ -914,7 +914,9 @@ def _numbered_rows(rows):
 
 def host_scan_xlsx(scan, job_id=None, owner=None, scan_type="HOST_SCAN",
                    generated_at=None):
-    """Structured host workbook: one row per host or subdomain candidate."""
+    """Approved host workbook: group headers, column names and one scan row."""
+    from reports.approved_export import host_scan_xlsx as approved_xlsx
+    return approved_xlsx(scan, job_id=job_id)
     scan = scan if isinstance(scan, dict) else {}
     generated = generated_at or _now()
     _sections, meta, report_type = host_scan_tables(scan, job_id, scan_type)

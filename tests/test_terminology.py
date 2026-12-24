@@ -61,10 +61,10 @@ def test_scan_screens_use_the_new_labels():
     )
     assert "HOST SCAN" in screens
     assert "Scan Not Found" in screens
-    assert "🏷️ Reference: %s" in screens
     assert "No Scans Yet" in screens
     assert "ALL REPORTS" in screens
     assert "LAST %d DAYS" in screens
+    assert "MY ACCOUNT" in screens and "MY PROFILE" in screens
     # The shared status and type helpers speak the agreed scan vocabulary.
     assert u._status_mark("COMPLETED") == "✅ Completed"
     assert u._status_mark("PARTIAL") == "🟡 Partial"

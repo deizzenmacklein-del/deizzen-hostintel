@@ -18,6 +18,7 @@ from reports.xlsx_report import (
     host_scan_xlsx,
     image_scan_xlsx,
 )
+from reports.approved_export import subdomains_csv, subdomains_xlsx
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +124,24 @@ async def build_scan_export(job_id, fmt, owner=None, cached=None):
     else:
         doc = _build_pdf(scan_result, kind, job_id, owner, text)
     return doc, "%s.%s" % (job_id, fmt), text
+
+
+async def build_subdomain_export(job_id, fmt, cached=None):
+    """Admin-only approved file with verified live subdomains for one scan."""
+    fmt = str(fmt or "xlsx").lower()
+    cached = cached or await load_scan(job_id)
+    if not cached or not isinstance(cached.get("result"), dict):
+        return None
+    scan_result = cached["result"]
+    if not scan_result.get("job_id"):
+        scan_result = {**scan_result, "job_id": job_id}
+    if fmt == "csv":
+        doc = subdomains_csv(scan_result, job_id=job_id)
+        filename = "%s-subdomains.csv" % job_id
+    else:
+        doc = subdomains_xlsx(scan_result, job_id=job_id)
+        filename = "%s-subdomains.xlsx" % job_id
+    return doc, filename, ""
 
 
 async def build_discovery_export(payload, fmt, owner=None, text=None,

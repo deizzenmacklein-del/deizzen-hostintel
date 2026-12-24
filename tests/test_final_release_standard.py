@@ -96,38 +96,27 @@ async def test_host_workbook_uses_horizontal_registry_and_metadata_last():
     data = host_scan_xlsx(scan, job_id="SCAN-REG-1",
                           owner={"telegram_id": 8001, "username": "owner_one"})
     archive, names = _sheet_names(data)
-    from reports.host_table import HOST_TABLE_COLUMNS
-    assert names[0] == "Hosts"
-    assert "Host Inventory" not in names
-    assert names[-1] == "Metadata"
-    assert all(name.split(" ", 1)[0] for name in names)
+    from reports.approved_export import COLUMNS, GROUPS
+    assert names == ["Host Scan"]
 
     registry = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
     headers = re.findall(r'<is><t xml:space="preserve">([^<]*)</t></is>', registry)
-    assert headers[:len(HOST_TABLE_COLUMNS)] == HOST_TABLE_COLUMNS
+    assert headers[:len(GROUPS)] == [group[0] for group in GROUPS]
+    assert headers[len(GROUPS):len(GROUPS) + len(COLUMNS)] == COLUMNS
     assert ">1<" in registry
-    assert ">2<" in registry
     for expected in (
         "alpha.example", "192.0.2.1", "200 OK", "301 Moved Permanently",
-        "Nginx", "nginx; php", "WORKING / REACHABLE", "VERIFIED",
-        "api.alpha.example", "192.0.2.2",
+        "Nginx", "nginx; php", "LIVE", "SCAN-REG-1",
     ):
         assert expected in registry, expected
-    assert '<autoFilter ref="A1:' in registry
+    # Main file holds the scanned host only; verified subdomains are separate.
+    assert "api.alpha.example" not in registry
+    assert '<autoFilter ref="A2:' in registry
     assert 'state="frozen"' in registry
-    assert "<cols>" in registry and 'customWidth="1"' in registry
-
-    metadata = archive.read(
-        "xl/worksheets/sheet%d.xml" % len(names)
-    ).decode("utf-8")
-    for expected in (
-        "POWERED BY DEIZZEN 001", "Prepared by: DEIZZEN",
-        "Report owner", "@owner_one (ID 8001)", "Export date and time",
-        "Field definitions", "SCAN-REG-1", "Hosts",
-    ):
-        assert expected in metadata, expected
-    # Branding never enters the operational data rows.
-    assert "POWERED BY DEIZZEN" not in registry
+    assert "mergeCells" in registry
+    for forbidden in ("Metadata", "DEIZZEN", "POWERED BY", "Prepared by", "011 448"):
+        assert forbidden not in registry, forbidden
+        assert forbidden not in " ".join(names), forbidden
 
 
 def _discovery_payload():
@@ -189,14 +178,16 @@ def test_csv_outputs_match_the_pdf_report_information_and_branding():
     assert b"\r\n" in host_data
     host_text = host_data.decode("utf-8-sig")
     rows = list(csv.reader(io.StringIO(host_text)))
-    from reports.host_table import HOST_TABLE_COLUMNS
+    from reports.approved_export import COLUMNS
     header = rows[0]
-    assert header == HOST_TABLE_COLUMNS
+    assert header == COLUMNS
     assert all(len(row) == len(header) for row in rows)
+    assert len(rows) == 2
     assert rows[1][header.index("No.")] == "1"
     assert rows[1][header.index("Host")] == scan["host"]
     assert "DEIZZEN HOSTINTEL" not in host_text
     assert "POWERED BY DEIZZEN 001" not in host_text
+    assert "api.alpha.example" not in host_text
     assert not any(any(ord(ch) > 127 for ch in cell) for cell in header)
 
     disc_text = discovery_csv(_discovery_payload()).decode("utf-8-sig")

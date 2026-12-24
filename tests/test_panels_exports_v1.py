@@ -164,12 +164,12 @@ async def test_merged_reports_lists_every_scan_type_and_status():
     from bot.menu_v3.router import dispatch_v3
     db = await get_db()
     rows = [
-        ("JOB-OK", "HOST_SCAN", "ok.example.com", "COMPLETED"),
-        ("JOB-PART", "HOST_SCAN", "part.example.com", "PARTIAL"),
-        ("JOB-FAIL", "DISCOVERY", "fail.example.com", "FAILED"),
-        ("JOB-CANCEL", "PORT_SCAN", "cancel.example.com", "CANCELLED"),
-        ("JOB-RUN", "SNI_SCAN", "run.example.com", "RUNNING"),
-        ("JOB-OTHER", "HOST_SCAN", "other.example.com", "COMPLETED"),
+        ("JOB-OK", "HOST_SCAN", "ok.example", "COMPLETED"),
+        ("JOB-PART", "HOST_SCAN", "part.example", "PARTIAL"),
+        ("JOB-FAIL", "DISCOVERY", "fail.example", "FAILED"),
+        ("JOB-CANCEL", "PORT_SCAN", "cancel.example", "CANCELLED"),
+        ("JOB-RUN", "SNI_SCAN", "run.example", "RUNNING"),
+        ("JOB-OTHER", "HOST_SCAN", "other.example", "COMPLETED"),
     ]
     for job_id, kind, target, status in rows:
         await db.insert("scan_jobs", {
@@ -190,9 +190,9 @@ async def test_merged_reports_lists_every_scan_type_and_status():
     q = _V3Query("v3:acct:days:7:1")
     await dispatch_v3(q, _V3Context(), 4242, "v3:acct:days:7:1")
     text = _v3_text(q)
-    for label in ("HOST", "SUBDOMAINS", "PORTS", "TLS"):
+    for label in ("HOST", "SUBS", "PORTS", "TLS"):
         assert label in text.upper(), label
-    for status in ("Completed", "Partial", "Failed", "Cancelled", "Running"):
+    for status in ("✅", "❌", "🛑", "⏳"):
         assert status in text, status
     markup = _v3_markup(q)
     assert all(1 <= len(row) <= 2 for row in markup.inline_keyboard)
@@ -332,11 +332,13 @@ def test_canonical_host_table_columns_rows_and_exports():
     for value in root.values():
         assert value != "" and value is not None
 
+    from reports.approved_export import COLUMNS, GROUPS
     csv_data = host_scan_csv(SAMPLE_SCAN, job_id="JOB-1")
     assert csv_data.startswith(b"\xef\xbb\xbf")
     text = csv_data.decode("utf-8-sig")
-    assert text.splitlines()[0] == ",".join(columns)
-    assert len(text.strip().splitlines()) == 4
+    assert text.splitlines()[0] == ",".join(COLUMNS)
+    assert len(text.strip().splitlines()) == 2
+    assert "api.example.com" not in text
     formula = dict(SAMPLE_SCAN, host="=cmd|' /C calc'!A0",
                    subdomains={"domain": "example.com", "candidates": []})
     assert "'=cmd" in host_scan_csv(formula, job_id="JOB-F").decode("utf-8-sig")
@@ -346,17 +348,15 @@ def test_canonical_host_table_columns_rows_and_exports():
     assert archive.testzip() is None
     workbook = archive.read("xl/workbook.xml").decode("utf-8")
     names = re.findall(r'<sheet name="([^"]+)"', workbook)
-    assert names[0] == "Hosts"
-    assert "Metadata" in names[-1]
+    assert names == ["Host Scan"]
     hosts = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
     assert "autoFilter" in hosts and 'state="frozen"' in hosts
     assert "wrapText" in archive.read("xl/styles.xml").decode("utf-8")
-    assert "mergeCells" not in hosts
+    assert "mergeCells" in hosts
     header_cells = re.findall(r"<is><t[^>]*>([^<]*)</t></is>", hosts)
-    assert header_cells[:23] == columns
-    assert "Host Inventory" not in " ".join(names)
-    metadata = archive.read("xl/worksheets/sheet%d.xml" % len(names)).decode("utf-8")
-    assert "POWERED BY DEIZZEN 001" in metadata
+    assert header_cells[:len(GROUPS)] == [group[0] for group in GROUPS]
+    assert header_cells[len(GROUPS):len(GROUPS) + len(COLUMNS)] == COLUMNS
+    assert "DEIZZEN" not in hosts and "Metadata" not in " ".join(names)
 
 
 def test_subdomain_rows_never_inherit_root_dns_records():
@@ -397,10 +397,22 @@ def test_subdomain_rows_never_inherit_root_dns_records():
     assert ip_row["IP addresses"] == "192.0.2.55" and ip_row["A/AAAA"] == "192.0.2.55"
     for column in ("CNAME", "MX", "NS", "TXT"):
         assert ip_row[column] == "-", (column, ip_row[column])
+    from reports.approved_export import COLUMNS as APPROVED, verified_subdomain_rows
+    from reports.xlsx_report import _host_inventory_records
     csv_rows = list(csv.DictReader(io.StringIO(
         host_scan_csv(scan).decode("utf-8-sig"))))
-    csv_bare = next(row for row in csv_rows if row["Host"] == "bare.example")
-    assert csv_bare["MX"] == "-" and csv_bare["NS"] == "-" and csv_bare["TXT"] == "-"
+    assert len(csv_rows) == 1 and csv_rows[0]["Host"] == "root.example"
+    candidates = {item.get("host"): item for item in
+                  _host_inventory_records(scan)["rows"]}
+    # The admin verified-subdomain file contains only verified live names.
+    sub_rows = {dict(zip(APPROVED, row))["Host"]: dict(zip(APPROVED, row))
+                for row in verified_subdomain_rows(scan)}
+    assert "bare.example" not in sub_rows
+    assert "cname.example" in sub_rows
+    cname = sub_rows["cname.example"]
+    assert cname["CNAME"] == "target.example"
+    assert cname["MX"] == "-" and cname["Name servers"] == "-" and cname["TXT"] == "-"
+    assert cname["A records"] == "-"
 
 
 def test_acceptance_sample_fixes_www_http_and_nxdomain_classification(monkeypatch):
@@ -428,24 +440,25 @@ def test_acceptance_sample_fixes_www_http_and_nxdomain_classification(monkeypatc
         "rejected": 1, "priority": 0, "priority_subset_of_verified": True,
     }
 
+    from reports.approved_export import COLUMNS as APPROVED, verified_subdomain_rows
     csv_rows = list(csv.DictReader(io.StringIO(
         host_scan_csv(scan, job_id="SCAN-ACCEPT-001").decode("utf-8-sig"))))
     csv_by_host = {row["Host"]: row for row in csv_rows}
-    assert len(csv_rows) == 4
-    assert csv_by_host["www.sample.example"]["HTTP"] == "200 OK"
-    assert csv_by_host["dead.sample.example"]["Classification"] == "REJECTED"
-    assert csv_by_host["dead.sample.example"]["Verification"] == "REJECTED"
-    assert sum(1 for row in csv_rows if row["Verification"] == "UNVERIFIED") == 1
-    assert sum(1 for row in csv_rows if row["Verification"] == "REJECTED") == 1
+    assert len(csv_rows) == 1 and "sample.example" in csv_by_host
+    sub_rows = [dict(zip(APPROVED, row)) for row in verified_subdomain_rows(
+        scan, job_id="SCAN-ACCEPT-001")]
+    assert all(row["Host"] != "dead.sample.example" for row in sub_rows)
+    www = next(row for row in sub_rows if row["Host"] == "www.sample.example")
+    assert www["HTTP"] == "200 OK"
 
     xlsx = host_scan_xlsx(scan, job_id="SCAN-ACCEPT-001")
     archive = zipfile.ZipFile(io.BytesIO(xlsx))
     names = re.findall(r'<sheet name="([^"]+)"',
                        archive.read("xl/workbook.xml").decode("utf-8"))
-    assert names[0] == "Hosts" and "Metadata" in names[-1]
+    assert names == ["Host Scan"]
     hosts_xml = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
     assert 'state="frozen"' in hosts_xml and "autoFilter" in hosts_xml
-    assert hosts_xml.count("VERIFIED") >= 1 and hosts_xml.count("REJECTED") >= 1
+    assert "sample.example" in hosts_xml
 
     captured = []
     original = pdf_report._section
