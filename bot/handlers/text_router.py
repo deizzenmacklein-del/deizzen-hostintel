@@ -34,6 +34,17 @@ async def text_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     from bot.menu_v3.router import menu_v3_text_router
     if await menu_v3_text_router(update, context, text):
         return
+    from bot.menu_v3.common import clear_input_state
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    if text.strip().lower() in {"back", "main menu", "menu", "cancel", "home"}:
+        clear_input_state(context)
+        await update.message.reply_text(
+            "🏠 MAIN MENU",
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("🏠 Main Menu", callback_data="v3:menu")]]),
+            parse_mode="HTML",
+        )
+        return
 
     if context.user_data.get("ws_mode"):
         context.user_data.pop("ws_mode", None)

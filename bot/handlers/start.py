@@ -246,7 +246,8 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         from bot.handlers.callbacks import ADMIN_TEXT_PROMPT_KEYS
         for key in (
             "scan_mode", "scan_cats", "discovery_mode", "image_mode",
-            "import_mode",
+            "import_mode", "ws_mode", "v3_flow", "v3_search_reports",
+            "nav_stacks", "nav_panel",
         ) + ADMIN_TEXT_PROMPT_KEYS:
             context.user_data.pop(key, None)
     await ensure_primary_owner_record()
@@ -329,3 +330,18 @@ async def notify_admins_new_registration(context, tg_id, username, full_name):
             )
         except Exception as e:
             logger.warning("notify admins: delivery failed for %s: %s", aid, e)
+
+
+async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Cancel any armed input flow and return to the main menu."""
+    if context is not None and getattr(context, "user_data", None) is not None:
+        from bot.menu_v3.common import clear_input_state
+        clear_input_state(context)
+        context.user_data.pop("v3_nav", None)
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    await update.message.reply_text(
+        "🛑 Cancelled.",
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🏠 Main Menu", callback_data="v3:menu")]]),
+        parse_mode="HTML",
+    )
