@@ -402,16 +402,20 @@ async def test_daily_report_actions_do_not_edit_old_dashboard_and_document_owns_
     # The notifications centre also opens after the report, never by editing an
     # old dashboard message or adding a stray menu before the report.
     notif_message = _Message(message_id=6002)
-    from bot.handlers.notifications import notifications_callback
     from security.auth import create_user, set_user_state
     try:
         await create_user(1001, username="daily_owner")
     except Exception:
         pass
     await set_user_state(1001, "APPROVED", actor_id=1001, reason="test")
-    notif = _Update("notif:MENU", message=notif_message)
-    await notifications_callback(notif, _Context())
-    notif_outputs = notif_message.replies + notif_message.edits
+    from bot.menu_v3.router import dispatch_v3
+    notif_query = _Query("v3:notif:all:1", uid=1001, message=notif_message)
+    await dispatch_v3(notif_query, _Context(), 1001, "v3:notif:all:1")
+    notif_outputs = []
+    if notif_message.edits:
+        notif_outputs.append(notif_message.edits[-1])
+    if notif_message.replies:
+        notif_outputs.append(notif_message.replies[-1])
     assert notif_outputs
     assert "NOTIFICATIONS" in design.unstyle(notif_outputs[-1][0]).upper()
     notif_calls = [b.callback_data for b in _buttons(notif_outputs[-1][1])]
@@ -669,13 +673,69 @@ async def test_preview_buttons_work_without_saving_report_and_reject_other_users
     assert int(row["c"]) == 0
 
 
-def test_previewdaily_is_registered_and_listed_as_owner_command():
+@pytest.mark.asyncio
+async def test_previewdaily_is_registered_and_listed_as_owner_command():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
     main_source = (root / "main.py").read_text(encoding="utf-8")
     assert 'CommandHandler("previewdaily", previewdaily_command)' in main_source
-    help_source = (root / "bot" / "handlers" / "basic_ops.py").read_text(
-        encoding="utf-8",
-    )
-    assert '"/previewdaily (owner)"' in help_source
+    assert 'CommandHandler("help", help_command)' in main_source
+
+    from bot.menu_v3.router import dispatch_v3
+    from bot.menu_v3.user import command_entries
+
+    owner_entries = command_entries(1001, is_admin_flag=True)
+    owner_commands = " ".join(command for _label, command in owner_entries)
+    assert "/previewdaily" in owner_commands
+    assert any(label.startswith("📊") and "Daily report preview" in label
+               for label, _command in owner_entries)
+    assert "/engines" in owner_commands and "/admin" in owner_commands
+
+    ordinary_entries = command_entries(2002, is_admin_flag=False)
+    ordinary_commands = " ".join(command for _label, command in ordinary_entries)
+    assert "/previewdaily" not in ordinary_commands
+    for admin_command in ("/engines", "/benchmark", "/approve", "/backup",
+                          "/lockdown", "/admin"):
+        assert admin_command not in ordinary_commands
+
+    # The Commands button in Help & Contact opens the same list, and /help
+    # opens that screen directly.
+    q_help = _Query("v3:help", uid=1001, message=_Message(chat_id=1001))
+    await dispatch_v3(q_help, _Context(), 1001, "v3:help")
+    help_markup = q_help.message.edits[-1][1] if q_help.message.edits else None
+    assert any(b.callback_data == "v3:help:commands"
+               for b in _buttons(help_markup or q_help.message.replies[-1][1]))
+
+    q_cmd = _Query("v3:help:commands", uid=1001, message=_Message(chat_id=1001))
+    await dispatch_v3(q_cmd, _Context(), 1001, "v3:help:commands")
+    cmd_text = _plain(q_cmd.message.edits[-1][0] if q_cmd.message.edits
+                      else q_cmd.message.replies[-1][0])
+    assert "COMMANDS" in cmd_text.upper()
+    assert "/previewdaily" in cmd_text
+    assert "/engines" in cmd_text and "/backup" in cmd_text
+
+    q_user = _Query("v3:help:commands", uid=2002, message=_Message(chat_id=2002))
+    await dispatch_v3(q_user, _Context(), 2002, "v3:help:commands")
+    user_text = _plain(q_user.message.edits[-1][0] if q_user.message.edits
+                       else q_user.message.replies[-1][0])
+    assert "/previewdaily" not in user_text
+    assert "/engines" not in user_text
+    assert "/scan" in user_text
+
+    # /help itself opens the command list screen, not just the Help menu.
+    from bot.handlers.basic_ops import help_command
+    opened = {}
+    from bot.menu_v3 import router as v3_router
+    original_open = v3_router.open_screen
+
+    async def fake_open(message, context, tg_id, callback):
+        opened["callback"] = callback
+
+    v3_router.open_screen = fake_open
+    try:
+        help_update = _CommandUpdate(uid=1001)
+        await help_command(help_update, _Context())
+    finally:
+        v3_router.open_screen = original_open
+    assert opened.get("callback") == "v3:help:commands"

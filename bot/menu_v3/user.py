@@ -1051,6 +1051,7 @@ async def scan_imported(q, context, tg_id, import_id):
 async def screen_help(q, context, tg_id):
     line = "🆘 HELP & CONTACT\n\n👉 Choose a topic below."
     buttons = [
+        btn("⌨️ Commands", "v3:help:commands"),
         btn("📖 How to Scan", "v3:help:scan"),
         btn("❓ Common Problems", "v3:help:problems"),
         btn("💬 WhatsApp", "v3:help:whatsapp"),
@@ -1059,6 +1060,79 @@ async def screen_help(q, context, tg_id):
         btn("🐞 Report a Problem", "v3:help:report"),
     ]
     await show(q, line, keyboard(buttons))
+
+
+USER_COMMANDS = [
+    ("🏠 Start", "/start"),
+    ("🛰️ Host scanner", "/scan <target>"),
+    ("🚪 Ports and services", "/ports <host> [ports]"),
+    ("🖼️ Image Scanner", "/image · or send a screenshot"),
+    ("🔌 WebSocket test", "/ws <wss://endpoint>"),
+    ("🗂️ Subdomain discovery", "/discover <domain>"),
+    ("📥 Import", "/import"),
+    ("🕘 Scan history", "/history"),
+    ("📄 Reports", "/reports"),
+    ("👤 Account", "/account"),
+    ("🔔 Notifications", "/notifications"),
+    ("🆘 Help and commands", "/help"),
+]
+
+OWNER_COMMANDS = [
+    ("📊 Daily report preview", "/previewdaily (owner)"),
+]
+
+ADMIN_COMMANDS = [
+    ("🛡️ Admin panel", "/admin (admin)"),
+    ("🧠 Investigation engines", "/engines (admin)"),
+    ("⚡ HTTP benchmark", "/benchmark <target> [requests] (admin)"),
+    ("✅ Approve user", "/approve <user_id> (admin)"),
+    ("❌ Reject user", "/reject <user_id> (admin)"),
+    ("⛔ Block user", "/block <user_id> (admin)"),
+    ("⏸️ Suspend user", "/suspend <user_id> (admin)"),
+    ("♻️ Restore user", "/restore <user_id> (admin)"),
+    ("💾 Backup", "/backup (admin)"),
+    ("👑 Appoint admin", "/appoint_admin <user_id> (admin)"),
+    ("🗑️ Remove admin", "/remove_admin <user_id> (admin)"),
+    ("🔒 Lockdown", "/lockdown (admin)"),
+    ("🔓 Unlock", "/unlock (admin)"),
+    ("🛠️ Recover", "/recover (admin)"),
+    ("💳 Payment instructions", "/setpaymentinfo <details> (admin)"),
+]
+
+
+def command_entries(tg_id, is_admin_flag=False):
+    """Commands visible to this account: user, owner and admin only."""
+    entries = list(USER_COMMANDS)
+    try:
+        from security.auth import is_primary_owner
+        owner = is_primary_owner(tg_id)
+    except Exception:
+        owner = False
+    if owner:
+        entries.extend(OWNER_COMMANDS)
+    if is_admin_flag or owner:
+        entries.extend(ADMIN_COMMANDS)
+    return entries
+
+
+async def screen_help_commands(q, context, tg_id):
+    admin = False
+    try:
+        from security.auth import is_admin
+        admin = await is_admin(tg_id)
+    except Exception:
+        admin = False
+    entries = command_entries(tg_id, admin)
+    lines = [
+        "⌨️ COMMANDS",
+        "",
+        "👉 Use these commands in the chat.",
+        "ℹ️ Every tool is also a button in the menu.",
+        "",
+    ]
+    for label, command in entries:
+        lines.append("%s — %s" % (label, command))
+    await show(q, "\n".join(lines), keyboard([], back="v3:help"))
 
 
 async def screen_help_scan(q, context, tg_id):
@@ -1145,14 +1219,25 @@ async def screen_help_contact(q, context, tg_id, channel):
     contact = await resolve_admin_contact()
     username = configured_contact_username() or contact.get("username")
     if channel == "whatsapp":
-        number = str(getattr(Config, "CONTACT_WHATSAPP", "") or "").strip().lstrip("+")
+        raw_number = str(getattr(Config, "CONTACT_WHATSAPP", "") or "").strip()
+        digits = "".join(ch for ch in raw_number if ch.isdigit())
+        international = digits
+        if digits.startswith("0") and len(digits) >= 10:
+            international = "254" + digits[1:]
+        wa_username = str(getattr(Config, "CONTACT_WHATSAPP_USERNAME", "") or "").strip()
         lines = ["💬 WHATSAPP", ""]
         from telegram import InlineKeyboardButton
         buttons = []
-        if number:
-            lines.append("📱 WhatsApp: +%s" % number)
+        if international:
+            lines.append("📱 WhatsApp: +%s" % international)
+            if wa_username:
+                lines.append("👤 Handle: %s" % wa_username)
             buttons.append(InlineKeyboardButton("💬 Open WhatsApp",
-                                                url="https://wa.me/%s" % number))
+                                                url="https://wa.me/%s" % international))
+        elif wa_username:
+            lines.append("👤 Handle: %s" % wa_username)
+            lines.append("❗ No WhatsApp phone number is configured.")
+            lines.append("👉 Use Telegram or send a request instead.")
         else:
             lines += ["❗ No WhatsApp number is configured.",
                       "👉 Use Telegram or send a request instead."]

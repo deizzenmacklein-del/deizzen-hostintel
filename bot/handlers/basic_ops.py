@@ -32,9 +32,10 @@ async def account_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Open the command list screen in menu v3."""
     tg_id = update.effective_user.id
     from bot.menu_v3.router import open_screen
-    await open_screen(update.message, context, tg_id, "v3:help")
+    await open_screen(update.message, context, tg_id, "v3:help:commands")
 
 
 async def engines_command(update: Update, context: ContextTypes.DEFAULT_TYPE):

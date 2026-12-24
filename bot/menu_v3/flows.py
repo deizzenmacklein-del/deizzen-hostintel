@@ -95,11 +95,20 @@ async def submit_request_from_flow(context, tg_id, flow):
         reference=flow.get("reference") or None,
     )
     request_id = (row or {}).get("request_id")
-    await alert_admins(
+    username = ""
+    try:
+        from security.auth import get_user
+        user_row = await get_user(tg_id) or {}
+        username = str(user_row.get("username") or "").strip().lstrip("@")
+    except Exception:
+        username = ""
+    who = ("@%s" % username) if username else str(tg_id)
+    alerts = await alert_admins(
         "request_received", "New request %s" % request_id,
         "%s · %s" % (flow.get("category"), str(flow.get("subject"))[:80]),
-        "🎫 NEW REQUEST\n🆔 %s\n🛠️ %s\n📝 %s\n🆔 User: %s\n\n👉 Open Admin Panel → Messages → Request Inbox." % (
-            request_id, flow.get("category"), flow.get("subject"), tg_id),
+        "🎫 NEW REQUEST\n🆔 %s\n🛠️ %s\n📝 %s\n📄 %s\n👤 %s\n🆔 User: %s\n\n👉 Open Admin Panel → Messages → Request Inbox." % (
+            request_id, flow.get("category"), flow.get("subject"),
+            str(flow.get("description") or "")[:500], who, tg_id),
         dedupe_key="v3_admin_request:%s" % request_id,
         ref_type="request", ref_id=request_id,
     )
@@ -111,6 +120,8 @@ async def submit_request_from_flow(context, tg_id, flow):
         dedupe_key="v3_request_submitted:%s" % request_id,
         ref_type="request", ref_id=request_id, category=u.centre.USER_REQUESTS,
     )
+    if isinstance(row, dict):
+        row["_admin_alerts"] = alerts
     return row
 
 

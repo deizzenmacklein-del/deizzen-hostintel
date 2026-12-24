@@ -112,16 +112,17 @@ def test_all_navigation_labels_are_standard_and_emoji_prefixed():
     from bot.keyboards.admin_kb import admin_full_menu, back_to_admin_menu
     from bot.keyboards.image_kb import image_menu_kb, image_upload_kb, image_cancelled_kb
     from bot.keyboards.scan_nav_kb import scan_result_menu, section_nav
-    from bot.handlers.import_ops import import_menu_kb, import_module_kb
+    from bot.menu_v3.user import import_menu_kb
+    from bot.menu_v3.common import has_emoji
     from bot.handlers import discover_ops
 
+    # Legacy scan, image and discovery keyboards keep their standard labels.
     markups = [
         back_to_user_menu(), scan_mode_kb(), scan_input_kb(),
-        custom_scan_categories_kb(), full_user_menu(),
+        custom_scan_categories_kb(),
         admin_full_menu(), back_to_admin_menu(),
         image_menu_kb(), image_upload_kb(), image_cancelled_kb(),
         scan_result_menu("SCAN-nav", "HOST_SCAN"), section_nav("SCAN-nav", "dns"),
-        import_menu_kb(), import_module_kb("hosts"),
         discover_ops._dashboard_menu({"job_id": "SCAN-nav"}),
         discover_ops._category_menu({"job_id": "SCAN-nav"}, "verified", 1),
         discover_ops._detail_menu({"job_id": "SCAN-nav"}, 1, "verified", 1),
@@ -134,6 +135,15 @@ def test_all_navigation_labels_are_standard_and_emoji_prefixed():
             if label.startswith(("↩️ Back", "🏠 Back")):
                 assert label in NAV_LABELS, label
                 assert not label[0].isalnum(), label
+
+    # Rebuilt menu v3 screens use Back | Menu, two buttons per row and emoji.
+    for markup in (full_user_menu(), import_menu_kb()):
+        rows = markup.inline_keyboard
+        assert rows[-1][0].text == "⬅️ Back"
+        assert rows[-1][1].text == "🏠 Menu"
+        assert all(1 <= len(row) <= 2 for row in rows)
+        for label in _labels(markup):
+            assert has_emoji(label), label
 
 
 @pytest.mark.asyncio

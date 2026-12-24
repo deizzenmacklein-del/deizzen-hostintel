@@ -1,4 +1,6 @@
 """The Send Request workflow and the administrator contact link."""
+from types import SimpleNamespace
+
 from bot.handlers import requests
 from database.db import get_db, now_iso
 
@@ -37,10 +39,11 @@ class FakeBot:
         self.sent = []
         self.fail = fail
 
-    async def send_message(self, chat_id, text):
+    async def send_message(self, chat_id, text, **kwargs):
         if self.fail:
             raise RuntimeError("delivery failed")
         self.sent.append((chat_id, text))
+        return SimpleNamespace(message_id=9000 + len(self.sent))
 
 
 class FakeMessage:
@@ -124,32 +127,132 @@ async def test_contact_without_username_has_no_link(monkeypatch):
     assert requests.contact_link(contact["username"]) is None
 
 
+class _NewMessage:
+    def __init__(self):
+        self.edits = []
+        self.replies = []
+
+    async def edit_message_text(self, text, **kwargs):
+        self.edits.append((text, kwargs))
+        return self
+
+    async def edit_text(self, text, **kwargs):
+        self.edits.append((text, kwargs))
+        return self
+
+    async def reply_text(self, text, **kwargs):
+        self.replies.append((text, kwargs))
+        return self
+
+    async def edit_message_reply_markup(self, reply_markup=None):
+        return True
+
+
+class _NewQuery:
+    def __init__(self, data="v3:req:send", uid=5005):
+        self.data = data
+        self.from_user = FakeUser(uid)
+        self.message = _NewMessage()
+
+    async def answer(self, *args, **kwargs):
+        return True
+
+    async def edit_message_text(self, text, **kwargs):
+        self.message.edits.append((text, kwargs))
+        return self.message
+
+
+class _NewContext:
+    def __init__(self, bot=None):
+        self.user_data = {}
+        self.bot = bot or FakeBot()
+
+
+async def _request_flow(uid=5005):
+    return {
+        "kind": "req", "step": "preview", "category": "GENERAL",
+        "subject": "Add a scan target",
+        "description": "Please add a new scan target for me.",
+        "reference": None,
+    }
+
+
 async def test_request_reaches_the_administrator_and_the_user_is_told():
+    from bot.menu_v3.router import dispatch_v3
+    from bot.ui.formatting import plain
+    from notifications.notification_queue import process_outbox
+
     await _clean()
     await _user(1001, "owner_name")
-    update = FakeUpdate("Please add a new scan target for me.")
-    context = FakeContext()
-    state = await requests.receive_request(update, context)
-    assert state == requests.ConversationHandler.END
-    assert len(context.bot.sent) == 1
-    chat_id, body = context.bot.sent[0]
-    assert chat_id == 1001
+    await _user(5005, "asker")
+    context = _NewContext()
+    context.user_data["v3_flow"] = await _request_flow()
+    q = _NewQuery("v3:req:send", 5005)
+    await dispatch_v3(q, context, 5005, "v3:req:send")
+    screen = plain(q.message.edits[-1][0])
+    assert "✅" in screen and "Request sent" in screen
+    assert "team was notified" in screen
+
+    db = await get_db()
+    row = await db.fetchone(
+        "SELECT * FROM user_requests WHERE user_telegram_id=5005")
+    assert row and row["description"] == "Please add a new scan target for me."
+    admin_notif = await db.fetchone(
+        "SELECT * FROM notifications WHERE owner_telegram_id=1001 "
+        "AND event='request_received'")
+    assert admin_notif and row["request_id"] in (admin_notif["subject"] or "")
+    outbox = await db.fetchall(
+        "SELECT * FROM notification_outbox WHERE owner_telegram_id=1001 "
+        "AND event_type='MENU_ALERT'")
+    assert len(outbox) == 1 and outbox[0]["status"] == "PENDING"
+
+    await process_outbox(context.bot)
+    admin_messages = [item for item in context.bot.sent if item[0] == 1001]
+    assert len(admin_messages) == 1
+    _chat_id, body = admin_messages[0]
     assert "5005" in body
     assert "@asker" in body
     assert "Please add a new scan target for me." in body
-    assert "✅" in update.message.replies[0]
-    assert "has your message" in update.message.replies[0]
+    delivered = await db.fetchone(
+        "SELECT * FROM notification_outbox WHERE notification_id=?",
+        (outbox[0]["notification_id"],))
+    assert delivered["status"] == "DELIVERED"
 
 
-async def test_failed_delivery_is_reported_honestly():
+async def test_failed_delivery_is_reported_honestly(monkeypatch):
+    from bot.menu_v3.router import dispatch_v3
+    from bot.ui.formatting import plain
+    from notifications import notification_queue
+
     await _clean()
     await _user(1001, "owner_name")
-    update = FakeUpdate("Anything")
-    context = FakeContext(fail=True)
-    await requests.receive_request(update, context)
+    await _user(5005, "asker")
+
+    async def failing_enqueue(*args, **kwargs):
+        raise RuntimeError("delivery failed")
+
+    monkeypatch.setattr(notification_queue, "enqueue_notification", failing_enqueue)
+    context = _NewContext(FakeBot(fail=True))
+    context.user_data["v3_flow"] = await _request_flow()
+    q = _NewQuery("v3:req:send", 5005)
+    await dispatch_v3(q, context, 5005, "v3:req:send")
+    screen = plain(q.message.edits[-1][0])
+    assert "⚠️" in screen
+    assert "did not go through" in screen or "did not reach" in screen
+    assert "saved" in screen.lower()
     assert context.bot.sent == []
-    assert "⚠️" in update.message.replies[0]
-    assert "did not reach" in update.message.replies[0]
+
+    db = await get_db()
+    row = await db.fetchone(
+        "SELECT * FROM user_requests WHERE user_telegram_id=5005")
+    assert row is not None
+    outbox = await db.fetchall(
+        "SELECT * FROM notification_outbox WHERE event_type='MENU_ALERT'")
+    assert outbox == []
+    notified = await db.fetchall(
+        "SELECT * FROM notifications WHERE owner_telegram_id=1001 "
+        "AND event='request_received'")
+    assert notified, "the admin inbox still stores the failed alert"
 
 
 async def test_user_panel_shows_the_admin_contact_link():

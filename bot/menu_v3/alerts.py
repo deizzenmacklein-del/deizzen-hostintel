@@ -57,8 +57,15 @@ async def admin_ids():
 
 async def alert_admins(event, subject, detail, text, dedupe_key=None,
                        ref_type=None, ref_id=None):
-    """Store the event for every active administrator and queue an alert."""
-    for admin_id in await admin_ids():
+    """Store the event for every active administrator and queue an alert.
+
+    Returns counts of stored centre rows and queued Telegram alerts so the
+    caller can report a failed alert honestly.
+    """
+    result = {"stored": 0, "queued": 0, "admins": 0}
+    ids = await admin_ids()
+    result["admins"] = len(ids)
+    for admin_id in ids:
         try:
             await centre.add(
                 admin_id, centre.USER_REQUESTS if ref_type == "request" else centre.SYSTEM,
@@ -66,14 +73,18 @@ async def alert_admins(event, subject, detail, text, dedupe_key=None,
                 dedupe_key=(("%s:%s" % (dedupe_key, admin_id)) if dedupe_key else None),
                 ref_type=ref_type, ref_id=ref_id,
             )
+            result["stored"] += 1
         except Exception:
-            pass
+            logger.debug("admin alert store failed for %s", admin_id, exc_info=True)
         try:
             from notifications.notification_queue import enqueue_notification
-            await enqueue_notification(
+            queued = await enqueue_notification(
                 admin_id, "MENU_ALERT",
                 {"text": text, "target": str(admin_id)},
                 notification_id=(("%s:%s" % (dedupe_key, admin_id)) if dedupe_key else None),
             )
+            if queued:
+                result["queued"] += 1
         except Exception:
-            pass
+            logger.debug("admin alert queue failed for %s", admin_id, exc_info=True)
+    return result

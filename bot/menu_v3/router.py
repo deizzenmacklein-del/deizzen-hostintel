@@ -29,13 +29,18 @@ def _record(context, data):
         del stack[:-30]
 
 
-def _pop_target(context, data):
+def _pop_target(context, data="v3:back"):
+    """Go one screen back in the menu v3 history."""
     stack = _stack(context)
-    default = "v3:admin" if data.startswith("v3:admin") else "v3:menu"
+    default = "v3:admin" if str(data or "").startswith("v3:admin") else "v3:menu"
     if stack is None or not stack:
         return default
     if stack and stack[-1] == data:
         stack.pop()
+    elif stack:
+        popped = stack.pop()
+        if not stack:
+            return "v3:admin" if str(popped).startswith("v3:admin") else default
     if stack:
         return stack[-1]
     return default
@@ -47,8 +52,7 @@ async def menu_v3_router(update, context, chat_id=None):
     data = str(q.data or "")
     tg_id = q.from_user.id
     if data == "v3:back":
-        target = _pop_target(context, data)
-        _record(context, target)
+        target = _pop_target(context)
         await dispatch_v3(q, context, tg_id, target)
         return
     _record(context, data)
@@ -63,7 +67,11 @@ async def dispatch_v3(q, context, tg_id, data):
             await u.screen_user_menu(q, context, tg_id)
             return
         if action == "back":
-            await u.screen_user_menu(q, context, tg_id)
+            target = _pop_target(context)
+            if target != data:
+                await dispatch_v3(q, context, tg_id, target)
+            else:
+                await u.screen_user_menu(q, context, tg_id)
             return
 
         # --- User screens ---
@@ -172,6 +180,8 @@ async def dispatch_v3(q, context, tg_id, data):
             sub = parts[2] if len(parts) > 2 else ""
             if sub == "":
                 await u.screen_help(q, context, tg_id)
+            elif sub == "commands":
+                await u.screen_help_commands(q, context, tg_id)
             elif sub == "scan":
                 await u.screen_help_scan(q, context, tg_id)
             elif sub == "problems":
@@ -291,7 +301,18 @@ async def handle_request_callback(q, context, tg_id, data):
                 return
             (getattr(context, "user_data", None) or {}).pop("v3_flow", None)
             lines = u._request_card(row)
-            lines += ["", "✅ Request sent. The team will reply in this chat."]
+            lines += ["", "✅ Request sent and saved."]
+            alerts = row.get("_admin_alerts") or {}
+            queued = int(alerts.get("queued") or 0)
+            stored = int(alerts.get("stored") or 0)
+            if queued > 0:
+                lines.append("📣 The team was notified. You will get a reply in this chat.")
+            elif stored > 0:
+                lines.append("⚠️ The team alert did not go through live.")
+                lines.append("👉 The request is saved in the request inbox. Open it below to check the status.")
+            else:
+                lines.append("⚠️ The team alert did not reach an administrator.")
+                lines.append("👉 The request is saved. Open it below or use Help & Contact.")
             await show(q, "\n".join(lines), keyboard([
                 btn("📄 Open Request", "v3:req:view:%s" % row.get("request_id")),
                 btn("🎫 My Requests", "v3:req:open:1"),
@@ -510,8 +531,10 @@ LEGACY_NOTIF_CATEGORY = {
 def legacy_target(data):
     """Map an old callback to the matching new screen callback, or None."""
     data = str(data or "")
-    if data in ("user:usermenu", "admin:full"):
+    if data == "user:usermenu":
         return "v3:menu"
+    if data in ("admin:full", "admin:menu"):
+        return "v3:admin"
     if data == "user:account":
         return "v3:acct"
     if data == "user:help":
@@ -581,8 +604,6 @@ def legacy_target(data):
                 mode = "unread"
             return "v3:notif:%s:%s" % (mode, page)
         return "v3:notif:%s:1" % LEGACY_NOTIF_CATEGORY.get(head, "all")
-    if data == "admin:menu":
-        return "v3:admin"
     return None
 
 

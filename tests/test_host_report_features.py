@@ -19,12 +19,19 @@ def _callbacks(markup):
 
 
 def test_notifications_live_in_the_full_menu_only():
-    for main, full in (
-        (user_main_menu(), full_user_menu()),
-        (admin_main_menu(), admin_full_menu()),
-    ):
-        assert "notif:ALL" not in _callbacks(main)
-        assert "notif:ALL" in _callbacks(full)
+    # The Main Dashboard tools never show notifications.  The full user menu
+    # has the new Notifications button, and the internal admin tools menu keeps
+    # its notification entry (mapped to the new screen).
+    for main in (user_main_menu(), admin_main_menu()):
+        calls = _callbacks(main)
+        assert not any("notif:" in str(call) for call in calls)
+
+    user_full = _callbacks(full_user_menu())
+    assert "v3:notif:all:1" in user_full
+    assert "notif:ALL" not in user_full
+
+    admin_full = _callbacks(admin_full_menu())
+    assert "notif:ALL" in admin_full or "v3:notif:all:1" in admin_full
 
 
 def test_automatic_scan_includes_ports_and_subdomains():

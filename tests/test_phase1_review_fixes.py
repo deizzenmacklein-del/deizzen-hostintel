@@ -208,32 +208,53 @@ async def test_emoji_add_rejects_duplicate_key():
 
 @pytest.mark.asyncio
 async def test_import_preview_does_not_store_until_confirmed():
-    from bot.handlers import import_ops
-    from bot.handlers.callbacks import callback_router
+    from bot.menu_v3 import flows
+    from bot.menu_v3.router import dispatch_v3
 
     db = await get_db()
     await _make_user(9305, "import_user", "APPROVED")
     ctx = _Context()
     update = _Update(uid=9305)
-    await import_ops._finish_import(
-        update, ctx, 9305, "hosts", "hosts.txt", b"example.com\nbad host\n",
+    await flows.preview_import_text(
+        update, ctx, 9305, "hosts.txt", b"example.com\nbad host\n",
     )
-    markup = update.message.replies[-1][1]
-    assert "import:confirm" in _calls(markup)
-    assert "total submitted" in plain(update.message.replies[-1][0]).lower()
+    preview_text, markup = update.message.replies[-1]
+    assert "v3:import:confirm" in _calls(markup)
+    assert "v3:import:cancel" in _calls(markup)
+    shown = plain(preview_text).lower()
+    assert "1 valid" in shown and "1 invalid" in shown
     row = await db.fetchone(
         "SELECT COUNT(*) c FROM import_records WHERE user_telegram_id=?", (9305,),
     )
     assert int(row["c"]) == 0
-    assert ctx.user_data.get("import_pending")
+    assert "v3_import_pending" in ctx.user_data
 
-    confirm = _Update("import:confirm", 9305)
-    await callback_router(confirm, ctx)
+    # Cancelling the preview stores nothing either.
+    cancel = _Update("v3:import:cancel", 9305)
+    await dispatch_v3(cancel.callback_query, ctx, 9305, "v3:import:cancel")
+    row = await db.fetchone(
+        "SELECT COUNT(*) c FROM import_records WHERE user_telegram_id=?", (9305,),
+    )
+    assert int(row["c"]) == 0
+    assert "v3_import_pending" not in ctx.user_data
+
+    # Confirming a fresh preview stores the import and all its items.
+    again = _Update(uid=9305)
+    await flows.preview_import_text(
+        again, ctx, 9305, "hosts.txt", b"example.com\nbad host\n",
+    )
+    confirm = _Update("v3:import:confirm", 9305)
+    await dispatch_v3(confirm.callback_query, ctx, 9305, "v3:import:confirm")
+    row = await db.fetchone(
+        "SELECT COUNT(*) c FROM import_records WHERE user_telegram_id=?", (9305,),
+    )
+    assert int(row["c"]) == 1
     row = await db.fetchone(
         "SELECT COUNT(*) c FROM import_items WHERE import_id IN "
         "(SELECT import_id FROM import_records WHERE user_telegram_id=?)", (9305,),
     )
     assert int(row["c"]) == 2
+    assert "IMPORT COMPLETE" in _text(confirm.callback_query).upper()
 
 
 @pytest.mark.asyncio
