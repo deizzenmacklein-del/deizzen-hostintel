@@ -530,6 +530,9 @@ async def screen_images(q, context, tg_id, page):
 
 async def screen_search(q, context, tg_id, token="", page=1):
     if not token:
+        user_data = getattr(context, "user_data", None)
+        if user_data is not None:
+            user_data["v3_flow"] = {"kind": "search"}
         lines = [
             "🔎 SEARCH REPORTS",
             "",

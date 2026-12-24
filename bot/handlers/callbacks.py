@@ -501,9 +501,6 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             pass
         if data != "user:discovery" and not str(data or "").startswith("dscan:"):
             state.pop("discovery_mode", None)
-        # A scan mode is only armed while the scan flow is active.  Leaving
-        # Host Scanner must not turn the next unrelated chat message into a
-        # scan target.
         if not str(data or "").startswith("scan:"):
             state.pop("scan_mode", None)
             state.pop("scan_cats", None)
@@ -513,6 +510,10 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             state.pop("import_mode", None)
         if data != "user:ws":
             state.pop("ws_mode", None)
+        # Leaving any legacy tool/menu also cancels an armed menu v3 input
+        # flow, so the next typed message is never consumed by a stale prompt.
+        state.pop("v3_flow", None)
+        state.pop("v3_search_reports", None)
     logger.info(
         "callback: data=%s tg_id=%s chat=%s",
         data, tg_id, getattr(getattr(q, "message", None), "chat_id", None),

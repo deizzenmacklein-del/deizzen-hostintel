@@ -226,3 +226,26 @@ def short_stamp(value):
 def datetime_now():
     from datetime import datetime, timezone
     return datetime.now(timezone.utc).isoformat()
+
+
+# --- Shared input-state cleanup --------------------------------------------
+
+_INPUT_STATE_KEYS = (
+    "scan_mode", "scan_cats", "discovery_mode", "image_mode", "import_mode",
+    "ws_mode", "v3_flow", "v3_search_reports",
+)
+_ADMIN_PROMPT_KEYS = (
+    "admin_ua_mode", "admin_src_mode", "admin_emoji_mode", "admin_sys_mode",
+    "admin_rep_mode", "admin_msg_mode", "admin_inv_edit",
+)
+
+
+def clear_input_state(context):
+    """Clear every armed input flow so a menu/tool switch never reuses it."""
+    user_data = getattr(context, "user_data", None)
+    if not isinstance(user_data, dict):
+        return
+    for key in _INPUT_STATE_KEYS:
+        user_data.pop(key, None)
+    for key in _ADMIN_PROMPT_KEYS:
+        user_data.pop(key, None)

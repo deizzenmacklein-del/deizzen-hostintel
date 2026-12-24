@@ -1,7 +1,7 @@
 """Callback and input router for the rebuilt menu system (menu v3)."""
 import logging
 
-from bot.menu_v3.common import answer, error_page, show, btn, keyboard
+from bot.menu_v3.common import answer, error_page, show, btn, keyboard, clear_input_state
 from bot.menu_v3 import user as u
 from bot.menu_v3 import admin as a
 from bot.menu_v3 import flows
@@ -32,7 +32,11 @@ def _record(context, data):
 def _pop_target(context, data="v3:back"):
     """Go one screen back in the menu v3 history."""
     stack = _stack(context)
-    default = "v3:admin" if str(data or "").startswith("v3:admin") else "v3:menu"
+    default = "v3:menu"
+    if isinstance(stack, list) and stack and str(stack[-1]).startswith("v3:admin"):
+        default = "v3:admin"
+    elif str(data or "").startswith("v3:admin"):
+        default = "v3:admin"
     if stack is None or not stack:
         return default
     if stack and stack[-1] == data:
@@ -40,10 +44,25 @@ def _pop_target(context, data="v3:back"):
     elif stack:
         popped = stack.pop()
         if not stack:
-            return "v3:admin" if str(popped).startswith("v3:admin") else default
+            return "v3:admin" if str(popped).startswith("v3:admin") else "v3:menu"
     if stack:
         return stack[-1]
     return default
+
+
+_FLOW_ACTIONS = {
+    "v3:req:send", "v3:req:edit", "v3:req:cancel", "v3:import:confirm",
+    "v3:import:cancel",
+}
+
+
+def _keeps_flow(data):
+    data = str(data or "")
+    if data in _FLOW_ACTIONS:
+        return True
+    if data.startswith("v3:req:skipref"):
+        return True
+    return False
 
 
 async def menu_v3_router(update, context, chat_id=None):
@@ -51,6 +70,8 @@ async def menu_v3_router(update, context, chat_id=None):
     await answer(q)
     data = str(q.data or "")
     tg_id = q.from_user.id
+    if not _keeps_flow(data):
+        clear_input_state(context)
     if data == "v3:back":
         target = _pop_target(context)
         await dispatch_v3(q, context, tg_id, target)
@@ -666,7 +687,19 @@ async def _is_admin(tg_id):
 
 async def menu_v3_text_router(update, context, text):
     """Handle menu v3 text flows.  True when the message was consumed."""
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
     user_data = getattr(context, "user_data", None) or {}
+    stripped = str(text or "").strip()
+    if stripped.lower() in {"back", "⬅️ back", "main menu", "🏠 main menu",
+                            "menu", "cancel", "/cancel", "/start", "home"}:
+        clear_input_state(context)
+        await update.message.reply_text(
+            "🏠 MAIN MENU",
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("🏠 Main Menu", callback_data="v3:menu")]]),
+            parse_mode="HTML",
+        )
+        return True
     flow = user_data.get("v3_flow")
     if isinstance(flow, dict):
         kind = flow.get("kind")

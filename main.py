@@ -91,7 +91,7 @@ def main():
     )
 
     # imports handlers
-    from bot.handlers.start import start_command
+    from bot.handlers.start import start_command, cancel_command
     from bot.handlers.callbacks import callback_router
     from bot.handlers.notifications import notifications_command
     from bot.handlers.daily_ops import previewdaily_command
@@ -118,6 +118,7 @@ def main():
     )
 
     app.add_handler(CommandHandler("start", start_command))
+    app.add_handler(CommandHandler("cancel", cancel_command))
     app.add_handler(CommandHandler("scan", scan_command))
     app.add_handler(CommandHandler("ports", ports_command))
     app.add_handler(CommandHandler("fetch", fetch_command))
