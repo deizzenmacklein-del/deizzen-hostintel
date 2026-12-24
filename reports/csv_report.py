@@ -607,6 +607,15 @@ def host_scan_csv(scan, job_id=None, owner=None, scan_type="HOST_SCAN",
             sections, owner=owner, report_type=report_type,
             generated_at=generated,
         )
+    from reports.host_table import HOST_TABLE_COLUMNS, build_host_table
+    columns, rows = build_host_table(
+        scan, job_id=job_id, scan_type="HOST_SCAN", generated_at=generated,
+    )
+    if rows:
+        return branded_csv(
+            [("Hosts", columns, rows)], owner=owner, report_type=report_type,
+            generated_at=generated,
+        )
     model = host_report_model(
         scan, job_id=job_id, owner=owner, scan_type="Host Scanner",
         generated_at=generated,

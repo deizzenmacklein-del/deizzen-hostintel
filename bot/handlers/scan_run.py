@@ -306,6 +306,7 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
             number, is_new, reason = await update_from_scan(
                 scan, source="host_scan", submitted_by=tg_id,
                 submitted_username=getattr(update.effective_user, "username", None),
+                job_id=job_id,
             )
             if number is not None:
                 registry_note = (

@@ -6,6 +6,7 @@ keep one row each so every hostname can be selected independently.
 """
 from bot.ui.emoji import get as _emoji_get
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from bot.keyboards import layout
 
 BACK_LABEL = (_emoji_get('navigation.back', '↩️') + " Back")
 BACK_SECTION_LABEL = (_emoji_get('navigation.back_section', '↩️') + " Back to Section")
@@ -67,15 +68,15 @@ def image_menu_kb(has_scan=False):
             _btn((_emoji_get('ui.scanner_settings_57c9a4', '⚙️') + " Scanner Settings"), "image:settings"),
         ))
     rows.extend(_vertical_nav("user:usermenu"))
-    return InlineKeyboardMarkup(rows)
+    return layout.make_keyboard(rows)
 
 
 def image_upload_kb():
-    return InlineKeyboardMarkup(_vertical_nav("user:image"))
+    return layout.make_keyboard(_vertical_nav("user:image"))
 
 
 def image_processing_kb(scan_id):
-    return InlineKeyboardMarkup([[
+    return layout.make_keyboard([[
         _btn(
             (_emoji_get('navigation.cancel', '❌') + " Cancel Image Scan"),
             "image:cancel:%s" % scan_id,
@@ -84,7 +85,7 @@ def image_processing_kb(scan_id):
 
 
 def image_cancelled_kb():
-    return InlineKeyboardMarkup([
+    return layout.make_keyboard([
         [_btn((_emoji_get('ui.upload_another_fb648a', '🖼️') + " Upload Another"), "image:upload")],
     ] + _vertical_nav("user:image"))
 
@@ -110,7 +111,7 @@ def image_result_kb(scan):
             "image:upload",
         )])
     rows.extend(_image_nav())
-    return InlineKeyboardMarkup(rows)
+    return layout.make_keyboard(rows)
 
 
 def image_targets_kb(scan, page=1, per_page=8):
@@ -164,7 +165,7 @@ def image_targets_kb(scan, page=1, per_page=8):
             "image:upload",
         )])
     rows.extend(_image_nav())
-    return InlineKeyboardMarkup(rows)
+    return layout.make_keyboard(rows)
 
 
 def image_target_kb(scan, item):
@@ -192,7 +193,7 @@ def image_target_kb(scan, item):
         "image:targets:%s:1" % scan_id,
     )])
     rows.extend(_image_nav())
-    return InlineKeyboardMarkup(rows)
+    return layout.make_keyboard(rows)
 
 
 def image_roots_kb(scan, selected_roots):
@@ -217,12 +218,12 @@ def image_roots_kb(scan, selected_roots):
         "image:targets:%s:1" % scan_id,
     )])
     rows.extend(_image_nav())
-    return InlineKeyboardMarkup(rows)
+    return layout.make_keyboard(rows)
 
 
 def image_reports_kb(scan_id):
     # One Download entry opens the format menu; no duplicate direct formats.
-    return InlineKeyboardMarkup([
+    return layout.make_keyboard([
         _pair(
             _btn(
                 (_emoji_get('reports.generate', '📄') + " View Image Report"),
@@ -261,7 +262,7 @@ def image_results_kb(scan):
         ),
     ))
     rows.extend(_image_nav())
-    return InlineKeyboardMarkup(rows)
+    return layout.make_keyboard(rows)
 
 
 def image_history_kb(rows, page, pages):
@@ -299,11 +300,11 @@ def image_history_kb(rows, page, pages):
         )])
     buttons.append([_btn("↩️ Back to Scan Results", "image:results")])
     buttons.extend(_image_nav())
-    return InlineKeyboardMarkup(buttons)
+    return layout.make_keyboard(buttons)
 
 
 def image_settings_kb(settings):
-    return InlineKeyboardMarkup([
+    return layout.make_keyboard([
         [_btn(
             ("🌐 Address-bar pass: %s") % ("ON" if settings.get("top_region") else "OFF"),
             "image:setting:topregion",

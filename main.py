@@ -126,6 +126,7 @@ def main():
     app.add_handler(CommandHandler("image", image_command))
     app.add_handler(CommandHandler("import", import_command))
     app.add_handler(CommandHandler("history", history_command))
+    app.add_handler(CommandHandler("reports", history_command))
     app.add_handler(CommandHandler("notifications", notifications_command))
     app.add_handler(CommandHandler("previewdaily", previewdaily_command))
     app.add_handler(CommandHandler("account", account_command))

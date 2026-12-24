@@ -249,7 +249,7 @@ def candidate_category(candidate):
         return INCONCLUSIVE
     if status == "LIVE":
         return PRIORITY if is_priority(candidate) else VERIFIED
-    if status == "UNRESOLVED":
+    if status in ("UNRESOLVED", "REJECTED"):
         # Only a confirmed NXDOMAIN is a rejection.  Timeouts, SERVFAIL,
         # resolver errors and unfinished checks stay unverified/inconclusive.
         return REJECTED if candidate_is_confirmed_nxdomain(candidate) else INCONCLUSIVE

@@ -15,6 +15,7 @@ from bot.keyboards.user_kb import (
 from bot.ui import design, screens
 from bot.ui.formatting import esc, render, render_pages
 from bot.keyboards.scan_nav_kb import scan_result_menu, section_nav
+from bot.keyboards import layout
 from bot.services.cancel_service import (
     ACTION_CANCEL_DISCOVERY,
     ACTION_CANCEL_HOST,
@@ -170,6 +171,16 @@ def _apply_navigation(data, state):
     return data
 
 
+def _two_per_row(markup):
+    """Normalise any handler-built keyboard to two buttons per row."""
+    if markup is None:
+        return None
+    rows = getattr(markup, "inline_keyboard", None)
+    if rows is None:
+        return markup
+    return layout.make_keyboard(rows)
+
+
 async def replace_screen(q, text, markup=None):
     """Replace the message that owns the current screen.
 
@@ -178,6 +189,7 @@ async def replace_screen(q, text, markup=None):
     This keeps old menus from moving the user backwards through the chat and
     keeps completed reports visible.
     """
+    markup = _two_per_row(markup)
     if screens.is_stale(q) or screens.keeps_report(q):
         await clear_keyboard(q)
         message = await say(q, text, markup)
@@ -229,6 +241,7 @@ async def replace_report(q, text, markup=None):
 
 async def say(q, text, markup=None):
     """Send a new message so earlier results stay in the chat."""
+    markup = _two_per_row(markup)
     try:
         message = await q.message.reply_text(
             text, reply_markup=markup, parse_mode="HTML", disable_web_page_preview=True,
@@ -331,7 +344,7 @@ async def show_full_menu(q, context, tg_id, admin_only=False):
         return
     lines = [
         design.category(design.GLYPH["menu"], "Menu"), "",
-        design.note("My Reports, Scan History, My Account, Notifications, Import, Help & Contact, Send Request and My Invoices."),
+        design.note("My Account, Notifications, Import, Help & Contact, Send Request and My Invoices. My Reports is inside My Account."),
     ]
     await replace_screen(q, render("\n".join(lines)), markup=full_user_menu())
 
@@ -889,8 +902,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             page_number = max(1, int(page))
         except (TypeError, ValueError):
             page_number = 1
-        await show_user_history(q, tg_id, page_number)
-    elif data == "user:history:export":
+        await show_user_reports(q, tg_id, page_number)
+    elif data in ("user:history:export", "user:reports:export"):
         from reports.xlsx_report import history_xlsx
         from bot.user_identity import get_user_identity
         rows = await _history_export_rows(tg_id)
@@ -905,13 +918,19 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             design.note("Compare Scans is not available in the Phase 1 user interface."),
         ]
         await replace_screen(q, render("\n".join(lines)), markup=back_to_user_menu())
-    elif data == "user:reports" or data.startswith("user:reports:page:"):
-        page = data.rsplit(":", 1)[-1] if data.startswith("user:reports:page:") else "1"
-        try:
-            page_number = max(1, int(page))
-        except (TypeError, ValueError):
-            page_number = 1
-        await show_user_reports(q, tg_id, page_number)
+    elif data == "user:reports" or data.startswith("user:reports:"):
+        if data == "user:reports:search":
+            if context is not None and getattr(context, "user_data", None) is not None:
+                context.user_data["reports_search_mode"] = True
+            await page_message(
+                q, "Search My Reports",
+                [design.note("Send the host, target, report reference or status to search.")],
+                markup=back_to_user_menu(),
+            )
+        else:
+            from bot.handlers.user_reports import parse_report_tail, show_user_reports_merged
+            filters = parse_report_tail(data.split("user:reports", 1)[-1].strip(":"))
+            await show_user_reports_merged(q, tg_id, **filters)
     elif data == "user:image":
         from bot.handlers.image_ops import show_image_menu
         await show_image_menu(q, context, tg_id)
@@ -1427,39 +1446,6 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await admin_settings(q)
     elif data == "admin:providers":
         await admin_providers(q)
-    elif data == "notif:MENU":
-        from notifications.centre import list_for, unread_counts, total_unread
-        unread = await unread_counts(tg_id)
-        all_notifs = await list_for(tg_id)
-        grouped = {cat: [] for cat in ("REGISTERED_HOSTS", "USER_REQUESTS", "DISCOVERY_UPDATES", "SYSTEM")}
-        for n in all_notifs:
-            cat = n["category"]
-            if cat in grouped:
-                grouped[cat].append(n)
-        lines = []
-        cat_order = ("REGISTERED_HOSTS", "USER_REQUESTS", "DISCOVERY_UPDATES", "SYSTEM")
-        for cat in cat_order:
-            title_glyph, title_name = CATEGORIES[cat]
-            cat_notifs = grouped.get(cat, [])
-            if not cat_notifs:
-                lines.append(design.note(f"{title_glyph} {title_name} — no events"))
-                continue
-            lines.append(design.category(title_glyph, title_name))
-            for n in cat_notifs[:8]:
-                event = n.get("event", "")
-                subject = n.get("subject", "")
-                detail = n.get("detail", "")
-                created = str(n.get("created_at", ""))[:12]
-                lines.append(design.bullet(f"{_emoji_get('ui.glyph_card_index_dividers_e82c39', '🗂️')} {subject} — {created}"))
-                if detail:
-                    lines[-1] += f": {detail}"
-            if len(cat_notifs) > 8:
-                lines.append(design.note(f"…and {len(cat_notifs) - 8} more"))
-            lines.append("")
-        total_unread = await total_unread(tg_id)
-        lines.append(design.category((_emoji_get('ui.glyph_gear_0de6be', '⚙️')), f"Total unread: {total_unread}"))
-        lines.append(design.note("Select a category for details."))
-        await say(q, render("\n".join(lines)), markup=back_to_user_menu())
     else:
         await page_message(
             q, "Unknown Action",
@@ -1638,7 +1624,7 @@ async def _history_export_rows(tg_id):
     return rows
 
 
-async def show_user_history(q, tg_id, page=1, per_page=8):
+async def _legacy_show_user_history(q, tg_id, page=1, per_page=8):
     from database.db import get_db
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
     db = await get_db()
@@ -1735,7 +1721,17 @@ async def show_user_history(q, tg_id, page=1, per_page=8):
     await replace_screen(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(rows_kb))
 
 
-async def show_user_reports(q, tg_id, page=1, per_page=8):
+async def show_user_history(q, tg_id, page=1, per_page=8):
+    """Old Scan History route opens the one merged My Reports screen."""
+    return await show_user_reports(q, tg_id, page, per_page)
+
+
+async def show_user_reports(q, tg_id, page=1, per_page=8, **filters):
+    from bot.handlers.user_reports import show_user_reports_merged
+    return await show_user_reports_merged(q, tg_id, page=page, per_page=per_page, **filters)
+
+
+async def _legacy_show_user_reports(q, tg_id, page=1, per_page=8):
     """The user's own eligible reports, with PDF, CSV and Excel exports."""
     from database.db import get_db
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -1898,22 +1894,18 @@ async def show_account(q, tg_id):
         design.field("Saved reports", host_completed + image_reports),
         design.field("Unread notifications", unread),
     ]
-    markup = InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " My Reports"), callback_data="user:reports"),
-            InlineKeyboardButton((_emoji_get('ui.scan_history_c3cc36', '🗂️') + " Scan History"), callback_data="user:history"),
-        ],
-        [
-            InlineKeyboardButton((_emoji_get('notifications.center', '🔔') + " Notifications"), callback_data="user:notifications"),
-            InlineKeyboardButton((_emoji_get('user.import', '📥') + " Import"), callback_data="import:menu"),
-        ],
-        [InlineKeyboardButton((_emoji_get('user.help', '❓') + " Help & Contact"), callback_data="user:help")],
-        back_row(),
-        [
-            InlineKeyboardButton(("%s Back to Section" % _emoji_get("navigation.back_section", "↩️")), callback_data="user:usermenu"),
-            InlineKeyboardButton(("%s Back to Main Dashboard" % _emoji_get("navigation.dashboard", '🏠')), callback_data="user:menu"),
-        ],
-    ])
+    content = [
+        [InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " My Reports"), callback_data="user:reports"),
+         InlineKeyboardButton((_emoji_get('notifications.center', '🔔') + " Notifications"), callback_data="notif:ALL")],
+        [InlineKeyboardButton((_emoji_get('user.import', '📥') + " Import"), callback_data="import:menu"),
+         InlineKeyboardButton((_emoji_get('user.help', '❓') + " Help & Contact"), callback_data="user:help")],
+    ]
+    navigation = [
+        [InlineKeyboardButton(BACK, callback_data="nav:back"),
+         InlineKeyboardButton(BACK_SECTION, callback_data="user:usermenu")],
+        [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
+    ]
+    markup = layout.make_keyboard(content, navigation)
     await replace_screen(q, render("\n".join(lines)), markup=markup)
 
 
@@ -1931,7 +1923,6 @@ async def show_help(q):
     if digits.startswith("0") and len(digits) >= 10:
         international = "254" + digits[1:]
     whatsapp_url = "https://wa.me/%s" % international
-    call_url = "tel:+%s" % international
     lines = [
         category_line((_emoji_get('ui.glyph_black_question_mark_ornament_a7c1b8', '❓')), "Help and Contact"), "",
         design.category((_emoji_get('ui.glyph_left_pointing_magnifying_glass_4019c4', '🔍')), "Host Scanner"),
@@ -1960,16 +1951,11 @@ async def show_help(q):
         "",
         design.note("All tools are also available as buttons on the dashboard."),
     ]
-    markup = InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton((_emoji_get('ui.telegram_f52820', '✈️') + " Telegram"), url=telegram_url),
-            InlineKeyboardButton((_emoji_get('ui.whatsapp_a30a2d', '💬') + " WhatsApp"), url=whatsapp_url),
-        ],
-        [InlineKeyboardButton((_emoji_get('ui.call_de578b', '📞') + " Call %s") % phone_display, url=call_url)],
-        [
-            InlineKeyboardButton(BACK, callback_data="nav:back"),
-            InlineKeyboardButton(BACK_SECTION, callback_data="user:usermenu"),
-        ],
+    markup = layout.make_keyboard([
+        [InlineKeyboardButton((_emoji_get('ui.telegram_f52820', '✈️') + " Telegram"), url=telegram_url),
+         InlineKeyboardButton((_emoji_get('ui.whatsapp_a30a2d', '💬') + " WhatsApp"), url=whatsapp_url)],
+        [InlineKeyboardButton(BACK, callback_data="nav:back"),
+         InlineKeyboardButton(BACK_SECTION, callback_data="user:usermenu")],
         [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
     ])
     await replace_screen(q, render("\n".join(lines)), markup=markup)
@@ -2073,37 +2059,8 @@ async def admin_users_list(q, tg_id):
 
 
 async def admin_registry_page(q, page=1):
-    from registry.registry import get_registry_page
-    rows, total = await get_registry_page(page=page, per_page=8)
-    if not rows:
-        await page_message(
-            q, "Registry Empty", [design.note("No hosts have been registered yet.")],
-            markup=back_to_admin_menu(), emoji=design.GLYPH["history"],
-        )
-        return
-    lines = [design.note(f"Page {page} · total {total} hosts.")]
-    for r in rows:
-        lines.append("")
-        lines.append(f"#{r['registry_number']} · {r['host']}")
-        lines.append(f"{_emoji_get('ui.ip_hosting_f83377', '🌍')} IP: {r['resolved_ip']} · {_emoji_get('ui.http_https_4f588b', '🌐')} HTTP: {r['http_status']}")
-        if r.get("submitted_by") is not None:
-            submitter = str(r.get("submitted_by"))
-            if r.get("submitted_username"):
-                submitter += " (@" + str(r.get("submitted_username")).lstrip("@") + ")"
-            lines.append(f"{_emoji_get('user.account', '👤')} Submitted by: {submitter}")
-        if r["server_tech"]:
-            lines.append(design.note(r["server_tech"]))
-    # pagination buttons
-    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-    btns = []
-    if page > 1:
-        btns.append(InlineKeyboardButton(("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data=f"admin:registry:page:{page-1}"))
-    if page * 8 < total:
-        btns.append(InlineKeyboardButton(("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data=f"admin:registry:page:{page+1}"))
-    rows_kb = [btns] if btns else []
-    rows_kb.extend(back_to_admin_menu().inline_keyboard)
-    text = admin_page("Registry", lines)
-    await say(q, text, markup=InlineKeyboardMarkup(rows_kb))
+    from bot.handlers.registry_views import registry_list_page
+    await registry_list_page(q, page)
 
 
 async def admin_scans(q):

@@ -50,6 +50,56 @@ EVENT_GLYPHS = {
 
 DEFAULT_EVENT_GLYPH = "•"
 
+# Automatic events map to the policies an administrator controls in
+# Notification Management.  A disabled policy suppresses that event.
+POLICY_BY_EVENT = {
+    "scan_completed": "scan_completion",
+    "scan_failed": "scan_completion",
+    "scan_cancelled": "scan_completion",
+    "discovery_completed": "discovery_completion",
+    "discovery_started": "discovery_completion",
+    "request_received": "admin_new_request",
+    "request_answered": "approval",
+    "image_completed": "scan_completion",
+    "image_failed": "scan_completion",
+    "image_cancelled": "scan_completion",
+    "admin_message": "admin_message",
+    "invoice_issued": "invoice_issued",
+    "payment_recorded": "payment_status",
+    "payment_proof_submitted": "admin_payment_proof",
+    "payment_proof_approved": "payment_status",
+    "payment_proof_rejected": "payment_status",
+}
+
+# Policy keys an administrator can toggle directly with an event of the same
+# name (for example admin_scan_failed or admin_security_event).
+POLICY_KEYS = {
+    "registration_received", "approval", "rejection", "blocking",
+    "suspension", "scan_completion", "discovery_completion",
+    "report_availability", "invoice_issued", "payment_status",
+    "admin_message", "admin_new_registration", "admin_pending_approval",
+    "admin_scan_failed", "admin_report_failed", "admin_import_failed",
+    "admin_new_request", "admin_payment_proof", "admin_invoice_event",
+    "admin_provider_failure", "admin_backup_failure", "admin_security_event",
+}
+
+
+async def policy_enabled(policy_key, default=True):
+    """True unless an administrator stored an explicit disabled policy."""
+    if not policy_key:
+        return True
+    db = await get_db()
+    try:
+        row = await db.fetchone(
+            "SELECT enabled FROM notification_policies WHERE policy_key=?",
+            (policy_key,),
+        )
+    except Exception:
+        return default
+    if not row:
+        return default
+    return bool(row.get("enabled"))
+
 
 def category_title(category):
     return CATEGORIES.get(category, (DEFAULT_EVENT_GLYPH, "Notifications"))[1]
@@ -90,6 +140,7 @@ async def notify_scan_lifecycle(owner_telegram_id, job_id, scan_type, target,
     return await add(
         owner_telegram_id, category, event, subject=subject, detail=detail,
         dedupe_key="%s:%s" % (event, job_id),
+        ref_type="scan", ref_id=str(job_id or ""),
     )
 
 
@@ -109,6 +160,7 @@ async def notify_image_lifecycle(owner_telegram_id, scan_id, filename, status):
         subject=str(filename or scan_id),
         detail="%s · report ready · %s" % (word, scan_id),
         dedupe_key="%s:%s" % (event, scan_id),
+        ref_type="image", ref_id=str(scan_id or ""),
     )
 
 
@@ -116,6 +168,12 @@ async def add(owner_telegram_id, category, event, subject=None, detail=None, ded
     """Store one notification.  Returns True when a new row was created."""
     if category not in CATEGORIES:
         raise ValueError("unknown notification category: %s" % category)
+    event_key = str(event or "")
+    policy_key = POLICY_BY_EVENT.get(event_key)
+    if not policy_key and event_key in POLICY_KEYS:
+        policy_key = event_key
+    if not await policy_enabled(policy_key):
+        return False
     db = await get_db()
     if dedupe_key is not None:
         existing = await db.fetchone(
@@ -233,24 +291,33 @@ async def notify_host_registered(owner_telegram_id, host, number=None):
         subject=host,
         detail=("#%s" % number) if number is not None else None,
         dedupe_key="host_registered:%s" % str(host).lower(),
+        ref_type="host", ref_id=str(host or ""),
     )
 
 
-async def notify_discovery_completed(owner_telegram_id, domain, confirmed, checked):
+async def notify_discovery_completed(owner_telegram_id, domain, confirmed, checked, job_id=None):
+    """One notification per discovery job; a repeat run has a new job ID."""
+    key = str(job_id).strip() if job_id else str(domain).lower()
     return await add(
         owner_telegram_id, DISCOVERY_UPDATES, "discovery_completed",
         subject=domain,
         detail="%d live of %d checked" % (confirmed, checked),
-        dedupe_key="discovery:%s:%s" % (str(domain).lower(), checked),
+        dedupe_key="discovery:%s" % key,
+        ref_type="scan", ref_id=str(job_id or ""),
     )
 
 
-async def notify_user_request(owner_telegram_id, subject, detail=None):
+async def notify_user_request(owner_telegram_id, subject, detail=None, request_id=None):
     return await add(
         owner_telegram_id, USER_REQUESTS, "request_received",
         subject=subject, detail=detail,
+        ref_type="request" if request_id else None,
+        ref_id=str(request_id) if request_id else None,
     )
 
 
-async def notify_system(owner_telegram_id, event, subject=None, detail=None):
-    return await add(owner_telegram_id, SYSTEM, event, subject=subject, detail=detail)
+async def notify_system(owner_telegram_id, event, subject=None, detail=None, ref_type=None, ref_id=None):
+    return await add(
+        owner_telegram_id, SYSTEM, event, subject=subject, detail=detail,
+        ref_type=ref_type, ref_id=ref_id,
+    )

@@ -46,6 +46,18 @@ class Database:
             ("scan_jobs", "worker_id", "TEXT"),
             ("scan_jobs", "retry_of", "TEXT"),
             ("scan_jobs", "retry_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("registry_entries", "resolved_ip", "TEXT"),
+            ("registry_entries", "http_status", "INTEGER"),
+            ("registry_entries", "server_tech", "TEXT"),
+            ("registry_entries", "os_indicator", "TEXT"),
+            ("registry_entries", "cdn_proxy", "TEXT"),
+            ("registry_entries", "working_subdomains", "TEXT"),
+            ("registry_entries", "discovery_source", "TEXT"),
+            ("registry_entries", "last_verified", "TEXT"),
+            ("registry_entries", "monitoring_enabled", "INTEGER DEFAULT 0"),
+            ("registry_entries", "monitoring_interval", "INTEGER"),
+            ("registry_entries", "status", "TEXT DEFAULT 'ACTIVE'"),
+            ("registry_entries", "confidence", "TEXT DEFAULT 'UNKNOWN'"),
             ("registry_entries", "submitted_by", "INTEGER"),
             ("registry_entries", "submitted_username", "TEXT"),
             ("registry_entries", "submission_source", "TEXT"),
@@ -99,9 +111,61 @@ class Database:
             ("scheduled_reports", "claimed_at", "TEXT"),
             ("scheduled_reports", "lock_expires_at", "TEXT"),
             ("notification_outbox", "telegram_message_id", "INTEGER"),
+            ("registry_entries", "last_scan_id", "TEXT"),
+            ("registry_entries", "last_scan_type", "TEXT"),
+            ("registry_entries", "last_scan_at", "TEXT"),
+            ("registry_entries", "classification", "TEXT"),
+            ("registry_entries", "https_status", "INTEGER"),
+            ("registry_entries", "subdomain_count", "INTEGER DEFAULT 0"),
         )
         for table, column, ddl in migrations:
             await self._ensure_column(table, column, ddl)
+        # Indexes on migrated columns are created after the additive ALTERs so
+        # an old schema copy upgrades cleanly.
+        # Idempotent additive backfill: normalise unique host case variants and
+        # link existing last_scan_id rows.  Nothing is dropped or overwritten;
+        # case duplicates are reported by registry.audit_registry_consistency.
+        try:
+            await self.conn.execute(
+                "UPDATE registry_entries SET host=lower(trim(host)) "
+                "WHERE host != lower(trim(host)) AND NOT EXISTS ("
+                "SELECT 1 FROM registry_entries other WHERE other.id != registry_entries.id "
+                "AND lower(trim(other.host)) = lower(trim(registry_entries.host)))"
+            )
+            await self.conn.execute(
+                "INSERT OR IGNORE INTO registry_scan_links "
+                "(registry_number, scan_job_id, scan_type, target, created_at) "
+                "SELECT registry_number, last_scan_id, last_scan_type, lower(host), "
+                "coalesce(last_scan_at, first_discovered) FROM registry_entries "
+                "WHERE last_scan_id IS NOT NULL AND last_scan_id != ''"
+            )
+        except Exception as exc:
+            logger.warning("Registry backfill skipped: %s", exc)
+        # Merge case-duplicate registry hosts safely.  The canonical row keeps
+        # the earliest registry number; missing fields are filled from the
+        # duplicates, every history row and scan link is moved to the
+        # canonical registry number, and an auditable MERGED history entry is
+        # written before the duplicate entry row is removed.
+        try:
+            await self._merge_registry_case_duplicates()
+        except Exception as exc:
+            logger.error("Registry duplicate merge failed: %s", exc)
+            raise
+        for index_sql in (
+            "CREATE INDEX IF NOT EXISTS idx_registry_status ON registry_entries(status)",
+            "CREATE INDEX IF NOT EXISTS idx_registry_updated ON registry_entries(updated_at)",
+            "CREATE INDEX IF NOT EXISTS idx_registry_ip ON registry_entries(resolved_ip)",
+            "CREATE INDEX IF NOT EXISTS idx_registry_history_number ON registry_history(registry_number, id)",
+            "CREATE INDEX IF NOT EXISTS idx_scan_jobs_user_created ON scan_jobs(user_telegram_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_scan_jobs_target ON scan_jobs(target)",
+            "CREATE INDEX IF NOT EXISTS idx_host_scan_results_job ON host_scan_results(job_id)",
+            "CREATE INDEX IF NOT EXISTS idx_discovered_hosts_session ON discovered_hosts(session_id)",
+            "CREATE INDEX IF NOT EXISTS idx_discovered_hosts_host ON discovered_hosts(host)",
+            "CREATE INDEX IF NOT EXISTS idx_sni_results_job ON sni_results(job_id)",
+            "CREATE INDEX IF NOT EXISTS idx_websocket_results_job ON websocket_results(job_id)",
+            "CREATE INDEX IF NOT EXISTS idx_registry_last_scan ON registry_entries(last_scan_id)",
+        ):
+            await self.conn.execute(index_sql)
         await self.conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_message_batches_idem "
             "ON admin_message_batches(idempotency_key)"
@@ -110,6 +174,7 @@ class Database:
         for version, name in (
             (1, "phase1_complete_system_schema"),
             (2, "phase1_completion_hardening"),
+            (3, "registry_links_indexes_and_scan_columns"),
         ):
             cur = await self.conn.execute(
                 "SELECT COUNT(*) FROM schema_migrations WHERE version=?", (version,),
@@ -121,6 +186,191 @@ class Database:
                     (version, name, now_iso()),
                 )
         await self.conn.commit()
+
+    async def _merge_registry_case_duplicates(self):
+        """Merge registry_entries rows whose hosts differ only by case/space.
+
+        Safe and idempotent: runs inside ``init_schema`` after additive
+        migrations.  All history and scan links are retained under the
+        canonical row.  See ``registry.audit_registry_consistency``.
+        """
+        cur = await self.conn.execute("SELECT * FROM registry_entries")
+        entries = [dict(row) for row in await cur.fetchall()]
+        if not entries:
+            return 0
+        cur = await self.conn.execute("PRAGMA table_info(registry_entries)")
+        columns = [row[1] for row in await cur.fetchall()]
+        grouped = {}
+        for entry in entries:
+            key = str(entry.get("host") or "").strip().lower()
+            if not key:
+                continue
+            grouped.setdefault(key, []).append(entry)
+        merged_count = 0
+        for key, group in sorted(grouped.items()):
+            if len(group) < 2:
+                continue
+            group.sort(key=lambda row: (
+                row.get("registry_number") if row.get("registry_number") is not None else 0,
+                row.get("id") if row.get("id") is not None else 0,
+            ))
+            primary = group[0]
+            primary_number = primary.get("registry_number")
+            now = now_iso()
+            # Preserve every original host spelling as a source alias.
+            for entry in group:
+                old_host = entry.get("host")
+                if old_host and old_host != key:
+                    try:
+                        await self.conn.execute(
+                            "INSERT OR IGNORE INTO source_aliases "
+                            "(alias, registry_number, created_at) VALUES (?,?,?)",
+                            (old_host, primary_number, now),
+                        )
+                    except Exception:
+                        pass
+            updates = {}
+            changes = []
+            for column in columns:
+                if column in ("id", "registry_number", "host"):
+                    continue
+                old_value = primary.get(column)
+                if column == "first_discovered":
+                    values = [row.get(column) for row in group if row.get(column)]
+                    new_value = min(values) if values else old_value
+                elif column in ("last_verified", "last_scan_at", "updated_at"):
+                    values = [row.get(column) for row in group if row.get(column)]
+                    new_value = max(values) if values else old_value
+                elif column == "subdomain_count":
+                    values = []
+                    for row in group:
+                        try:
+                            if row.get(column) is not None:
+                                values.append(int(row.get(column)))
+                        except (TypeError, ValueError):
+                            pass
+                    new_value = max(values) if values else old_value
+                elif old_value in (None, ""):
+                    new_value = next(
+                        (row.get(column) for row in group[1:]
+                         if row.get(column) not in (None, "")),
+                        old_value,
+                    )
+                else:
+                    continue
+                if new_value != old_value:
+                    updates[column] = new_value
+                    changes.append((column, old_value, new_value))
+            if updates:
+                assignments = ", ".join("%s=?" % column for column in updates)
+                await self.conn.execute(
+                    "UPDATE registry_entries SET %s WHERE registry_number=?" % assignments,
+                    (*updates.values(), primary_number),
+                )
+                for column, old_value, new_value in changes:
+                    await self.conn.execute(
+                        "INSERT INTO registry_history "
+                        "(registry_number, change_type, field_name, old_value, "
+                        "new_value, changed_at) VALUES (?,?,?,?,?,?)",
+                        (primary_number, "MERGED", column,
+                         None if old_value is None else str(old_value),
+                         None if new_value is None else str(new_value), now),
+                    )
+            for duplicate in group[1:]:
+                dup_number = duplicate.get("registry_number")
+                dup_host = duplicate.get("host")
+                if dup_number is None or dup_number == primary_number:
+                    continue
+                # Preserve the old host spelling as a source alias when the
+                # alias table exists.
+                try:
+                    await self.conn.execute(
+                        "INSERT OR IGNORE INTO source_aliases "
+                        "(alias, registry_number, created_at) VALUES (?,?,?)",
+                        (dup_host, primary_number, now),
+                    )
+                except Exception:
+                    pass
+                # Move any table references to the canonical registry number.
+                try:
+                    cur = await self.conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    )
+                    tables = [row[0] for row in await cur.fetchall()]
+                except Exception:
+                    tables = []
+                for table in tables:
+                    if table in (
+                        "registry_entries", "registry_history",
+                        "registry_scan_links", "sqlite_sequence",
+                    ) or table.startswith("sqlite_"):
+                        continue
+                    try:
+                        cur = await self.conn.execute("PRAGMA table_info(%s)" % table)
+                        table_columns = {row[1] for row in await cur.fetchall()}
+                        if "registry_number" in table_columns:
+                            await self.conn.execute(
+                                "UPDATE %s SET registry_number=? WHERE registry_number=?" % table,
+                                (primary_number, dup_number),
+                            )
+                    except Exception:
+                        continue
+                # Move scan links, avoiding duplicate (registry_number, scan_job_id).
+                try:
+                    await self.conn.execute(
+                        "INSERT OR IGNORE INTO registry_scan_links "
+                        "(registry_number, scan_job_id, scan_type, target, created_at) "
+                        "SELECT ?, scan_job_id, scan_type, target, created_at "
+                        "FROM registry_scan_links WHERE registry_number=?",
+                        (primary_number, dup_number),
+                    )
+                    await self.conn.execute(
+                        "DELETE FROM registry_scan_links WHERE registry_number=?",
+                        (dup_number,),
+                    )
+                except Exception:
+                    pass
+                # Move every history row to the canonical row, then record the
+                # merge itself so the old registry number stays traceable.
+                await self.conn.execute(
+                    "UPDATE registry_history SET registry_number=? "
+                    "WHERE registry_number=?",
+                    (primary_number, dup_number),
+                )
+                for field, old_value, new_value in (
+                    ("registry_number", dup_number, primary_number),
+                    ("host", dup_host, key),
+                ):
+                    await self.conn.execute(
+                        "INSERT INTO registry_history "
+                        "(registry_number, change_type, field_name, old_value, "
+                        "new_value, changed_at) VALUES (?,?,?,?,?,?)",
+                        (primary_number, "MERGED", field,
+                         None if old_value is None else str(old_value),
+                         None if new_value is None else str(new_value), now),
+                    )
+                await self.conn.execute(
+                    "DELETE FROM registry_entries WHERE registry_number=?",
+                    (dup_number,),
+                )
+                merged_count += 1
+            # Normalise the canonical host only after duplicate rows are gone,
+            # because the legacy unique host index is case-sensitive.
+            old_primary_host = primary.get("host")
+            if old_primary_host != key:
+                await self.conn.execute(
+                    "UPDATE registry_entries SET host=? WHERE registry_number=?",
+                    (key, primary_number),
+                )
+                await self.conn.execute(
+                    "INSERT INTO registry_history "
+                    "(registry_number, change_type, field_name, old_value, "
+                    "new_value, changed_at) VALUES (?,?,?,?,?,?)",
+                    (primary_number, "MERGED", "host",
+                     None if old_primary_host is None else str(old_primary_host),
+                     key, now),
+                )
+        return merged_count
 
     async def _ensure_column(self, table, column, ddl):
         cur = await self.conn.execute("PRAGMA table_info(%s)" % table)

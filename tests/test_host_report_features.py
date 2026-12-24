@@ -23,8 +23,8 @@ def test_notifications_live_in_the_full_menu_only():
         (user_main_menu(), full_user_menu()),
         (admin_main_menu(), admin_full_menu()),
     ):
-        assert "notif:MENU" not in _callbacks(main)
-        assert "notif:MENU" in _callbacks(full)
+        assert "notif:ALL" not in _callbacks(main)
+        assert "notif:ALL" in _callbacks(full)
 
 
 def test_automatic_scan_includes_ports_and_subdomains():

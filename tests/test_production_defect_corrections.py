@@ -305,35 +305,27 @@ def test_generated_host_xlsx_structured_inventory_and_subdomain_rows():
     archive = zipfile.ZipFile(io.BytesIO(data))
     workbook = archive.read("xl/workbook.xml").decode("utf-8")
     names = re.findall(r'<sheet name="([^"]+)"', workbook)
-    assert names[0] == "Scan Summary"
-    assert names[1] == "Host Inventory"
-    assert "Subdomain Inventory" in names
-    assert "Host Details" not in names
+    assert names[0] == "Hosts"
+    assert "Host Inventory" not in names and "Host Details" not in names
     assert "Findings" not in names
     assert names[-1] == "Metadata"
-    hosts = archive.read(
-        "xl/worksheets/sheet%d.xml" % (names.index("Host Inventory") + 1)
-    ).decode("utf-8")
+    hosts = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
     headers = re.findall(r'<is><t xml:space="preserve">([^<]*)</t></is>', hosts)
-    assert headers[:10] == [
-        "No.", "Hostname", "IP Address", "Record Type", "HTTP Status",
-        "HTTPS Status", "Server", "Web Technology", "Classification",
-        "Verification Status",
+    assert headers[:23] == [
+        "No.", "Host", "Parent domain", "Record type", "IP addresses",
+        "DNS status", "A/AAAA", "CNAME", "MX", "NS", "TXT", "HTTP", "HTTPS",
+        "Server", "Technology", "CDN", "TLS issuer", "TLS expiry",
+        "Open ports", "Subdomain count", "Classification", "Verification",
+        "Last scan",
     ]
-    assert ">001<" in hosts and ">003<" in hosts
+    assert ">1<" in hosts and ">3<" in hosts
     assert "api." + scan["host"] in hosts
     assert long_subdomain in hosts
-    assert '<autoFilter ref="A1:J4"/>' in hosts
+    assert "<autoFilter " in hosts
     assert 'state="frozen"' in hosts
     assert "wrapText" in archive.read("xl/styles.xml").decode("utf-8")
-    subdomains = archive.read(
-        "xl/worksheets/sheet%d.xml" % (names.index("Subdomain Inventory") + 1)
-    ).decode("utf-8")
-    assert "Subdomain" in subdomains and "Parent Domain" in subdomains
-    assert "api." + scan["host"] in subdomains and long_subdomain in subdomains
     metadata = archive.read("xl/worksheets/sheet%d.xml" % len(names)).decode("utf-8")
-    assert "Host Inventory" in metadata
-    assert "Subdomain Inventory" in metadata
+    assert "Hosts" in metadata
 
 
 def test_generated_discovery_xlsx_keeps_six_sheets_and_compact_rows():

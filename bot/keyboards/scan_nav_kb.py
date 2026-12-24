@@ -2,6 +2,7 @@
 from bot.ui.emoji import get as _emoji_get
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot.keyboards import layout
 from bot.keyboards.user_kb import (
     back_row, handoff_report_kb, image_report_kb, nav_row,
     BACK_SECTION, MAIN_DASHBOARD,
@@ -31,7 +32,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None
     # menu keeps the intelligence report and the applicable Full User Menu and
     # Subdomain Discovery actions; host/DNS/IP/server submenus stay hidden.
     if kind == "HOST_SCAN" and dead and not discovery and not image:
-        return InlineKeyboardMarkup([
+        return layout.make_keyboard([
             [InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " Full Report"), callback_data=f"scanview:{job_id}:full")],
             _file_rows(job_id),
             [InlineKeyboardButton((_emoji_get('ui.subdomain_discovery_d83260', '🔎') + " Subdomain Discovery"), callback_data=f"scan_discover:{job_id}")],
@@ -59,7 +60,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None
         ]
         if cancellable:
             rows.append([InlineKeyboardButton((_emoji_get('navigation.cancel', '❌') + " Cancel Scan"), callback_data=f"scan_cancel:{job_id}:port")])
-        return InlineKeyboardMarkup(rows)
+        return layout.make_keyboard(rows)
     if kind == "SNI_SCAN":
         rows = [
             [
@@ -71,7 +72,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None
             back_row(),
             nav_row("user:usermenu"),
         ]
-        return InlineKeyboardMarkup(rows)
+        return layout.make_keyboard(rows)
     if kind == "WS_TEST":
         rows = [
             [
@@ -83,7 +84,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None
             back_row(),
             nav_row("user:usermenu"),
         ]
-        return InlineKeyboardMarkup(rows)
+        return layout.make_keyboard(rows)
     rows = [
         [
             InlineKeyboardButton((_emoji_get('ui.dns_domain_84055d', '🧭') + " DNS & Domain"), callback_data=f"scanview:{job_id}:dns"),
@@ -127,7 +128,7 @@ def scan_result_menu(job_id, kind="HOST_SCAN", cancellable=False, discovery=None
     ])
     if cancellable:
         rows.append([InlineKeyboardButton((_emoji_get('navigation.cancel', '❌') + " Cancel Scan"), callback_data=f"scan_cancel:{job_id}:host")])
-    return InlineKeyboardMarkup(rows)
+    return layout.make_keyboard(rows)
 
 
 def section_nav(job_id, section, page=1, total=1, discovery=None, image=None):
@@ -152,7 +153,7 @@ def section_nav(job_id, section, page=1, total=1, discovery=None, image=None):
             InlineKeyboardButton((_emoji_get('navigation.back', '↩️') + " Back to Image Scanner"), callback_data="user:image"),
             InlineKeyboardButton((_emoji_get('navigation.dashboard', '🏠') + " Main Dashboard"), callback_data="user:menu"),
         ])
-        return InlineKeyboardMarkup(rows)
+        return layout.make_keyboard(rows)
     rows = []
     if total and total > 1:
         rows.append([InlineKeyboardButton(
@@ -169,4 +170,4 @@ def section_nav(job_id, section, page=1, total=1, discovery=None, image=None):
     rows.append([InlineKeyboardButton((_emoji_get('ui.view_full_report_c9ebc9', '📜') + " View Full Report"), callback_data=f"scanview:{job_id}:full")])
     rows.extend(back_row() for _ in (0,))
     rows.append(nav_row(f"scanview:{job_id}:menu"))
-    return InlineKeyboardMarkup(rows)
+    return layout.make_keyboard(rows)

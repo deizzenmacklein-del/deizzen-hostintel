@@ -126,6 +126,11 @@ def _fallback_glyph(ch):
     fallback = _EMOJI_FALLBACK.get(ch, "")
     if fallback and _supports(fallback):
         return fallback
+    # Every report emoji must still render as an emoji.  If the subset font has
+    # no exact glyph, use a supported emoji glyph instead of dropping it.
+    for generic in ("\u26a1", "\u25cf", "\u2139"):
+        if _supports(generic):
+            return generic
     return ""
 
 

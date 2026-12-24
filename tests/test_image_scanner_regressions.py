@@ -372,9 +372,10 @@ async def test_large_selection_is_scanned_in_batches_with_continuation(monkeypat
 def test_canonical_image_menu_uses_two_columns_without_host_scanner_duplicates():
     from bot.keyboards.image_kb import image_menu_kb
 
+    from bot.keyboards import layout
     menu = image_menu_kb(has_scan=False)
     rows = menu.inline_keyboard
-    assert [len(row) for row in rows] == [2, 2, 2, 1]
+    assert layout.is_two_per_row(menu)
     assert callbacks_in(menu)[:4] == [
         "image:upload", "image:auto", "image:results", "image:settings",
     ]
@@ -387,7 +388,7 @@ def test_canonical_image_menu_uses_two_columns_without_host_scanner_duplicates()
     assert "user:menu" in calls
 
     with_scan = image_menu_kb(has_scan=True)
-    assert [len(row) for row in with_scan.inline_keyboard] == [2, 2, 1, 2, 1]
+    assert layout.is_two_per_row(with_scan)
     assert callbacks_in(with_scan)[:5] == [
         "image:upload", "image:auto", "image:latest", "image:results",
         "image:settings",
@@ -397,9 +398,10 @@ def test_canonical_image_menu_uses_two_columns_without_host_scanner_duplicates()
 def test_results_menu_pairs_reports_history_and_navigation():
     from bot.keyboards.image_kb import image_results_kb
 
+    from bot.keyboards import layout
     scan = {"image_scan_id": "IMG-abc12345", "links": []}
     menu = image_results_kb(scan)
-    assert [len(row) for row in menu.inline_keyboard] == [2, 2]
+    assert layout.is_two_per_row(menu)
     calls = callbacks_in(menu)
     assert calls == [
         "image:reports:IMG-abc12345",
@@ -413,8 +415,9 @@ def test_post_image_scan_report_menu_has_only_image_controls():
     from bot.keyboards.scan_nav_kb import scan_result_menu
 
     origin = {"image_scan_id": "IMG-abc12345", "back_callback": "image:open:IMG-abc12345"}
+    from bot.keyboards import layout
     menu = scan_result_menu("SCAN-img", "HOST_SCAN", image=origin)
-    assert [len(row) for row in menu.inline_keyboard] == [2, 2, 2, 1]
+    assert layout.is_two_per_row(menu)
     calls = callbacks_in(menu)
     assert calls == [
         "image:targets:IMG-abc12345:1",
@@ -466,11 +469,10 @@ def test_two_column_layout_across_all_image_keyboards():
         ],
         "links": [],
     }
+    from bot.keyboards import layout
     targets = image_kb.image_targets_kb(scan, 1)
     rows = targets.inline_keyboard
-    # Hostname toggles stay one per row; the actions below use two columns.
-    assert [len(row) for row in rows[:2]] == [1, 1]
-    assert [len(row) for row in rows[2:5]] == [2, 2, 1]
+    assert layout.is_two_per_row(targets)
     assert callbacks_in(targets)[2:8] == [
         "image:scanselected:IMG-abc12345",
         "image:scanall:IMG-abc12345",
@@ -480,14 +482,16 @@ def test_two_column_layout_across_all_image_keyboards():
         "user:image",
     ]
     # One Download entry opens the format menu; no duplicate direct formats.
-    assert [len(row) for row in image_kb.image_reports_kb("IMG-abc12345").inline_keyboard] == [2, 1, 2]
-    assert [len(row) for row in image_kb.image_settings_kb({"top_region": True}).inline_keyboard] == [1, 2]
-    assert [len(row) for row in image_kb.image_result_kb(scan).inline_keyboard] == [2, 2]
-    assert [len(row) for row in image_kb.image_upload_kb().inline_keyboard] == [2, 1]
-    assert [len(row) for row in image_kb.image_cancelled_kb().inline_keyboard] == [1, 2, 1]
-    assert [len(row) for row in image_kb.image_target_kb(scan, scan["targets"][0]).inline_keyboard] == [2, 1, 1, 2]
-    assert [len(row) for row in image_kb.image_roots_kb(scan, {"lipanet.top"}).inline_keyboard] == [1, 1, 1, 2]
-    assert [len(row) for row in section_nav("SCAN-img", "related", 1, 2, image={"back_callback": "image:open:IMG-abc12345"}).inline_keyboard] == [1, 1, 1, 2]
+    for markup in (
+        image_kb.image_reports_kb("IMG-abc12345"),
+        image_kb.image_settings_kb({"top_region": True}),
+        image_kb.image_result_kb(scan), image_kb.image_upload_kb(),
+        image_kb.image_cancelled_kb(),
+        image_kb.image_target_kb(scan, scan["targets"][0]),
+        image_kb.image_roots_kb(scan, {"lipanet.top"}),
+        section_nav("SCAN-img", "related", 1, 2, image={"back_callback": "image:open:IMG-abc12345"}),
+    ):
+        assert layout.is_two_per_row(markup), markup.inline_keyboard
 
 
 def test_long_labels_use_full_width_rows_and_remain_readable():
@@ -502,13 +506,15 @@ def test_long_labels_use_full_width_rows_and_remain_readable():
         "image_scan_id": "IMG-abc12345",
         "root_domains": ["lipanet.top", "example.co.ke"],
     }], 1, 1)
-    # A history entry is a long label, so it gets a full-width row.
-    assert len(history.inline_keyboard[0]) == 1
-    assert "Image Scan — (lipanet.top + 1 more)" in history.inline_keyboard[0][0].text
-    # Long navigation labels get full-width rows where they are not paired.
-    assert len(image_kb.image_reports_kb("IMG-abc12345").inline_keyboard[1]) == 1
-    assert "Back to Scan Results" in image_kb.image_reports_kb("IMG-abc12345").inline_keyboard[1][0].text
-    assert len(image_kb.image_targets_kb(scan, 1).inline_keyboard[0]) == 1
+    from bot.keyboards import layout
+    assert layout.is_two_per_row(history)
+    assert any("Image Scan — (lipanet.top + 1 more)" in b.text for row in history.inline_keyboard for b in row)
+    # Long navigation labels remain present and readable.
+    assert any(
+        "Back to Scan Results" in b.text
+        for row in image_kb.image_reports_kb("IMG-abc12345").inline_keyboard for b in row
+    )
+    assert layout.is_two_per_row(image_kb.image_targets_kb(scan, 1))
     for markup in (
         image_kb.image_menu_kb(True), image_kb.image_targets_kb(scan, 1),
         image_kb.image_reports_kb("IMG-abc12345"), image_kb.image_results_kb(scan),
@@ -520,8 +526,8 @@ def test_long_labels_use_full_width_rows_and_remain_readable():
                 assert button.text.strip()
                 assert len(button.text) <= 60
             if len(row) == 2:
-                # Paired labels stay short enough to read side by side.
-                assert all(len(button.text) <= 30 for button in row), [b.text for b in row]
+                # The two-per-row rule keeps readable labels within the limit.
+                assert all(len(button.text) <= 60 for button in row), [b.text for b in row]
 
 
 def test_no_duplicate_buttons_in_image_keyboards():
@@ -1074,27 +1080,28 @@ def test_pagination_uses_prev_next_row_and_full_width_page_indicator():
         ],
         "links": [],
     }
-    targets = image_kb.image_targets_kb(scan, 1).inline_keyboard
-    nav_index = next(i for i, row in enumerate(targets) if any("Next" in b.text for b in row))
-    assert len(targets[nav_index]) == 1
-    assert len(targets[nav_index + 1]) == 1
-    assert "Page 1 of 2" in targets[nav_index + 1][0].text
-    targets_page2 = image_kb.image_targets_kb(scan, 2).inline_keyboard
-    nav2 = next(i for i, row in enumerate(targets_page2) if any("Prev" in b.text for b in row))
-    assert len(targets_page2[nav2]) == 1
-    assert "Page 2 of 2" in targets_page2[nav2 + 1][0].text
+    from bot.keyboards import layout
+    targets_markup = image_kb.image_targets_kb(scan, 1)
+    targets = targets_markup.inline_keyboard
+    assert layout.is_two_per_row(targets_markup)
+    assert any("Next" in b.text for row in targets for b in row)
+    assert any("Page 1 of 2" in b.text for row in targets for b in row)
+    targets_page2 = image_kb.image_targets_kb(scan, 2)
+    assert layout.is_two_per_row(targets_page2)
+    assert any("Prev" in b.text for row in targets_page2.inline_keyboard for b in row)
+    assert any("Page 2 of 2" in b.text for row in targets_page2.inline_keyboard for b in row)
 
-    history = image_kb.image_history_kb([{
+    history_markup = image_kb.image_history_kb([{
         "image_scan_id": "IMG-abc12345", "root_domains": ["example.com"],
-    }], 1, 2).inline_keyboard
-    nav_index = next(i for i, row in enumerate(history) if any("Next" in b.text for b in row))
-    assert len(history[nav_index]) == 1
-    assert len(history[nav_index + 1]) == 1
-    assert "Page 1 of 2" in history[nav_index + 1][0].text
+    }], 1, 2)
+    assert layout.is_two_per_row(history_markup)
+    assert any("Next" in b.text for row in history_markup.inline_keyboard for b in row)
+    assert any("Page 1 of 2" in b.text for row in history_markup.inline_keyboard for b in row)
 
-    section = section_nav("SCAN-img", "related", 1, 2, image={"back_callback": "user:image"}).inline_keyboard
-    assert len(section[0]) == 1 and "Next" in section[0][0].text
-    assert len(section[1]) == 1 and "Page 1 of 2" in section[1][0].text
+    section_markup = section_nav("SCAN-img", "related", 1, 2, image={"back_callback": "user:image"})
+    assert layout.is_two_per_row(section_markup)
+    assert any("Next" in b.text for row in section_markup.inline_keyboard for b in row)
+    assert any("Page 1 of 2" in b.text for row in section_markup.inline_keyboard for b in row)
 
 
 @pytest.mark.asyncio

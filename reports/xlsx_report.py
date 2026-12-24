@@ -615,6 +615,10 @@ def _candidate_scheme_status(item, scheme):
             return "No Response"
         return "Not Tested"
     value = http.get("%s_status" % scheme)
+    if value is None:
+        # Some discovery candidates store the scheme status at the top level
+        # of the candidate record (for example http_status: 200).
+        value = item.get("%s_status" % scheme)
     if value is not None:
         return _status_text(value)
     if str(http.get("scheme") or "").lower() == scheme and http.get("status") is not None:
@@ -839,6 +843,14 @@ def _host_inventory_records(scan):
             classification_label = _status_mark(status)
             reason = _first(item.get("error")) or classification_label
             rejection_category = "DNS NEGATIVE ANSWER" if verification == "REJECTED" else ""
+        if verification == "REJECTED":
+            # A confirmed NXDOMAIN row always has a clear rejected label.
+            classification_label = "REJECTED"
+            reason = _first(
+                reason, item.get("reason"), item.get("error"),
+                "DNS negative answer: nxdomain",
+            )
+            rejection_category = rejection_category or "DNS NEGATIVE ANSWER"
 
         priority_item = bool(
             discovery_view.is_priority(item) if discovery_view is not None
@@ -946,71 +958,11 @@ def host_scan_xlsx(scan, job_id=None, owner=None, scan_type="HOST_SCAN",
         ("Rejected Hosts", counts["rejected"]),
         ("Scan Summary", summary_text),
     ]
-    host_values = [
-        [
-            row["hostname"], _addresses_text(row["addresses"]),
-            row["record_type"], row["http_status"], row["https_status"],
-            row["server"], row["technology"], row["classification"],
-            row["verification"],
-        ]
-        for row in rows
-    ]
-    sheets = [
-        ("Scan Summary", ["Field", "Value"], summary_rows),
-        ("Host Inventory", HOST_INVENTORY_HEADERS, _numbered_rows(host_values)),
-    ]
-    if candidates:
-        subdomain_values = [
-            [
-                row["hostname"], row["parent_domain"],
-                _addresses_text(row["addresses"]), row["dns_status"],
-                row["http_status"], row["https_status"], row["server"],
-                row["classification"], row["verification"],
-            ]
-            for row in candidates
-        ]
-        sheets.append((
-            "Subdomain Inventory", SUBDOMAIN_INVENTORY_HEADERS,
-            _numbered_rows(subdomain_values),
-        ))
-    if verified:
-        verified_values = [
-            [
-                row["hostname"], _addresses_text(row["addresses"]),
-                row["http_status"], row["https_status"], row["server"],
-                row["technology"], row["verification_evidence"],
-            ]
-            for row in verified
-        ]
-        sheets.append((
-            "Verified Hosts", VERIFIED_HOST_HEADERS,
-            _numbered_rows(verified_values),
-        ))
-    if priority:
-        priority_values = [
-            [
-                row["hostname"], _addresses_text(row["addresses"]),
-                row["priority_level"], row["http_status"], row["https_status"],
-                row["server"], row["priority_reason"],
-            ]
-            for row in priority
-        ]
-        sheets.append((
-            "Priority Hosts", PRIORITY_HOST_HEADERS,
-            _numbered_rows(priority_values),
-        ))
-    if rejected:
-        rejected_values = [
-            [
-                row["hostname"], _addresses_text(row["addresses"]),
-                row["rejection_reason"], row["rejection_category"],
-            ]
-            for row in rejected
-        ]
-        sheets.append((
-            "Rejected Hosts", REJECTED_HOST_HEADERS,
-            _numbered_rows(rejected_values),
-        ))
+    from reports.host_table import HOST_TABLE_COLUMNS, build_host_table
+    host_columns, host_rows = build_host_table(
+        scan, job_id=job_id, scan_type=scan_type, generated_at=generated,
+    )
+    sheets = [("Hosts", host_columns, host_rows)]
     for optional in (
         _dns_detail_sheet(scan),
         _tls_detail_sheet(scan),
@@ -1026,12 +978,10 @@ def host_scan_xlsx(scan, job_id=None, owner=None, scan_type="HOST_SCAN",
             ("Export date and time", generated),
             ("Scan ID", reference),
             ("Field definitions",
-             "Scan Summary uses two columns for scan metadata. Host Inventory "
-             "has one row per discovered host. Subdomain Inventory has one row "
-             "per discovered subdomain candidate. Verified, Priority and Rejected "
-             "Hosts contain only records that qualify; a missing sheet means no "
-             "such records were found. Technical detail sheets hold observed DNS, "
-             "TLS, port, header and redirect evidence."),
+             "Hosts is the one canonical inventory: one numbered row per host and "
+             "subdomain, fixed 23 columns, '-' for a missing value and '; ' between "
+             "multiple values. Technical detail sheets are keyed by Host and hold "
+             "observed DNS, TLS, port, header and redirect evidence."),
             ("Source", "DEIZZEN HOSTINTEL Host Scanner"),
             ("Report", "Prepared by DEIZZEN"),
         ],

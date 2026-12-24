@@ -28,7 +28,23 @@ def source_type_for(host, origin=None):
 
 
 def normalize_source_target(host):
-    return str(host or "").strip().lower().strip("[]").rstrip(".")
+    text = str(host or "").strip().lower()
+    if not text:
+        return ""
+    if "://" in text:
+        try:
+            from urllib.parse import urlsplit
+            parsed = urlsplit(text if "://" in text else "//" + text)
+            text = parsed.hostname or text.split("://", 1)[1].split("/", 1)[0]
+        except Exception:
+            text = text.split("://", 1)[1].split("/", 1)[0]
+    else:
+        text = text.split("/", 1)[0]
+    text = text.strip().strip("[]").rstrip(".")
+    if text.count(":") == 1:
+        # host:port (IPv6 addresses keep their multiple colons)
+        text = text.split(":", 1)[0].rstrip(".")
+    return text
 
 
 def verification_for(data):
@@ -99,20 +115,27 @@ def _submission_label(data):
 
 
 async def add_or_update_host(host, data):
-    """Create or update one unique host record.
+    """Create or update one unique normalised host record.
 
     Every changed field keeps its old and new value in ``registry_history``.
     ``first_discovered`` and the first submitter are never overwritten.  The
     first known submitter is filled in on an older record that has none.
     """
+    host = normalize_source_target(host)
+    data = dict(data or {})
     db = await get_db()
-    existing = await db.fetchone("SELECT * FROM registry_entries WHERE host=?", (host,))
+    existing = await db.fetchone(
+        "SELECT * FROM registry_entries WHERE lower(host)=lower(?) ORDER BY id LIMIT 1",
+        (host,),
+    )
     if existing:
         update_data = {}
         changes = []
         for field in (
-            "resolved_ip", "http_status", "server_tech", "os_indicator",
+            "resolved_ip", "http_status", "https_status", "server_tech", "os_indicator",
             "cdn_proxy", "working_subdomains", "status", "confidence",
+            "classification", "subdomain_count", "last_scan_id", "last_scan_type",
+            "last_scan_at",
         ):
             if field not in data:
                 continue
@@ -183,6 +206,12 @@ async def add_or_update_host(host, data):
             "monitoring_enabled": 0,
             "status": data.get("status") or "ACTIVE",
             "confidence": data.get("confidence", "UNKNOWN"),
+            "classification": data.get("classification"),
+            "https_status": data.get("https_status"),
+            "subdomain_count": data.get("subdomain_count", 0),
+            "last_scan_id": data.get("last_scan_id"),
+            "last_scan_type": data.get("last_scan_type"),
+            "last_scan_at": data.get("last_scan_at"),
         })
     except Exception:
         # A concurrent scan may have inserted the same unique host first.
@@ -206,7 +235,7 @@ async def add_or_update_host(host, data):
 
 
 async def update_from_scan(scan, source="live_scan", submitted_by=None,
-                           submitted_username=None):
+                           submitted_username=None, job_id=None):
     """Register a qualifying live scan, or update the existing unique record.
 
     Returns ``(registry_number, is_new, reason)``.  A failed or blocked target
@@ -217,12 +246,33 @@ async def update_from_scan(scan, source="live_scan", submitted_by=None,
         return None, False, reason
     host = scan.get("host")
     payload = registry_payload(scan, source=source)
+    scan_ref = job_id or scan.get("job_id") or scan.get("scan_id")
+    http = scan.get("http") if isinstance(scan.get("http"), dict) else {}
     payload.update({
         "submitted_by": submitted_by,
         "submitted_username": submitted_username,
         "submission_source": source,
+        "classification": scan.get("classification") or scan.get("final_classification"),
+        "https_status": http.get("https_status"),
+        "subdomain_count": len(scan.get("subdomains") or scan.get("related_hosts") or []),
+        "last_scan_id": scan_ref,
+        "last_scan_type": str(scan.get("scan_type") or "HOST_SCAN").upper(),
+        "last_scan_at": now_iso(),
     })
     number, is_new = await add_or_update_host(host, payload)
+    if scan_ref:
+        db = await get_db()
+        try:
+            await db.insert("registry_scan_links", {
+                "registry_number": number,
+                "scan_job_id": str(scan_ref),
+                "scan_type": payload.get("last_scan_type"),
+                "target": normalize_source_target(host),
+                "created_at": now_iso(),
+            })
+        except Exception:
+            # The unique (registry_number, scan_job_id) key prevents duplicates.
+            pass
     dnssec = (scan.get("dnssec") or (scan.get("dns") or {}).get("dnssec") or {})
     await _record_if_changed(number, "DNSSEC", "status", dnssec.get("status"))
     ports = scan.get("ports") if isinstance(scan.get("ports"), list) else None
@@ -234,21 +284,70 @@ async def update_from_scan(scan, source="live_scan", submitted_by=None,
     return number, is_new, reason
 
 
-async def get_registry_page(page=1, per_page=10, filter_status=None):
+async def audit_registry_consistency():
+    """Audit duplicate hosts, missing indexes and unlinked registry entries.
+
+    Read-only.  ``Database.init_schema`` merges duplicate case variants
+    safely (history and scan links are kept); this audit verifies none remain.
+    """
     db = await get_db()
-    offset = (page - 1) * per_page
-    q = "SELECT * FROM registry_entries"
+    duplicates = await db.fetchall(
+        "SELECT lower(trim(host)) AS host, COUNT(*) AS copies, "
+        "GROUP_CONCAT(registry_number) AS numbers FROM registry_entries "
+        "GROUP BY lower(trim(host)) HAVING COUNT(*) > 1"
+    )
+    indexes = {row["name"] for row in await db.fetchall(
+        "SELECT name FROM sqlite_master WHERE type='index'"
+    )}
+    expected_indexes = (
+        "idx_registry_host", "idx_registry_status", "idx_registry_updated",
+        "idx_registry_ip", "idx_registry_scan_links_registry",
+        "idx_registry_scan_links_job", "idx_scan_jobs_user_created",
+        "idx_scan_jobs_target",
+    )
+    unlinked = await db.fetchone(
+        "SELECT COUNT(*) AS c FROM registry_entries r "
+        "WHERE NOT EXISTS (SELECT 1 FROM registry_scan_links l "
+        "WHERE l.registry_number=r.registry_number)"
+    )
+    return {
+        "duplicates": duplicates or [],
+        "missing_indexes": [name for name in expected_indexes if name not in indexes],
+        "unlinked_entries": unlinked["c"] if unlinked else 0,
+        "ok": not duplicates and all(name in indexes for name in expected_indexes),
+    }
+
+
+async def get_registry_page(page=1, per_page=10, filter_status=None,
+                            query=None, sort="number", classification=None):
+    db = await get_db()
+    offset = (max(1, int(page or 1)) - 1) * per_page
+    where = []
     params = []
     if filter_status:
-        q += " WHERE status=?"
+        where.append("status=?")
         params.append(filter_status)
-    q += " ORDER BY registry_number ASC LIMIT ? OFFSET ?"
-    params += [per_page, offset]
-    rows = await db.fetchall(q, tuple(params))
+    if classification:
+        where.append("classification=?")
+        params.append(classification)
+    if query:
+        where.append("(lower(host) LIKE ? OR lower(coalesce(resolved_ip,'')) LIKE ?)")
+        like = "%" + str(query).strip().lower() + "%"
+        params.extend([like, like])
+    clause = (" WHERE " + " AND ".join(where)) if where else ""
+    order = {
+        "host": "lower(host) ASC",
+        "status": "status ASC, registry_number ASC",
+        "classification": "coalesce(classification,'') ASC, registry_number ASC",
+        "last_scan": "coalesce(last_scan_at, last_verified, first_discovered) DESC",
+        "number": "registry_number ASC",
+    }.get(str(sort or "number").lower(), "registry_number ASC")
+    rows = await db.fetchall(
+        "SELECT * FROM registry_entries" + clause + " ORDER BY " + order + " LIMIT ? OFFSET ?",
+        tuple(params) + (per_page, offset),
+    )
     total_row = await db.fetchone(
-        "SELECT COUNT(*) as c FROM registry_entries"
-        + (" WHERE status=?" if filter_status else ""),
-        tuple([filter_status] if filter_status else ()),
+        "SELECT COUNT(*) as c FROM registry_entries" + clause, tuple(params),
     )
     total = total_row["c"] if total_row else 0
     return rows, total

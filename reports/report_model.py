@@ -225,6 +225,10 @@ def host_report_model(scan, job_id=None, owner=None, scan_type="Host Scanner",
     )
     reference = job_id or scan.get("job_id") or "-"
     headers, registry_rows = host_registry_table(scan, job_id=job_id, scan_type=scan_type)
+    from reports.host_table import build_host_table
+    host_columns, host_rows = build_host_table(
+        scan, job_id=job_id, scan_type=scan_type, generated_at=generated,
+    )
     return {
         "report_type": "Host Intelligence Report",
         "title": "DEIZZEN HOSTINTEL HOST INTELLIGENCE REPORT",
@@ -246,6 +250,7 @@ def host_report_model(scan, job_id=None, owner=None, scan_type="Host Scanner",
         ).host_scan_counts(scan),
         "stats": host_stats(scan),
         "registry": (headers, registry_rows),
+        "host_table": {"columns": host_columns, "rows": host_rows},
         "sections": host_findings_sections(scan),
         "warnings": host_warnings(scan),
         "final_classification": host_final_classification(scan),
