@@ -27,8 +27,8 @@ Columns, in order (23):
 ## 3. Samples (same scan: `SCAN-ACCEPT-001`, host `sample.example`, 4 host rows)
 
 - [PDF](acceptance_samples/scan_sample.pdf) — 57,885 bytes, embedded NotoEmoji font
-- [Excel](acceptance_samples/scan_sample.xlsx) — sheets `Hosts`, `DNS Records`, `TLS Certificate`, `Metadata`
-- [CSV](acceptance_samples/scan_sample.csv) — UTF-8 BOM, 23 columns, 4 data rows
+- [Excel](acceptance_samples/scan_sample.xlsx) — 6,052 bytes; sheets `Hosts`, `DNS Records`, `TLS Certificate`, `Metadata`
+- [CSV](acceptance_samples/scan_sample.csv) — 1,043 bytes; UTF-8 BOM, 23 columns, 4 data rows
 - [Scan JSON](acceptance_samples/scan_sample.json)
 - Generator: `scripts/generate_acceptance_samples.py`
 
@@ -50,7 +50,7 @@ The script uses SQLite's online backup API, checks `PRAGMA integrity_check`, and
 1. Adds missing registry columns (`last_scan_id`, `last_scan_type`, `last_scan_at`, `classification`, `https_status`, `subdomain_count`, plus older base columns for very old copies) with `ALTER TABLE ... ADD COLUMN` only when absent.
 2. Creates `registry_scan_links` and indexes (`idx_registry_status`, `idx_registry_updated`, `idx_registry_ip`, `idx_registry_history_number`, `idx_scan_jobs_user_created`, `idx_scan_jobs_target`, `idx_host_scan_results_job`, `idx_discovered_hosts_session`, `idx_discovered_hosts_host`, `idx_sni_results_job`, `idx_websocket_results_job`, `idx_registry_last_scan`).
 3. Normalises unique host case variants to lower-case and backfills `registry_scan_links` from existing `last_scan_id` rows with `INSERT OR IGNORE`.
-4. Never drops, truncates or rewrites existing rows. Duplicate case variants are left in place for `registry.audit_registry_consistency()` to report.
+4. Merges case-duplicate registry hosts safely: keeps the earliest registry number, fills missing fields from duplicates, moves every `registry_history` and `registry_scan_links` row to the canonical number (deduplicating identical scan links), preserves old host spellings and table references in `source_aliases`/other `registry_number` tables, writes auditable `MERGED` history rows, then removes the duplicate entry row. `registry.audit_registry_consistency()` verifies no duplicates remain.
 
 Tested twice against an old-schema copy in `tests/test_panels_exports_v1.py` and the minimal old table in `tests/test_corrective_controls.py`.
 
@@ -59,7 +59,23 @@ Tested twice against an old-schema copy in `tests/test_panels_exports_v1.py` and
 2. Copy the pre-migration backup over the live database: `cp <backup-file> /path/to/data/hostintel.db`.
 3. Start the previous build. No down-migration SQL is needed because the schema change is additive; restoring the backup fully rolls back both schema and data.
 
-## 5. Final test run
+## 5. Follow-up fixes (same PR)
+
+| # | Defect | Fix and test |
+|---|--------|--------------|
+| 1 | Subdomain rows inherited root DNS data | `reports/host_table.py` `_dns_block(container)` now reads only the candidate's own `dns`/`dns_records`; missing values export `-`. Test: `test_panels_exports_v1.py::test_subdomain_rows_never_inherit_root_dns_records` plus per-candidate assertions in the canonical workbook tests. |
+| 2 | Sample `www.sample.example` had `http_status: 200` but exported `Not Tested` | `reports/xlsx_report.py::_candidate_scheme_status` now falls back to top-level candidate `http_status`/`https_status` after own `http` attempts/evidence. Regenerated sample CSV now shows `200 OK`. Tests: `test_xlsx_host_inventory.py::test_candidate_top_level_http_status_is_exported`, `test_acceptance_sample_fixes_www_http_and_nxdomain_classification`. |
+| 3 | Confirmed NXDOMAIN rows exported `INCONCLUSIVE` | `bot/ui/discovery_view.py::candidate_category` treats `status=REJECTED` with confirmed NXDOMAIN as rejected; `_host_inventory_records` forces classification `REJECTED` for rejected rows. Timeouts/SERVFAIL/interrupted/skipped HTTP remain `UNVERIFIED`. Counts checked against PDF executive summary, Excel `Hosts` rows and CSV rows: sample 4 discovered = 2 verified + 1 unverified + 1 rejected. |
+| 4 | Case-duplicate registry hosts only reported | `database/db.py::_merge_registry_case_duplicates` runs inside `init_schema()`; old-schema copy test covers merge, field preservation, history/alias/link retention, idempotent second run and clean audit. |
+| 5 | `tests/test_xlsx_host_inventory.py` 12→8 functions | Restored all 12 original functions plus 2 new regression tests (14 functions total). Removed coverage listed below. |
+
+### Removed coverage restored in `tests/test_xlsx_host_inventory.py`
+
+- Missing direct functions: `test_timeout_is_unverified_never_rejected`, `test_servfail_is_unverified_never_rejected`, `test_interrupted_scan_is_unverified_even_with_nxdomain_evidence`, `test_skipped_http_stage_is_unverified_not_rejected`, `test_inventory_counts_reject_mismatched_priority_and_unknown_states` (the timeout/SERVFAIL/interrupted/skipped cases had been merged into one weak parametrized check that accepted `REJECTED`).
+- Reduced assertions restored: partial Pinnovatech counts and per-host column values/formatting; mixed-scan column distribution and rejected-host count; dead-scan single-row REJECTED classification; root-resolves/all-subdomains-NXDOMAIN counts and rejected rows; PDF/Excel/CSV count reconciliation (including PDF executive summary capture); formula injection and control-character neutralization across workbook sheets and CSV.
+- Old assertions that no longer apply under the canonical model were adapted: `PARTIAL` Pinnovatech root without independent public-resolver NXDOMAIN comparison stays `INCONCLUSIVE`/`UNVERIFIED` (25 unverified, 0 rejected), and candidate HTTP/HTTPS values come only from that host's own evidence.
+
+## 6. Final test run
 
 Command (full suite, split into 12 shards on the 2-core runner because a single sequential run exceeds the command time limit):
 
@@ -67,6 +83,6 @@ Command (full suite, split into 12 shards on the 2-core runner because a single 
 pytest -q tests
 ```
 
-Result: **1067 passed, 1 skipped, 0 failed** across all 12 shards (every shard exited 0; the skipped test is the existing optional-environment skip in shard 4). Shard counts: 70, 70, 119, 93, 125 passed + 1 skipped, 143, 62, 62, 84, 88, 79, 72.
+Result after the follow-up fixes: **1075 passed, 1 skipped, 0 failed** across all 12 shards (every shard exited 0; the skipped test is the existing optional-environment skip in shard 4). Shard counts: 76, 70, 119, 95, 125 passed + 1 skipped, 143, 62, 62, 84, 88, 79, 72.
 
 Earlier during verification, five failures came from old tests that asserted the removed layouts/labels; those tests were updated to assert the new canonical model and the affected tests were rerun green. The final full-suite shard run above was made after all source and test changes and had 0 failures.

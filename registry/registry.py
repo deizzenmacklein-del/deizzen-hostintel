@@ -287,7 +287,8 @@ async def update_from_scan(scan, source="live_scan", submitted_by=None,
 async def audit_registry_consistency():
     """Audit duplicate hosts, missing indexes and unlinked registry entries.
 
-    Read-only.  Duplicate case variants are reported, never silently deleted.
+    Read-only.  ``Database.init_schema`` merges duplicate case variants
+    safely (history and scan links are kept); this audit verifies none remain.
     """
     db = await get_db()
     duplicates = await db.fetchall(

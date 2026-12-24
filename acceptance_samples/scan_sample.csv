@@ -1,5 +1,5 @@
 ﻿No.,Host,Parent domain,Record type,IP addresses,DNS status,A/AAAA,CNAME,MX,NS,TXT,HTTP,HTTPS,Server,Technology,CDN,TLS issuer,TLS expiry,Open ports,Subdomain count,Classification,Verification,Last scan
 1,sample.example,sample.example,A; MX; NS; TXT,203.0.113.10,Resolved,203.0.113.10,-,10 mail.sample.example,ns1.sample.example; ns2.sample.example,v=spf1 -all,301 Moved Permanently,200 OK,nginx,nginx; php,Cloudflare,Test CA,2027-12-23,80; 443,3,WORKING / REACHABLE,VERIFIED,2026-12-23T12:00:00Z
-2,www.sample.example,sample.example,CNAME,203.0.113.10,Resolved,203.0.113.10,sample.example,-,-,-,Not Tested,Not Tested,Not Detected,Not Detected,-,-,-,-,-,VERIFIED,VERIFIED,2026-12-23T12:00:00Z
-3,api.sample.example,sample.example,-,-,Not Resolved,203.0.113.10,-,10 mail.sample.example,ns1.sample.example; ns2.sample.example,v=spf1 -all,Not Tested,No Response,Not Detected,Not Detected,-,-,-,-,-,INCONCLUSIVE - no confirmed response,UNVERIFIED,2026-12-23T12:00:00Z
-4,dead.sample.example,sample.example,-,-,NXDOMAIN,203.0.113.10,-,10 mail.sample.example,ns1.sample.example; ns2.sample.example,v=spf1 -all,Not Tested,Not Tested,Not Detected,Not Detected,-,-,-,-,-,INCONCLUSIVE - no confirmed response,REJECTED,2026-12-23T12:00:00Z
+2,www.sample.example,sample.example,CNAME,203.0.113.10,Resolved,203.0.113.10,sample.example,-,-,-,200 OK,Not Tested,Not Detected,Not Detected,-,-,-,-,-,VERIFIED,VERIFIED,2026-12-23T12:00:00Z
+3,api.sample.example,sample.example,-,-,Not Resolved,-,-,-,-,-,Not Tested,No Response,Not Detected,Not Detected,-,-,-,-,-,INCONCLUSIVE - no confirmed response,UNVERIFIED,2026-12-23T12:00:00Z
+4,dead.sample.example,sample.example,-,-,NXDOMAIN,-,-,-,-,-,Not Tested,Not Tested,Not Detected,Not Detected,-,-,-,-,-,REJECTED,REJECTED,2026-12-23T12:00:00Z

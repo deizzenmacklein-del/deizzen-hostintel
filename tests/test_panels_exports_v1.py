@@ -1,7 +1,9 @@
 """Acceptance tests for panels, merged reports, notifications, registry,
 migrations, canonical exports and PDF emoji display.
 """
+import csv
 import io
+import json
 import re
 import sqlite3
 import zipfile
@@ -191,6 +193,7 @@ def test_canonical_host_table_columns_rows_and_exports():
     assert child["Subdomain count"] == "-"
     rejected = dict(zip(columns, rows[2]))
     assert rejected["Verification"] == "REJECTED"
+    assert rejected["Classification"] == "REJECTED"
     for value in root.values():
         assert value != "" and value is not None
 
@@ -219,6 +222,112 @@ def test_canonical_host_table_columns_rows_and_exports():
     assert "Host Inventory" not in " ".join(names)
     metadata = archive.read("xl/worksheets/sheet%d.xml" % len(names)).decode("utf-8")
     assert "POWERED BY DEIZZEN 001" in metadata
+
+
+def test_subdomain_rows_never_inherit_root_dns_records():
+    scan = {
+        "host": "root.example", "target": "root.example", "status": "SUCCESS",
+        "dns": {
+            "A": {"values": ["192.0.2.1"]},
+            "CNAME": {"values": ["root-cname.example"]},
+            "MX": {"values": ["10 mail.root.example"]},
+            "NS": {"values": ["ns1.root.example"]},
+            "TXT": {"values": ["root-txt"]},
+        },
+        "http": {"http_status": 200, "https_status": 200},
+        "subdomains": {"domain": "root.example", "candidates": [
+            {"host": "bare.example", "status": "UNVERIFIED"},
+            {"host": "cname.example", "status": "LIVE",
+             "dns": {"CNAME": {"values": ["target.example"]}}},
+            {"host": "ip.example", "status": "UNVERIFIED",
+             "addresses": ["192.0.2.55"]},
+        ]},
+    }
+    columns, rows = build_host_table(scan)
+    records = {row[1]: dict(zip(columns, row)) for row in rows}
+    root = records["root.example"]
+    assert root["A/AAAA"] == "192.0.2.1" and root["MX"] == "10 mail.root.example"
+    assert root["NS"] == "ns1.root.example" and root["TXT"] == "root-txt"
+    assert root["CNAME"] == "root-cname.example"
+    bare = records["bare.example"]
+    for column in ("IP addresses", "A/AAAA", "CNAME", "MX", "NS", "TXT",
+                   "TLS issuer", "TLS expiry", "Open ports", "CDN"):
+        assert bare[column] == "-", (column, bare[column])
+    assert bare["Record type"] == "-" and bare["DNS status"] == "Not Resolved"
+    cname = records["cname.example"]
+    assert cname["CNAME"] == "target.example" and cname["Record type"] == "CNAME"
+    for column in ("IP addresses", "A/AAAA", "MX", "NS", "TXT"):
+        assert cname[column] == "-", (column, cname[column])
+    ip_row = records["ip.example"]
+    assert ip_row["IP addresses"] == "192.0.2.55" and ip_row["A/AAAA"] == "192.0.2.55"
+    for column in ("CNAME", "MX", "NS", "TXT"):
+        assert ip_row[column] == "-", (column, ip_row[column])
+    csv_rows = list(csv.DictReader(io.StringIO(
+        host_scan_csv(scan).decode("utf-8-sig"))))
+    csv_bare = next(row for row in csv_rows if row["Host"] == "bare.example")
+    assert csv_bare["MX"] == "-" and csv_bare["NS"] == "-" and csv_bare["TXT"] == "-"
+
+
+def test_acceptance_sample_fixes_www_http_and_nxdomain_classification(monkeypatch):
+    from pathlib import Path
+    from reports import pdf_report
+    from reports.inventory_counts import host_scan_counts
+
+    scan = json.loads(Path("acceptance_samples/scan_sample.json").read_text())
+    columns, rows = build_host_table(scan)
+    by_host = {row[1]: dict(zip(columns, row)) for row in rows}
+    www = by_host["www.sample.example"]
+    assert www["HTTP"] == "200 OK"
+    assert www["HTTPS"] == "Not Tested"
+    dead = by_host["dead.sample.example"]
+    assert dead["Verification"] == "REJECTED"
+    assert dead["Classification"] == "REJECTED"
+    assert dead["MX"] == "-" and dead["NS"] == "-" and dead["TXT"] == "-"
+    api = by_host["api.sample.example"]
+    assert api["Verification"] == "UNVERIFIED"
+    assert "INCONCLUSIVE" in api["Classification"].upper()
+    assert "REJECT" not in api["Classification"].upper()
+    counts = host_scan_counts(scan)
+    assert counts == {
+        "discovered": 4, "verified": 2, "unverified": 1,
+        "rejected": 1, "priority": 0, "priority_subset_of_verified": True,
+    }
+
+    csv_rows = list(csv.DictReader(io.StringIO(
+        host_scan_csv(scan, job_id="SCAN-ACCEPT-001").decode("utf-8-sig"))))
+    csv_by_host = {row["Host"]: row for row in csv_rows}
+    assert len(csv_rows) == 4
+    assert csv_by_host["www.sample.example"]["HTTP"] == "200 OK"
+    assert csv_by_host["dead.sample.example"]["Classification"] == "REJECTED"
+    assert csv_by_host["dead.sample.example"]["Verification"] == "REJECTED"
+    assert sum(1 for row in csv_rows if row["Verification"] == "UNVERIFIED") == 1
+    assert sum(1 for row in csv_rows if row["Verification"] == "REJECTED") == 1
+
+    xlsx = host_scan_xlsx(scan, job_id="SCAN-ACCEPT-001")
+    archive = zipfile.ZipFile(io.BytesIO(xlsx))
+    names = re.findall(r'<sheet name="([^"]+)"',
+                       archive.read("xl/workbook.xml").decode("utf-8"))
+    assert names[0] == "Hosts" and "Metadata" in names[-1]
+    hosts_xml = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
+    assert 'state="frozen"' in hosts_xml and "autoFilter" in hosts_xml
+    assert hosts_xml.count("VERIFIED") >= 1 and hosts_xml.count("REJECTED") >= 1
+
+    captured = []
+    original = pdf_report._section
+
+    def capture(title, section_rows, accent, styles):
+        if "EXECUTIVE SUMMARY" in str(title):
+            captured.extend(section_rows)
+        return original(title, section_rows, accent, styles)
+
+    monkeypatch.setattr(pdf_report, "_section", capture)
+    assert host_scan_pdf(scan, job_id="SCAN-ACCEPT-001").startswith(b"%PDF")
+    pdf = dict((row[0], row[1]) for row in captured)
+    assert pdf["Total discovered hosts"] == 4
+    assert pdf["Verified hosts"] == 2
+    assert pdf["Unverified hosts"] == 1
+    assert pdf["Rejected hosts"] == 1
+    assert pdf["Priority is a subset of verified"] == "YES"
 
 
 def test_every_report_emoji_renders_in_pdf():
@@ -280,6 +389,10 @@ async def test_additive_migration_upgrades_old_schema_copy(tmp_path):
             cdn_proxy TEXT,
             working_subdomains TEXT,
             discovery_source TEXT,
+            submitted_by INTEGER,
+            submitted_username TEXT,
+            submission_source TEXT,
+            submitted_at TEXT,
             first_discovered TEXT NOT NULL,
             last_verified TEXT,
             monitoring_enabled INTEGER DEFAULT 0,
@@ -287,8 +400,45 @@ async def test_additive_migration_upgrades_old_schema_copy(tmp_path):
             status TEXT DEFAULT 'ACTIVE',
             confidence TEXT DEFAULT 'UNKNOWN'
         );
-        INSERT INTO registry_entries (registry_number, host, first_discovered)
-        VALUES (1, 'old.example.com', '2026-01-01T00:00:00Z');
+        CREATE TABLE registry_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            registry_number INTEGER NOT NULL,
+            change_type TEXT NOT NULL,
+            field_name TEXT,
+            old_value TEXT,
+            new_value TEXT,
+            changed_at TEXT NOT NULL
+        );
+        CREATE TABLE source_aliases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            alias TEXT UNIQUE NOT NULL,
+            registry_number INTEGER NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        INSERT INTO registry_entries
+            (registry_number, host, resolved_ip, http_status, submitted_by,
+             first_discovered, last_verified)
+        VALUES (1, 'Dup.Example.com', '192.0.2.1', 200, 111,
+                '2026-01-01T00:00:00Z', '2026-02-01T00:00:00Z');
+        INSERT INTO registry_entries
+            (registry_number, host, resolved_ip, http_status, server_tech,
+             os_indicator, cdn_proxy, working_subdomains, submitted_by,
+             first_discovered, last_verified, status)
+        VALUES (2, 'dup.example.com', '192.0.2.99', 404, 'nginx',
+                'Linux', 'Cloudflare', 'www', 222,
+                '2025-12-01T00:00:00Z', '2026-03-01T00:00:00Z', 'ACTIVE');
+        INSERT INTO registry_entries
+            (registry_number, host, first_discovered)
+        VALUES (3, 'DUP.EXAMPLE.COM', '2026-02-15T00:00:00Z');
+        INSERT INTO registry_history
+            (registry_number, change_type, field_name, old_value, new_value, changed_at)
+        VALUES
+            (2, 'CREATED', 'host', NULL, 'dup.example.com', '2025-12-01T00:00:00Z'),
+            (2, 'UPDATED', 'resolved_ip', '192.0.2.2', '192.0.2.99', '2025-12-02T00:00:00Z'),
+            (3, 'CREATED', 'host', NULL, 'DUP.EXAMPLE.COM', '2026-02-15T00:00:00Z');
+        INSERT INTO source_aliases (alias, registry_number, created_at)
+        VALUES ('old-alias.example', 2, '2025-12-01T00:00:00Z'),
+               ('dup.example.com', 2, '2025-12-01T00:00:00Z');
     """)
     conn.commit()
     conn.close()
@@ -309,9 +459,81 @@ async def test_additive_migration_upgrades_old_schema_copy(tmp_path):
             "SELECT name FROM sqlite_master WHERE type='index'")).fetchall()}
         assert "idx_registry_scan_links_registry" in indexes
         assert "idx_scan_jobs_user_created" in indexes
-        row = await (await db.conn.execute(
-            "SELECT host, subdomain_count FROM registry_entries WHERE registry_number=1")).fetchone()
-        assert row["host"] == "old.example.com"
+        entries = await (await db.conn.execute(
+            "SELECT * FROM registry_entries")).fetchall()
+        assert len(entries) == 1
+        row = entries[0]
+        assert row["registry_number"] == 1
+        assert row["host"] == "dup.example.com"
+        assert row["resolved_ip"] == "192.0.2.1"
+        assert row["http_status"] == 200
+        assert row["server_tech"] == "nginx"
+        assert row["os_indicator"] == "Linux"
+        assert row["cdn_proxy"] == "Cloudflare"
+        assert row["working_subdomains"] == "www"
+        assert row["submitted_by"] == 111
+        assert row["first_discovered"] == "2025-12-01T00:00:00Z"
+        assert row["last_verified"] == "2026-03-01T00:00:00Z"
+        history = await (await db.conn.execute(
+            "SELECT * FROM registry_history ORDER BY id")).fetchall()
+        assert all(entry["registry_number"] == 1 for entry in history)
+        recorded = {(entry["change_type"], entry["field_name"]) for entry in history}
+        assert ("CREATED", "host") in recorded
+        assert ("UPDATED", "resolved_ip") in recorded
+        assert ("MERGED", "registry_number") in recorded
+        assert ("MERGED", "host") in recorded
+        assert sum(1 for entry in history if entry["change_type"] == "MERGED") >= 4
+        old_values = {entry["old_value"] for entry in history
+                      if entry["change_type"] == "MERGED"}
+        assert "2" in old_values and "3" in old_values
+        aliases = await (await db.conn.execute(
+            "SELECT alias, registry_number FROM source_aliases")).fetchall()
+        assert all(alias["registry_number"] == 1 for alias in aliases)
+        assert {alias["alias"] for alias in aliases} >= {
+            "old-alias.example", "dup.example.com", "Dup.Example.com", "DUP.EXAMPLE.COM",
+        }
+        from registry.registry import audit_registry_consistency
+        audit = await audit_registry_consistency()
+        assert audit["duplicates"] == []
+        assert audit["ok"] is True
+
+        # Repeatable on a copy that already has v3 scan links: duplicate case
+        # variants are merged again and their scan links are preserved.
+        now = "2026-04-01T00:00:00Z"
+        await db.execute(
+            "INSERT INTO registry_entries (registry_number, host, first_discovered) "
+            "VALUES (10, 'Link.Example.com', ?), (11, 'link.example.com', ?)",
+            (now, now),
+        )
+        await db.execute(
+            "INSERT INTO registry_scan_links "
+            "(registry_number, scan_job_id, scan_type, target, created_at) "
+            "VALUES (10, 'JOB-A', 'HOST_SCAN', 'link.example.com', ?), "
+            "(11, 'JOB-B', 'HOST_SCAN', 'link.example.com', ?), "
+            "(11, 'JOB-A', 'HOST_SCAN', 'link.example.com', ?)",
+            (now, now, now),
+        )
+        await db.execute(
+            "INSERT INTO registry_history "
+            "(registry_number, change_type, field_name, old_value, new_value, changed_at) "
+            "VALUES (11, 'CREATED', 'host', NULL, 'link.example.com', ?)", (now,),
+        )
+        await db.conn.commit()
+        await db.init_schema()
+        link_entries = await (await db.conn.execute(
+            "SELECT registry_number, host FROM registry_entries "
+            "WHERE lower(host)='link.example.com'")).fetchall()
+        assert len(link_entries) == 1 and link_entries[0]["registry_number"] == 10
+        links = await (await db.conn.execute(
+            "SELECT registry_number, scan_job_id FROM registry_scan_links "
+            "WHERE lower(target)='link.example.com' ORDER BY scan_job_id")).fetchall()
+        assert [(link["registry_number"], link["scan_job_id"]) for link in links] == [
+            (10, "JOB-A"), (10, "JOB-B"),
+        ]
+        link_history = await (await db.conn.execute(
+            "SELECT registry_number FROM registry_history "
+            "WHERE field_name='host' AND new_value='link.example.com'")).fetchall()
+        assert link_history and all(item["registry_number"] == 10 for item in link_history)
         versions = [r[0] for r in await (await db.conn.execute(
             "SELECT version FROM schema_migrations ORDER BY version")).fetchall()]
         assert 3 in versions

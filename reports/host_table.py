@@ -51,17 +51,18 @@ def _parse_json(value):
     return value
 
 
-def _dns_block(scan, item=None):
-    if isinstance(item, dict):
-        for key in ("dns", "dns_records"):
-            block = _parse_json(item.get(key))
-            if isinstance(block, dict) and block:
-                return block
-    if isinstance(scan, dict):
-        for key in ("dns", "dns_records"):
-            block = _parse_json(scan.get(key))
-            if isinstance(block, dict) and block:
-                return block
+def _dns_block(container):
+    """DNS records that belong to exactly one host container.
+
+    A subdomain row passes only its own candidate item.  It never reads the
+    root scan DNS block, so root records cannot leak into child rows.
+    """
+    if not isinstance(container, dict):
+        return {}
+    for key in ("dns", "dns_records"):
+        block = _parse_json(container.get(key))
+        if isinstance(block, dict) and block:
+            return block
     return {}
 
 
@@ -179,7 +180,7 @@ def build_host_table(scan, job_id=None, scan_type="HOST_SCAN", generated_at=None
     for index, row in enumerate(inventory, start=1):
         item = row.get("candidate") if isinstance(row.get("candidate"), dict) else {}
         is_root = bool(row.get("is_main"))
-        dns = root_dns if is_root else _dns_block(scan, item)
+        dns = root_dns if is_root else _dns_block(item)
         addresses = _addresses(row)
         a_aaaa = _dns_values(dns, "A") + _dns_values(dns, "AAAA")
         if not a_aaaa:

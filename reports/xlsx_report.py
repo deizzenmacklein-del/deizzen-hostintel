@@ -615,6 +615,10 @@ def _candidate_scheme_status(item, scheme):
             return "No Response"
         return "Not Tested"
     value = http.get("%s_status" % scheme)
+    if value is None:
+        # Some discovery candidates store the scheme status at the top level
+        # of the candidate record (for example http_status: 200).
+        value = item.get("%s_status" % scheme)
     if value is not None:
         return _status_text(value)
     if str(http.get("scheme") or "").lower() == scheme and http.get("status") is not None:
@@ -839,6 +843,14 @@ def _host_inventory_records(scan):
             classification_label = _status_mark(status)
             reason = _first(item.get("error")) or classification_label
             rejection_category = "DNS NEGATIVE ANSWER" if verification == "REJECTED" else ""
+        if verification == "REJECTED":
+            # A confirmed NXDOMAIN row always has a clear rejected label.
+            classification_label = "REJECTED"
+            reason = _first(
+                reason, item.get("reason"), item.get("error"),
+                "DNS negative answer: nxdomain",
+            )
+            rejection_category = rejection_category or "DNS NEGATIVE ANSWER"
 
         priority_item = bool(
             discovery_view.is_priority(item) if discovery_view is not None
