@@ -52,7 +52,6 @@ def test_every_panel_keyboard_uses_two_buttons_per_row():
     )
     from bot.keyboards.scan_nav_kb import scan_result_menu, section_nav
     from bot.keyboards.image_kb import image_menu_kb, image_upload_kb, image_reports_kb
-    from bot.ui.notifications_view import category_buttons
 
     markups = [
         full_user_menu(), user_main_menu(), back_to_user_menu(), scan_mode_kb(),
@@ -61,7 +60,7 @@ def test_every_panel_keyboard_uses_two_buttons_per_row():
         admin_full_menu(), admin_main_menu(), admin_features_menu(),
         back_to_admin_menu(), scan_result_menu("SCAN-1", "HOST_SCAN"),
         section_nav("SCAN-1", "overview"), image_menu_kb(), image_upload_kb(),
-        image_reports_kb("IMG-1"), category_buttons(), category_buttons(with_nav=True),
+        image_reports_kb("IMG-1"),
     ]
     for markup in markups:
         assert layout.is_two_per_row(markup), markup.inline_keyboard

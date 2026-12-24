@@ -320,35 +320,6 @@ async def _admin_only(q):
     )
 
 
-async def show_full_menu(q, context, tg_id, admin_only=False):
-    """Show an internal tools view; there are only two main panels.
-
-    ``admin:full`` is the Admin Panel tools view.  ``user:usermenu`` opens the
-    USER PANEL dashboard itself, never a competing third panel.
-    """
-    admin = await is_admin(tg_id)
-    if admin_only:
-        if not admin:
-            await _admin_only(q)
-            return
-        lines = [
-            (_emoji_get('brand.admin', '👑') + " DEIZZEN HOSTINTEL · ADMIN PANEL"),
-            design.ADMIN_RULE,
-            design.display("ALL ADMIN TOOLS"),
-            "",
-            design.note("Administrative sections and user pages for this account."),
-        ]
-        await replace_screen(
-            q, render("\n".join(lines)), markup=admin_full_menu(),
-        )
-        return
-    lines = [
-        design.category(design.GLYPH["menu"], "Menu"), "",
-        design.note("My Account, Notifications, Import, Help & Contact, Send Request and My Invoices. My Reports is inside My Account."),
-    ]
-    await replace_screen(q, render("\n".join(lines)), markup=full_user_menu())
-
-
 async def send_export(q, tg_id, job_id, fmt):
     """Send a stored report as a branded PDF, CSV or Excel file."""
     from bot.report_export import build_scan_export
@@ -505,6 +476,12 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.warning("callback answer failed: %s", e)
     data = q.data
     tg_id = q.from_user.id
+    # Old buttons in old messages open the matching menu v3 screen.  New
+    # screens for My Account, My Reports, Notifications, Import, Help, Send
+    # Request and My Invoices replace the old callbacks below.
+    from bot.menu_v3.router import handle_legacy_callback
+    if await handle_legacy_callback(q, context, tg_id, str(data or "")):
+        return
     nav_state = context.user_data if (
         context is not None and getattr(context, "user_data", None) is not None
     ) else None
@@ -547,32 +524,6 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         from bot.handlers.admin_router import route_admin
         if await route_admin(q, context, tg_id, data):
             return
-
-    # User request history and details.
-    if data.startswith("request:mine") or data.startswith("request:view:"):
-        if not await user_actions_allowed(tg_id):
-            await page_message(
-                q, "Emergency Lockdown",
-                [design.warning("User actions are paused during lockdown.")],
-                markup=back_to_user_menu(), emoji=design.GLYPH["security"],
-            )
-            return
-        allowed, reason = await check_scan_access(tg_id)
-        if not allowed:
-            await _deny(q, "Access Denied", f"Access not allowed: {reason}")
-            return
-        from bot.handlers.requests import show_my_requests, show_request_detail
-        if data.startswith("request:view:"):
-            await show_request_detail(q, tg_id, data.split(":", 2)[2])
-        else:
-            page = 1
-            if ":" in data:
-                try:
-                    page = max(1, int(data.rsplit(":", 1)[-1]))
-                except (TypeError, ValueError):
-                    page = 1
-            await show_my_requests(q, tg_id, page)
-        return
 
     # Report files are sent only on request (PDF / CSV / Excel buttons after a scan).
     if data.startswith("export:"):
@@ -685,18 +636,6 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    # Internal tools views.  These are not third panels.
-    if data == "user:usermenu":
-        await show_full_menu(q, context, tg_id)
-        return
-    if data == "admin:full":
-        if not await is_admin(tg_id):
-            _reset_admin_nav(nav_state)
-            await _admin_only(q)
-            return
-        await show_full_menu(q, context, tg_id, admin_only=True)
-        return
-
     # Scan callbacks are protected even when invoked directly.
     if data.startswith("scan:"):
         if not await user_actions_allowed(tg_id):
@@ -741,37 +680,6 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 emoji=design.GLYPH["denied"],
             )
             return
-        if data.startswith("import:"):
-            from bot.handlers.import_ops import handle_import_callback
-            await handle_import_callback(q, context, tg_id, data)
-            return
-        if data.startswith("user:invoices"):
-            from bot.handlers.invoice_ops import show_user_invoices
-            if data == "user:invoices:history":
-                await show_user_invoices(q, tg_id, 1, history=True)
-                return
-            page = 1
-            if data.startswith("user:invoices:page:"):
-                try:
-                    page = max(1, int(data.rsplit(":", 1)[-1]))
-                except (TypeError, ValueError):
-                    page = 1
-            await show_user_invoices(q, tg_id, page)
-            return
-        if data.startswith("invoice:"):
-            from bot.handlers.invoice_ops import handle_invoice_callback
-            await handle_invoice_callback(q, context, tg_id, data)
-            return
-        if data == "user:notifications":
-            from bot.ui.notifications_view import centre_lines, category_buttons
-            from notifications import centre
-            counts = await centre.unread_counts(tg_id)
-            await replace_screen(
-                q, render("\n".join(centre_lines(counts))),
-                markup=category_buttons(with_nav=True),
-            )
-            return
-
     # Admin actions require admin
     if data.startswith("admin:"):
         if not await is_admin(tg_id):
@@ -870,6 +778,33 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await handle_image_callback(q, context, tg_id, data)
         return
 
+    if data == "user:compare":
+        # Legacy Compare Scans callback stays harmless: no comparison screen
+        # and no data are exposed after the feature was removed from the UI.
+        lines = [
+            design.category(design.GLYPH["denied"], "Feature Not Available"), "",
+            design.note("Compare Scans is not available in the Phase 1 user interface."),
+        ]
+        await replace_screen(q, render("\n".join(lines)), markup=back_to_user_menu())
+        return
+
+    if data == "user:image":
+        if not await user_actions_allowed(tg_id):
+            await page_message(
+                q, "Emergency Lockdown",
+                [design.warning("User actions are paused during lockdown.")],
+                markup=back_to_user_menu(),
+                emoji=design.GLYPH["security"],
+            )
+            return
+        allowed, reason = await check_scan_access(tg_id)
+        if not allowed:
+            await _deny(q, "Access Denied", f"Access not allowed: {reason}")
+            return
+        from bot.handlers.image_ops import show_image_menu
+        await show_image_menu(q, context, tg_id)
+        return
+
     # Route
     if data == "user:host_scanner":
         lines = [
@@ -896,48 +831,6 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             design.note("The tester reports handshake, HTTP status, TLS/SNI and timing."),
         ]
         await replace_screen(q, render("\n".join(lines)), markup=back_to_user_menu())
-    elif data == "user:history" or data.startswith("user:history:page:"):
-        page = data.rsplit(":", 1)[-1] if data.startswith("user:history:page:") else "1"
-        try:
-            page_number = max(1, int(page))
-        except (TypeError, ValueError):
-            page_number = 1
-        await show_user_reports(q, tg_id, page_number)
-    elif data in ("user:history:export", "user:reports:export"):
-        from reports.xlsx_report import history_xlsx
-        from bot.user_identity import get_user_identity
-        rows = await _history_export_rows(tg_id)
-        identity = await get_user_identity(tg_id)
-        doc = history_xlsx(rows, owner=identity)
-        await q.message.reply_document(document=doc, filename="scan-history.xlsx")
-    elif data == "user:compare":
-        # Legacy Compare Scans callback stays harmless: no comparison screen
-        # and no data are exposed after the feature was removed from the UI.
-        lines = [
-            design.category(design.GLYPH["denied"], "Feature Not Available"), "",
-            design.note("Compare Scans is not available in the Phase 1 user interface."),
-        ]
-        await replace_screen(q, render("\n".join(lines)), markup=back_to_user_menu())
-    elif data == "user:reports" or data.startswith("user:reports:"):
-        if data == "user:reports:search":
-            if context is not None and getattr(context, "user_data", None) is not None:
-                context.user_data["reports_search_mode"] = True
-            await page_message(
-                q, "Search My Reports",
-                [design.note("Send the host, target, report reference or status to search.")],
-                markup=back_to_user_menu(),
-            )
-        else:
-            from bot.handlers.user_reports import parse_report_tail, show_user_reports_merged
-            filters = parse_report_tail(data.split("user:reports", 1)[-1].strip(":"))
-            await show_user_reports_merged(q, tg_id, **filters)
-    elif data == "user:image":
-        from bot.handlers.image_ops import show_image_menu
-        await show_image_menu(q, context, tg_id)
-    elif data == "user:account":
-        await show_account(q, tg_id)
-    elif data == "user:help":
-        await show_help(q)
     elif data == "scan:auto":
         context.user_data["scan_mode"] = "auto"
         lines = [
@@ -1566,402 +1459,6 @@ async def handle_scan_cancel(q, tg_id, data):
     except Exception as e:
         logger.exception("cancel message send failed: %s", e)
 
-
-async def _image_history_rows(tg_id, limit=500):
-    """Rows from the Image Scanner store, with root domains for identity."""
-    try:
-        from image_scanner import store
-        rows, _page, _pages, _total = await store.history(tg_id, 1, limit)
-        return rows or []
-    except Exception as e:
-        logger.debug("image history merge skipped: %s", e)
-        return []
-
-
-def _image_identity(row):
-    roots = row.get("root_domains") or []
-    name = str(row.get("filename") or "image")
-    if roots:
-        suffix = roots[0] + ((" + %d more" % (len(roots) - 1)) if len(roots) > 1 else "")
-        return "%s (%s)" % (name, suffix)
-    return "%s (no public domain)" % name
-
-
-def _history_type_label(kind):
-    return {
-        "HOST_SCAN": "Host Scanner",
-        "DISCOVERY": "Subdomain Discovery",
-        "IMAGE_SCAN": "Image Scanner",
-        "PORT_SCAN": "Port & Service Scanner",
-        "WS_TEST": "WebSocket Tester",
-        "SNI_SCAN": "TLS & SNI Scanner",
-    }.get(str(kind or "").upper(), str(kind or "Scan"))
-
-
-async def _history_export_rows(tg_id):
-    from database.db import get_db
-    db = await get_db()
-    scan_rows = await db.fetchall(
-        "SELECT job_id, scan_type, target, status, created_at FROM scan_jobs "
-        "WHERE user_telegram_id=? ORDER BY id DESC LIMIT 1000", (tg_id,),
-    )
-    rows = [{
-        "ref": row.get("job_id"),
-        "kind": _history_type_label(row.get("scan_type")),
-        "target": row.get("target") or "-",
-        "status": row.get("status") or "UNKNOWN",
-        "created_at": row.get("created_at") or "",
-    } for row in scan_rows]
-    for row in await _image_history_rows(tg_id):
-        rows.append({
-            "ref": row.get("image_scan_id"),
-            "kind": "Image Scanner",
-            "target": _image_identity(row),
-            "status": row.get("status") or "UNKNOWN",
-            "created_at": row.get("created_at") or "",
-        })
-    rows.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
-    return rows
-
-
-async def _legacy_show_user_history(q, tg_id, page=1, per_page=8):
-    from database.db import get_db
-    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-    db = await get_db()
-    try:
-        page = max(1, int(page))
-    except (TypeError, ValueError):
-        page = 1
-    scan_rows = await db.fetchall(
-        "SELECT job_id, scan_type, target, status, created_at FROM scan_jobs "
-        "WHERE user_telegram_id=? ORDER BY id DESC LIMIT 500", (tg_id,),
-    )
-    image_rows = await _image_history_rows(tg_id)
-    items = []
-    for row in scan_rows:
-        items.append({
-            "kind": str(row.get("scan_type") or "HOST_SCAN").upper(),
-            "ref": row.get("job_id"),
-            "target": row.get("target") or "-",
-            "status": row.get("status") or "UNKNOWN",
-            "created_at": row.get("created_at") or "",
-            "callback": (
-                "dscan:%s:menu" % row.get("job_id")
-                if str(row.get("scan_type") or "").upper() == "DISCOVERY"
-                else "scanview:%s:menu" % row.get("job_id")
-            ),
-        })
-    for row in image_rows:
-        items.append({
-            "kind": "IMAGE_SCAN",
-            "ref": row.get("image_scan_id"),
-            "target": _image_identity(row),
-            "status": row.get("status") or "UNKNOWN",
-            "created_at": row.get("created_at") or "",
-            "callback": "image:open:%s" % row.get("image_scan_id"),
-        })
-    items.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
-    total = len(items)
-    pages = max(1, (total + per_page - 1) // per_page)
-    page = min(page, pages)
-    start = (page - 1) * per_page
-    shown = items[start:start + per_page]
-    if not shown:
-        await page_message(
-            q, "My Scan History", [design.note("No scans yet.")],
-            markup=back_to_user_menu(), emoji=design.GLYPH["history"],
-        )
-        return
-    lines = [
-        design.category((_emoji_get('ui.glyph_card_index_dividers_e82c39', '🗂️')), "My Scan History"), "",
-        design.field("Page", "%d of %d" % (page, pages)),
-        design.field("Total scans", total),
-        design.note("Tap a scan to reopen its saved record."),
-    ]
-    rows_kb = []
-    pair = []
-    for item in shown:
-        glyph, _ = design.status_word(item["status"])
-        lines.append("")
-        lines.append("%s %s · %s" % (
-            glyph, _history_type_label(item["kind"]), item["ref"],
-        ))
-        lines.append("%s · %s · %s" % (
-            str(item["target"])[:120], item["status"],
-            str(item["created_at"])[:16].replace("T", " "),
-        ))
-        pair.append(InlineKeyboardButton(
-            "%s %s" % (glyph, str(item["target"])[:22]),
-            callback_data=item["callback"],
-        ))
-        if len(pair) == 2:
-            rows_kb.append(pair)
-            pair = []
-    if pair:
-        rows_kb.append(pair)
-    nav = []
-    if page > 1:
-        nav.append(InlineKeyboardButton(
-            ("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="user:history:page:%d" % (page - 1),
-        ))
-    if page < pages:
-        nav.append(InlineKeyboardButton(
-            ("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="user:history:page:%d" % (page + 1),
-        ))
-    if nav:
-        rows_kb.append(nav)
-    rows_kb.append([InlineKeyboardButton(
-        (_emoji_get('ui.export_history_excel_a2ea76', '📗') + " Export History (Excel)"), callback_data="user:history:export",
-    )])
-    rows_kb.append(back_row())
-    rows_kb.append([
-        InlineKeyboardButton(("%s Back to Section" % _emoji_get("navigation.back_section", "↩️")), callback_data="user:usermenu"),
-        InlineKeyboardButton(("%s Back to Main Dashboard" % _emoji_get("navigation.dashboard", '🏠')), callback_data="user:menu"),
-    ])
-    await replace_screen(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(rows_kb))
-
-
-async def show_user_history(q, tg_id, page=1, per_page=8):
-    """Old Scan History route opens the one merged My Reports screen."""
-    return await show_user_reports(q, tg_id, page, per_page)
-
-
-async def show_user_reports(q, tg_id, page=1, per_page=8, **filters):
-    from bot.handlers.user_reports import show_user_reports_merged
-    return await show_user_reports_merged(q, tg_id, page=page, per_page=per_page, **filters)
-
-
-async def _legacy_show_user_reports(q, tg_id, page=1, per_page=8):
-    """The user's own eligible reports, with PDF, CSV and Excel exports."""
-    from database.db import get_db
-    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-    db = await get_db()
-    try:
-        page = max(1, int(page))
-    except (TypeError, ValueError):
-        page = 1
-    scan_rows = await db.fetchall(
-        "SELECT job_id, scan_type, target, status, created_at FROM scan_jobs "
-        "WHERE user_telegram_id=? AND status IN ('COMPLETED','PARTIAL') "
-        "ORDER BY id DESC LIMIT 500", (tg_id,),
-    )
-    image_rows = [
-        row for row in await _image_history_rows(tg_id)
-        if str(row.get("status") or "").upper() in ("COMPLETED", "PARTIAL")
-    ]
-    items = []
-    for row in scan_rows:
-        kind = str(row.get("scan_type") or "HOST_SCAN").upper()
-        ref = row.get("job_id")
-        items.append({
-            "kind": kind, "ref": ref,
-            "target": row.get("target") or "-",
-            "status": row.get("status") or "UNKNOWN",
-            "created_at": row.get("created_at") or "",
-            "open_cb": (
-                "dscan:%s:menu" % ref if kind == "DISCOVERY"
-                else "scanview:%s:menu" % ref
-            ),
-            "download_cb": "export:%s:menu" % ref,
-        })
-    for row in image_rows:
-        ref = row.get("image_scan_id")
-        items.append({
-            "kind": "IMAGE_SCAN", "ref": ref,
-            "target": _image_identity(row),
-            "status": row.get("status") or "UNKNOWN",
-            "created_at": row.get("created_at") or "",
-            "open_cb": "image:open:%s" % ref,
-            "download_cb": "image:export:%s:menu" % ref,
-        })
-    items.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
-    total = len(items)
-    pages = max(1, (total + per_page - 1) // per_page)
-    page = min(page, pages)
-    shown = items[(page - 1) * per_page:page * per_page]
-    if not shown:
-        await page_message(
-            q, "My Reports", [design.note("No completed reports yet.")],
-            markup=back_to_user_menu(), emoji=design.GLYPH["report"],
-        )
-        return
-    lines = [
-        design.category(design.GLYPH["report"], "My Reports"), "",
-        design.field("Page", "%d of %d" % (page, pages)),
-        design.field("Saved reports", total),
-        design.note("Open a report or download PDF, CSV or Excel."),
-        design.note("Every report belongs to the account that owns the scan."),
-    ]
-    buttons = []
-    for item in shown:
-        glyph, _ = design.status_word(item["status"])
-        lines.append("")
-        lines.append("%s %s · %s" % (
-            design.GLYPH["report"], _history_type_label(item["kind"]), item["ref"],
-        ))
-        lines.append("%s · %s · %s" % (
-            str(item["target"])[:120], item["status"],
-            str(item["created_at"])[:16].replace("T", " "),
-        ))
-        buttons.append([InlineKeyboardButton(
-            ("%s " + _emoji_get('ui.glyph_open_file_folder_ccb8de', '📂') + " %s") % (glyph, str(item["target"])[:28]),
-            callback_data=item["open_cb"],
-        )])
-        buttons.append([InlineKeyboardButton(
-            (_emoji_get('reports.download', '📥') + " Download"),
-            callback_data=item["download_cb"],
-        )])
-    nav = []
-    if page > 1:
-        nav.append(InlineKeyboardButton(
-            ("%s Prev" % _emoji_get("navigation.previous", '⬅️')), callback_data="user:reports:page:%d" % (page - 1),
-        ))
-    if page < pages:
-        nav.append(InlineKeyboardButton(
-            ("%s Next" % _emoji_get("navigation.next", '➡️')), callback_data="user:reports:page:%d" % (page + 1),
-        ))
-    if nav:
-        buttons.append(nav)
-    buttons.append(back_row())
-    buttons.append([
-        InlineKeyboardButton(("%s Back to Section" % _emoji_get("navigation.back_section", "↩️")), callback_data="user:usermenu"),
-        InlineKeyboardButton(("%s Back to Main Dashboard" % _emoji_get("navigation.dashboard", '🏠')), callback_data="user:menu"),
-    ])
-    await replace_screen(q, render("\n".join(lines)), markup=InlineKeyboardMarkup(buttons))
-
-
-async def show_account(q, tg_id):
-    from security.auth import get_user
-    from database.db import get_db
-    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-    u = await get_user(tg_id)
-    if not u or int(u.get("telegram_id") or 0) != int(tg_id):
-        await page_message(
-            q, "My Account", [design.note("No account found.")],
-            markup=back_to_user_menu(), emoji=design.GLYPH["user"],
-        )
-        return
-    db = await get_db()
-
-    async def _count(sql, params):
-        try:
-            row = await db.fetchone(sql, params)
-            return int((row or {}).get("c") or 0)
-        except Exception:
-            return 0
-
-    host_total = await _count(
-        "SELECT COUNT(*) c FROM scan_jobs WHERE user_telegram_id=?", (tg_id,),
-    )
-    host_completed = await _count(
-        "SELECT COUNT(*) c FROM scan_jobs WHERE user_telegram_id=? AND status='COMPLETED'",
-        (tg_id,),
-    )
-    discovery_total = await _count(
-        "SELECT COUNT(*) c FROM scan_jobs WHERE user_telegram_id=? AND scan_type='DISCOVERY'",
-        (tg_id,),
-    )
-    image_total = await _count(
-        "SELECT COUNT(*) c FROM image_scans WHERE user_telegram_id=?", (tg_id,),
-    )
-    image_reports = await _count(
-        "SELECT COUNT(*) c FROM image_scans WHERE user_telegram_id=? "
-        "AND status IN ('COMPLETED','PARTIAL')", (tg_id,),
-    )
-    try:
-        from notifications.centre import total_unread
-        unread = await total_unread(tg_id)
-    except Exception:
-        unread = 0
-    username = str(u.get("username") or "").strip()
-    if username and not username.startswith("@"):
-        username = "@" + username
-    glyph, state_word = design.status_word(u.get("state"))
-    lines = [
-        category_line((_emoji_get('ui.glyph_bust_in_silhouette_ec12ea', '👤')), "My Account"), "",
-        design.field("Telegram ID", u.get("telegram_id")),
-        design.field("Username", username or "-"),
-        design.field("Display name", u.get("display_name") or "-"),
-        design.field("Account state", "%s %s" % (glyph, state_word)),
-        design.field("Registered", str(u.get("created_at") or "-")[:16]),
-        design.field("Last activity", str(u.get("last_activity") or "-")[:16]),
-        "",
-        design.category((_emoji_get('ui.glyph_bar_chart_f63294', '📊')), "Personal Activity"),
-        design.field("Host scans", host_total),
-        design.field("Completed scans", host_completed),
-        design.field("Discovery sessions", discovery_total),
-        design.field("Image scans", image_total),
-        design.field("Saved reports", host_completed + image_reports),
-        design.field("Unread notifications", unread),
-    ]
-    content = [
-        [InlineKeyboardButton((_emoji_get('reports.generate', '📄') + " My Reports"), callback_data="user:reports"),
-         InlineKeyboardButton((_emoji_get('notifications.center', '🔔') + " Notifications"), callback_data="notif:ALL")],
-        [InlineKeyboardButton((_emoji_get('user.import', '📥') + " Import"), callback_data="import:menu"),
-         InlineKeyboardButton((_emoji_get('user.help', '❓') + " Help & Contact"), callback_data="user:help")],
-    ]
-    navigation = [
-        [InlineKeyboardButton(BACK, callback_data="nav:back"),
-         InlineKeyboardButton(BACK_SECTION, callback_data="user:usermenu")],
-        [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
-    ]
-    markup = layout.make_keyboard(content, navigation)
-    await replace_screen(q, render("\n".join(lines)), markup=markup)
-
-
-async def show_help(q):
-    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-    contact_user = (Config.CONTACT_USERNAME or "@deizzen").strip() or "@deizzen"
-    if not contact_user.startswith("@"):
-        contact_user = "@" + contact_user
-    telegram_url = "https://t.me/%s" % contact_user.lstrip("@")
-    phone_display = getattr(Config, "CONTACT_PHONE", "011 448 9522")
-    whatsapp_display = getattr(Config, "CONTACT_WHATSAPP", "011 44895 22")
-    whatsapp_username = getattr(Config, "CONTACT_WHATSAPP_USERNAME", "@deizzen001")
-    digits = "".join(ch for ch in whatsapp_display if ch.isdigit())
-    international = digits
-    if digits.startswith("0") and len(digits) >= 10:
-        international = "254" + digits[1:]
-    whatsapp_url = "https://wa.me/%s" % international
-    lines = [
-        category_line((_emoji_get('ui.glyph_black_question_mark_ornament_a7c1b8', '❓')), "Help and Contact"), "",
-        design.category((_emoji_get('ui.glyph_left_pointing_magnifying_glass_4019c4', '🔍')), "Host Scanner"),
-        design.field("Automatic", "Submit one hostname, URL or IP address"),
-        design.field("Custom", "Select one or more scan categories"),
-        design.field("Bulk", "Submit multiple hosts; each host keeps its result"),
-        design.category((_emoji_get('ui.glyph_right_pointing_magnifying_glass_032312', '🔎')), "Subdomain Discovery"),
-        design.field("Input", "A public domain name"),
-        design.field("Output", "Verified, priority, limited and rejected candidates"),
-        design.category((_emoji_get('ui.glyph_frame_with_picture_91a642', '🖼️')), "Image Scanner"),
-        design.field("Input", "Upload a screenshot or send an image"),
-        design.field("Output", "OCR targets → Host Scanner / Subdomain Discovery"),
-        design.category((_emoji_get('ui.glyph_globe_with_meridians_c21061', '🌐')), "WebSocket Tester"),
-        design.field("Command", "/ws <wss://endpoint>"),
-        design.category((_emoji_get('ui.glyph_inbox_tray_c7c7f3', '📥')), "Universal Import"),
-        design.field("Input", ".txt or .csv file, or pasted values"),
-        design.category((_emoji_get('ui.glyph_card_index_dividers_e82c39', '🗂️')), "History, Reports and Account"),
-        design.field("History", "/history"),
-        design.field("Account", "/account"),
-        design.field("Notifications", "/notifications"),
-        "",
-        design.category((_emoji_get('ui.glyph_telephone_receiver_72215e', '📞')), "Contact the Administrator"),
-        design.field("Telegram", "%s · %s" % (contact_user, telegram_url)),
-        design.field("WhatsApp", "%s · %s" % (whatsapp_display, whatsapp_username)),
-        design.field("Phone", phone_display),
-        "",
-        design.note("All tools are also available as buttons on the dashboard."),
-    ]
-    markup = layout.make_keyboard([
-        [InlineKeyboardButton((_emoji_get('ui.telegram_f52820', '✈️') + " Telegram"), url=telegram_url),
-         InlineKeyboardButton((_emoji_get('ui.whatsapp_a30a2d', '💬') + " WhatsApp"), url=whatsapp_url)],
-        [InlineKeyboardButton(BACK, callback_data="nav:back"),
-         InlineKeyboardButton(BACK_SECTION, callback_data="user:usermenu")],
-        [InlineKeyboardButton(MAIN_DASHBOARD, callback_data="user:menu")],
-    ])
-    await replace_screen(q, render("\n".join(lines)), markup=markup)
-
-
-# Admin helpers
 
 def admin_page(title, lines, footer_lines=None):
     """One administrative page in the shared control-panel style."""

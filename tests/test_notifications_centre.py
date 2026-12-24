@@ -4,7 +4,6 @@ from pathlib import Path
 import pytest
 
 from bot.ui import design
-from bot.ui.notifications_view import centre_lines, category_lines, category_buttons
 from notifications import centre
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,40 +65,6 @@ async def test_unknown_category_is_refused():
         await centre.add(1001, "NOT_A_CATEGORY", "system")
 
 
-async def test_centre_page_lists_every_category_with_a_glyph():
-    await centre.notify_host_registered(1001, "e.example.com", 3)
-    counts = await centre.unread_counts(1001)
-    lines = centre_lines(counts)
-    text = "\n".join(lines)
-    assert "NOTIFICATIONS CENTRE" in design.unstyle(text)
-    for category in centre.CATEGORY_ORDER:
-        glyph, title = centre.CATEGORIES[category]
-        assert "%s %s" % (glyph, title) in text
-    buttons = [button for row in category_buttons().inline_keyboard for button in row]
-    assert len(buttons) == len(centre.CATEGORY_ORDER) + 1
-    assert any(button.callback_data == "notif:ALL" for button in buttons)
-    rows = category_buttons().inline_keyboard
-    assert all(len(row) == 2 for row in rows[:-1])
-    assert 1 <= len(rows[-1]) <= 2
-
-
-async def test_category_page_shows_host_detail_time_and_status():
-    await centre.notify_host_registered(1001, "f.example.com", 12)
-    rows = await centre.list_for(1001, centre.REGISTERED_HOSTS)
-    text = "\n".join(category_lines(centre.REGISTERED_HOSTS, rows, unread=1))
-    plain = design.unstyle(text)
-    assert "REGISTERED HOSTS" in plain
-    assert "f.example.com" in text
-    assert "#12" in text
-    assert "NEW" in text
-    assert "UNREAD: 1" in text
-
-
-async def test_empty_category_page_is_honest():
-    text = "\n".join(category_lines(centre.SYSTEM, []))
-    assert "No events in this category." in text
-
-
 def test_host_acknowledgement_leaves_the_main_page():
     commands = (ROOT / "bot" / "handlers" / "commands.py").read_text(encoding="utf-8")
     assert "New host registered" not in commands
@@ -108,12 +73,14 @@ def test_host_acknowledgement_leaves_the_main_page():
 
 
 def test_the_centre_is_reachable_from_both_panels():
-    for name in ("user_kb.py", "admin_kb.py"):
-        text = (ROOT / "bot" / "keyboards" / name).read_text(encoding="utf-8")
-        assert 'callback_data="notif:ALL"' in text
+    user_kb = (ROOT / "bot" / "keyboards" / "user_kb.py").read_text(encoding="utf-8")
+    admin_kb = (ROOT / "bot" / "keyboards" / "admin_kb.py").read_text(encoding="utf-8")
+    assert 'callback_data="v3:notif:all:1"' in user_kb
+    menu = (ROOT / "bot" / "menu_v3" / "admin.py").read_text(encoding="utf-8")
+    assert "v3:admin:notif" in menu
     main = (ROOT / "main.py").read_text(encoding="utf-8")
     assert 'CommandHandler("notifications"' in main
-    assert 'pattern=r"^notif:"' in main
+    assert 'pattern=r"^v3:"' in main
 
 
 def test_requests_stay_a_separate_category():

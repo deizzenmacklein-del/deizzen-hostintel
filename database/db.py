@@ -76,6 +76,7 @@ class Database:
             ("registry_entries", "updated_at", "TEXT"),
             ("notifications", "ref_type", "TEXT"),
             ("notifications", "ref_id", "TEXT"),
+            ("notifications", "dismissed_at", "TEXT"),
             ("admin_messages", "broadcast_id", "TEXT"),
             ("admin_messages", "message_type", "TEXT DEFAULT 'TEXT'"),
             ("admin_messages", "subject", "TEXT"),
@@ -175,6 +176,7 @@ class Database:
             (1, "phase1_complete_system_schema"),
             (2, "phase1_completion_hardening"),
             (3, "registry_links_indexes_and_scan_columns"),
+            (4, "menu_v3_screen_state"),
         ):
             cur = await self.conn.execute(
                 "SELECT COUNT(*) FROM schema_migrations WHERE version=?", (version,),

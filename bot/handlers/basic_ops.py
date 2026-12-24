@@ -21,53 +21,20 @@ async def history_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not allowed:
         await denied(update, f"Access not allowed: {reason}")
         return
-    from bot.handlers.user_reports import build_report_view, report_items
-    items = await report_items(tg_id)
-    text, markup = build_report_view(items, page=1)
-    await update.message.reply_text(
-        render(text), parse_mode="HTML", reply_markup=markup,
-    )
+    from bot.menu_v3.router import open_screen
+    await open_screen(update.message, context, tg_id, "v3:acct:reports:1")
+
 
 async def account_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
-    from security.auth import get_user
-    u = await get_user(tg_id)
-    if not u:
-        await reply(update, "My Account", [design.note("No account found.")],
-                    emoji=design.GLYPH["user"], markup=back_to_user_menu())
-        return
-    lines = design.signature("My Account")
-    lines.append("")
-    lines.append(design.field("Telegram ID", u["telegram_id"]))
-    lines.append(design.field("Username", u["username"]))
-    lines.append(design.field("State", u["state"]))
-    lines.append(design.field("Registered", u["created_at"]))
-    lines.append(design.field("Last activity", u["last_activity"]))
-    await update.message.reply_text(
-        render("\n".join(lines)), parse_mode="HTML", reply_markup=back_to_user_menu(),
-    )
+    from bot.menu_v3.router import open_screen
+    await open_screen(update.message, context, tg_id, "v3:acct")
+
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    lines = design.signature("Help and Commands")
-    lines.append("")
-    for tool, cmd in (
-        ("Host scanner", "/scan <target>"),
-        ("Ports and services", "/ports <host> [ports]"),
-        ("Image Scanner", "/image · or send a screenshot"),
-        ("WebSocket test", "/ws <endpoint>"),
-        ("Subdomain discovery", "/discover <domain>"),
-        ("Scan history", "/history"),
-        ("Account", "/account"),
-        ("Daily report preview", "/previewdaily (owner)"),
-        ("Investigation engines", "/engines (admin)"),
-        ("HTTP benchmark", "/benchmark <target> [requests] (admin)"),
-    ):
-        lines.append(design.field(tool, cmd))
-    lines.append("")
-    lines.append(design.note("Every tool is also a button on the dashboard."))
-    await update.message.reply_text(
-        render("\n".join(lines)), parse_mode="HTML", reply_markup=back_to_user_menu(),
-    )
+    tg_id = update.effective_user.id
+    from bot.menu_v3.router import open_screen
+    await open_screen(update.message, context, tg_id, "v3:help")
 
 
 async def engines_command(update: Update, context: ContextTypes.DEFAULT_TYPE):

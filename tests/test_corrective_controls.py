@@ -583,29 +583,26 @@ async def test_inspect_all_never_exceeds_the_server_side_limit(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_my_reports_and_scan_history_paginate():
-    from bot.handlers import callbacks
+    from bot.menu_v3.router import dispatch_v3
     from bot.ui.formatting import plain
     from database.db import get_db, now_iso
 
     db = await get_db()
-    for index in range(10):
+    for index in range(11):
         await db.insert("scan_jobs", {
             "job_id": "SCAN-page-%02d" % index, "user_telegram_id": 1001,
             "scan_type": "HOST_SCAN", "target": "host%d.example.com" % index,
             "status": "COMPLETED", "created_at": now_iso(), "finished_at": now_iso(),
         })
     q = _Query()
-    await callbacks.show_user_reports(q, 1001, page=2, per_page=8)
-    text = design.unstyle(plain(q.message.replies[-1][0])).upper()
-    assert "PAGE: 2 OF 2" in text
-    assert "HOST0.EXAMPLE.COM" in text
-
-    import bot.handlers.cb_compat as cb_compat
-    q = _Query()
-    await cb_compat.show_user_history(q, 1001, page=2, per_page=8)
-    text = design.unstyle(plain(q.message.replies[-1][0])).upper()
-    assert "PAGE: 2 OF 2" in text
-    assert "SCAN-PAGE-00" in text
+    await dispatch_v3(q, _Context(), 1001, "v3:acct:days:7:2")
+    entry = q.message.edits[-1] if q.message.edits else q.message.replies[-1]
+    markup = entry[1].get("reply_markup")
+    calls = [button.callback_data for row in markup.inline_keyboard for button in row]
+    assert "v3:acct:days:7:1" in calls
+    assert "v3:acct:days:7:3" in calls
+    text = plain(entry[0]).upper()
+    assert "LAST 7 DAYS" in text
 
 
 @pytest.mark.asyncio
