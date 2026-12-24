@@ -107,21 +107,15 @@ def result_text(scan):
     selected = [item for item in targets if item.get("selected")]
     scanned = [link for link in links if link.get("kind") == "HOST_SCAN"]
     discovered = [link for link in links if link.get("kind") == "DISCOVERY"]
-    completed = len([link for link in scanned if str(link.get("status")).upper() == "COMPLETED"])
-    failed = len([link for link in scanned if str(link.get("status")).upper() in (
-        "FAILED", "PARTIAL", "CANCELLED", "INTERRUPTED",
-    )])
-    discovery_completed = len([
-        link for link in discovered if str(link.get("status")).upper() == "COMPLETED"
-    ])
-    discovery_failed = len([
-        link for link in discovered if str(link.get("status")).upper() in (
-            "FAILED", "PARTIAL", "CANCELLED", "INTERRUPTED",
-        )
-    ])
-    scanned_targets = {str(link.get("target") or "") for link in scanned}
-    awaiting_scan = max(0, len(selected) - len(scanned_targets))
-    remaining_selected = max(0, len(selected) - len(scanned))
+    host_completed = len([link for link in scanned if str(link.get("status")).upper() == "COMPLETED"])
+    host_failed = len([link for link in scanned if str(link.get("status")).upper() in ("FAILED", "ERROR", "CANCELLED", "INTERRUPTED")])
+    host_partial = len([link for link in scanned if str(link.get("status")).upper() == "PARTIAL"])
+    host_waiting = len([link for link in scanned if str(link.get("status")).upper() in ("RUNNING", "PENDING")])
+    host_scanned = host_completed + host_failed + host_partial
+    discovery_completed = len([link for link in discovered if str(link.get("status")).upper() == "COMPLETED"])
+    discovery_failed = len([link for link in discovered if str(link.get("status")).upper() in ("FAILED", "ERROR", "CANCELLED", "INTERRUPTED")])
+    discovery_partial = len([link for link in discovered if str(link.get("status")).upper() == "PARTIAL"])
+    discovery_waiting = len([link for link in discovered if str(link.get("status")).upper() in ("RUNNING", "PENDING")])
     hostnames = len([item for item in targets if item.get("host_type") in (
         "hostname", "subdomain", "root domain",
     )])
@@ -135,25 +129,26 @@ def result_text(scan):
         design.field("OCR characters", len(scan.get("extracted_text") or "")),
         design.field("Extracted hostnames", hostnames),
         design.field("Root domains", len(roots)),
-        design.field("IP addresses extracted", scan.get("ip_count") or 0),
+        design.field("IP addresses", scan.get("ip_count") or 0),
         "",
         design.category("🎯", "Target Selection"),
-        design.field("Selected targets", "%d / %d" % (len(selected), len(targets))),
-        *([design.field("Remaining selected targets", remaining_selected)] if not scanned and not discovered else []),
+        design.field("Selected targets", len(selected)),
+        design.field("Remaining targets", max(0, len(targets) - len(selected))),
+        design.field("Total targets", len(targets)),
         "",
         design.category("🖥️", "Host Scan Progress"),
-        design.field("Scan operations completed", len(scanned)),
-        design.field("Scanned targets", len(scanned_targets)),
-        design.field("Successful results", completed),
-        design.field("Failed or inconclusive", failed),
-        design.field("Targets awaiting scanning", awaiting_scan),
+        design.field("Scans run", len(scanned)),
+        design.field("Scanned", host_scanned),
+        design.field("Successful", host_completed),
+        design.field("Failed", host_failed + host_partial),
+        design.field("Waiting", host_waiting),
         "",
         design.category("🔎", "Discovery Progress"),
-        design.field("Discovery operations", len(discovered)),
-        design.field("Completed discovery operations", discovery_completed),
-        design.field("Failed or inconclusive discovery", discovery_failed),
-        design.field("Discovery candidates awaiting", max(0, len(discovered) - discovery_completed - discovery_failed)),
-        design.field("Linked investigations", len(links)),
+        design.field("Discovery runs", len(discovered)),
+        design.field("Completed", discovery_completed),
+        design.field("Failed", discovery_failed + discovery_partial),
+        design.field("Waiting", discovery_waiting),
+        design.field("Linked", len(links)),
     ]
     if not scan.get("ip_count") and not scanned and not discovered:
         lines.append(design.note(

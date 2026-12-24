@@ -728,7 +728,7 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
             design.category((_emoji_get('ui.glyph_desktop_computer_716bbe', '🖥️')), "Image · Host Scanner"), "",
             design.field("Image scan", scan_id),
             design.field("Selected", len(requested)),
-            design.field("This batch", len(targets)),
+            *([design.field("This batch", len(targets))] if len(requested) > BATCH_HOST_LIMIT else []),
             design.note("Starting the existing Host Scanner runs."),
         ])),
         parse_mode="HTML",
@@ -807,7 +807,9 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
         except Exception as e:
             logger.debug("batch cancel edit failed: %s", e)
         return
+    roots_count = len({item.get("root_domain") for item in requested if item.get("root_domain")})
     lines = [
+        design.field("Roots", roots_count),
         design.field("Selected targets", len(requested)),
         design.field("Inspected in this batch", len(targets)),
         design.field("Completed", completed),
@@ -855,7 +857,7 @@ async def _discover_roots(q, context, tg_id, scan, roots):
             design.category(design.GLYPH["discovery"], "Image · Subdomain Discovery"), "",
             design.field("Image scan", scan_id),
             design.field("Selected roots", len(requested)),
-            design.field("This batch", len(roots)),
+            *([design.field("This batch", len(roots))] if len(requested) > BATCH_DISCOVERY_LIMIT else []),
             design.note("Each root starts a separate Subdomain Discovery session."),
         ])),
         parse_mode="HTML",
@@ -935,6 +937,7 @@ async def _discover_roots(q, context, tg_id, scan, roots):
             logger.debug("discovery cancel edit failed: %s", e)
         return
     lines = [
+        design.field("Roots", len(requested)),
         design.field("Selected roots", len(requested)),
         design.field("Inspected in this batch", len(roots)),
         design.field("Completed", completed),
