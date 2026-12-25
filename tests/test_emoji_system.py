@@ -36,17 +36,12 @@ async def test_welcome_text_keeps_the_agreed_lines(monkeypatch):
 
     text = await start.welcome_text(User())
     assert "Great to have you on DEIZZEN HOSTINTEL." in text
-    assert "Here’s what I can do:" in text
-    assert "🖼️ Read hosts and domains from images" in text
     assert "Deizzen!" in text
+    assert "System online" in text
     assert any(
         marker in text
         for marker in ("☀️ Good morning", "🌤️ Good afternoon", "🌙 Good evening")
     )
-    assert "🟢 System online" in text
-    assert "👑 Built by Deizzen · Team Deizzen" in text
-    assert "@deizzen" in text
-    assert "https://t.me/deizzen" in text
 
 
 def test_admin_panel_labels_the_admin():

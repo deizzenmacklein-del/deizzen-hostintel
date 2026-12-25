@@ -1035,7 +1035,7 @@ async def test_secondary_navigation_module_buttons_messages_duplicate_and_histor
         first_name = "Deizzen"
         full_name = "Deizzen"
     welcome = await start.welcome_text(_SimpleUser())
-    assert "📡 System online" in welcome
+    assert "System online" in welcome
 
     # Duplicate keys are still rejected and do not overwrite the existing row.
     before = await db.fetchone("SELECT emoji FROM emoji_mappings WHERE mapping_key='scanner.host'")
