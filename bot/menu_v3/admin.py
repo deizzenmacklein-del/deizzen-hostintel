@@ -100,7 +100,7 @@ async def screen_admin_overview(q, context, tg_id):
     lines = [
         "📊 ADMIN OVERVIEW",
         "",
-        "👥 Users: %d · ✅ Active: %d" % (users, active),
+        "👥 Users: %d · 🟢 Active: %d" % (users, active),
         "🛰️ Scans today: %d" % scans_today,
         "🎫 Open requests: %d" % open_requests,
         "⏳ Proofs waiting: %d" % proofs,
@@ -323,10 +323,10 @@ async def screen_admin_user_confirm(q, context, tg_id, action, target_id):
         "🆔 User: %s" % target_id,
         "⚠️ This action changes the account access now.",
         "",
-        "👉 Press ✅ Confirm to continue or ❌ Cancel to keep the current state.",
+        "👉 Press 👍 Confirm to continue or ❌ Cancel to keep the current state.",
     ]
     buttons = [
-        btn("✅ Confirm", "v3:admin:udoa:%s:%s" % (action, target_id)),
+        btn("👍 Confirm", "v3:admin:udoa:%s:%s" % (action, target_id)),
         btn("❌ Cancel", "v3:admin:user:%s" % target_id),
     ]
     await show(q, "\n".join(lines), keyboard(
@@ -488,7 +488,7 @@ async def screen_registry_filter(q, context, tg_id):
     ]
     buttons = [
         btn("🗃️ All", "v3:admin:regf:all"),
-        btn("✅ Active", "v3:admin:regf:active"),
+        btn("🟢 Active", "v3:admin:regf:active"),
         btn("📡 Monitored", "v3:admin:regf:monitoring"),
         btn("⚠️ Issues", "v3:admin:regf:issues"),
     ]
@@ -1058,10 +1058,10 @@ async def screen_admin_request(q, context, tg_id, request_id):
         "",
         "💬 Reply: %s" % (row.get("response") or "No reply yet."),
         "",
-        "👉 Choose ✅ Reply to answer the user or ❌ Mark Unresolved.",
+        "👉 Choose ↩️ Reply to answer the user or ❌ Mark Unresolved.",
     ]
     buttons = [
-        btn("✅ Reply", "v3:admin:req:reply:%s:RESOLVED" % request_id),
+        btn("↩️ Reply", "v3:admin:req:reply:%s:RESOLVED" % request_id),
         btn("❌ Mark Unresolved", "v3:admin:req:reply:%s:UNRESOLVED" % request_id),
     ]
     await show(q, "\n".join(lines), keyboard(

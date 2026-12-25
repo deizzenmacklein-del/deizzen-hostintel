@@ -75,10 +75,10 @@ async def _request_preview(update, context, flow):
         "3️⃣ Description: %s" % flow.get("description"),
         "4️⃣ Reference: %s" % (flow.get("reference") or "-"),
         "",
-        "👉 Press ✅ Send to submit, ✏️ Edit to change it, or ❌ Cancel.",
+        "👉 Press 📤 Send to submit, ✏️ Edit to change it, or ❌ Cancel.",
     ]
     await _reply_screen(update, "\n".join(lines), keyboard([
-        btn("✅ Send", "v3:req:send"),
+        btn("📤 Send", "v3:req:send"),
         btn("✏️ Edit", "v3:req:edit"),
         btn("❌ Cancel", "v3:req:cancel"),
     ]))
@@ -230,9 +230,9 @@ async def preview_import_text(update, context, tg_id, filename, raw):
         if len(invalid) > 10:
             lines.append("  … and %d more invalid lines." % (len(invalid) - 10))
         lines.append("")
-    lines.append("👉 Press ✅ Import to store it, or ❌ Cancel to stop.")
+    lines.append("👉 Press 📥 Import to store it, or ❌ Cancel to stop.")
     await _reply_screen(update, "\n".join(lines), keyboard([
-        btn("✅ Import", "v3:import:confirm"),
+        btn("📥 Import", "v3:import:confirm"),
         btn("❌ Cancel", "v3:import:cancel"),
     ]))
     return True

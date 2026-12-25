@@ -477,7 +477,7 @@ async def test_my_account_screens_render_sample_layout_and_exports():
     await dispatch_v3(q, ctx, 5005, "v3:acct")
     lines = [line for line in _pre_lines(_raw(q)) if line]
     text = "\n".join(lines)
-    assert "👤 MY ACCOUNT" in text and "👋 Alice · ✅ Active" in text
+    assert "👤 MY ACCOUNT" in text and "👋 Alice · 🟢 Active" in text
     for label in ("Scans", "This week", "Hosts", "Images"):
         assert label in text
     assert lines[0] == "👤 MY ACCOUNT"
