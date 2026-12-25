@@ -945,13 +945,13 @@ async def test_every_core_screen_exposes_back_section_and_dashboard_controls():
         markup = _markup_screen(update.callback_query)
         assert markup is not None, data
         labels = _labels(markup)
-        assert labels[-3:-1] == ["⬅️ Back", "🏠 Menu"]
+        assert labels[-3:-1] == ["⬅️ Back", "📂 Menu"]
         assert "Main Dashboard" in labels[-1], (data, labels)
         assert all(1 <= len(row) <= 2 for row in markup.inline_keyboard), data
         for label in labels:
             assert has_emoji(label), (data, label)
     for markup in (import_menu_kb(), full_user_menu()):
-        assert _labels(markup)[-3:-1] == ["⬅️ Back", "🏠 Menu"]
+        assert _labels(markup)[-3:-1] == ["⬅️ Back", "📂 Menu"]
         assert "Main Dashboard" in _labels(markup)[-1]
 
 

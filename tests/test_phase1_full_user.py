@@ -131,7 +131,7 @@ def test_standard_navigation_labels_on_core_keyboards():
         assert "🏠 Back to Main Dashboard" in labels, labels
     assert "notif:MENU" not in _callbacks(main_panel_kb())
     v3_labels = _labels(import_menu_kb())
-    assert v3_labels[-3:-1] == ["⬅️ Back", "🏠 Menu"]
+    assert v3_labels[-3:-1] == ["⬅️ Back", "📂 Menu"]
     assert "Main Dashboard" in v3_labels[-1]
     assert all(has_emoji(label) for label in v3_labels)
     for markup in (import_menu_kb(), image_menu_kb()):

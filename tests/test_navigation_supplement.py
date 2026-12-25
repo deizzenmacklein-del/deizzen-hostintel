@@ -140,7 +140,7 @@ def test_all_navigation_labels_are_standard_and_emoji_prefixed():
     for markup in (full_user_menu(), import_menu_kb()):
         rows = markup.inline_keyboard
         assert rows[-2][0].text == "⬅️ Back"
-        assert rows[-2][1].text == "🏠 Menu"
+        assert rows[-2][1].text == "📂 Menu"
         assert "Main Dashboard" in rows[-1][0].text
         assert all(1 <= len(row) <= 2 for row in rows)
         for label in _labels(markup):

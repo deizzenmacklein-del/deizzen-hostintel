@@ -197,7 +197,7 @@ async def test_merged_reports_lists_every_scan_type_and_status():
     markup = _v3_markup(q)
     assert all(1 <= len(row) <= 2 for row in markup.inline_keyboard)
     assert markup.inline_keyboard[-2][0].text == "⬅️ Back"
-    assert markup.inline_keyboard[-2][1].text == "🏠 Menu"
+    assert markup.inline_keyboard[-2][1].text == "📂 Menu"
     page_one = [b for b in _v3_buttons(q) if b.callback_data.startswith("v3:acct:card:")]
     assert len(page_one) == 5
     assert "Next ▶️" in [b.text for b in _v3_buttons(q)]

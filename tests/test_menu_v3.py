@@ -120,7 +120,7 @@ def _assert_screen_rules(q):
     assert markup is not None
     rows = markup.inline_keyboard
     assert len(rows) >= 2, _labels(markup)
-    assert rows[-2][0].text == "⬅️ Back" and rows[-2][1].text == "🏠 Menu", _labels(markup)
+    assert rows[-2][0].text == "⬅️ Back" and rows[-2][1].text == "📂 Menu", _labels(markup)
     assert "Main Dashboard" in rows[-1][0].text, _labels(markup)
     for row in rows:
         assert 1 <= len(row) <= 2, [[b.text for b in r] for r in rows]

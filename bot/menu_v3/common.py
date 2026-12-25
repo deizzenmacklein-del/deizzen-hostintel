@@ -18,7 +18,7 @@ from bot.ui.formatting import render, esc
 
 PER_PAGE = 5
 BACK_LABEL = "⬅️ Back"
-MENU_LABEL = "🏠 Menu"
+MENU_LABEL = "📂 Menu"
 
 # A leading emoji is required before any button label text.
 _EMOJI_HEAD = re.compile(
