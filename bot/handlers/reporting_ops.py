@@ -879,7 +879,7 @@ async def handle_wizard_callback(q, tg_id, ud, parts):
                     document=result["doc"], filename=result["filename"],
                 )
                 await q.message.reply_text(
-                    render("📥 <b>Report File Ready</b>\n📄 Choose the next action below."),
+                    render("📥 <b>Report File Ready</b>"),
                     parse_mode="HTML", reply_markup=controls,
                 )
             except Exception:
