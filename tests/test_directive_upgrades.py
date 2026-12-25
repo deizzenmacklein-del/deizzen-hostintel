@@ -193,13 +193,15 @@ async def test_automatic_image_scan_runs_investigations_and_sends_one_summary(mo
         update, context, 7101, _png_bytes(), "shot.png", "image/png",
     )
 
-    assert set(seen_hosts) == {"api.wattex.com", "www.example.com"}
-    assert seen_roots == ["wattex.com", "example.com"]
+    # Phase 3: only the main (first public) root domain starts selected.
+    assert set(seen_hosts) == {"api.wattex.com"}
+    assert seen_roots == ["wattex.com"]
     latest = await store.latest_scan(7101)
     assert latest["selected_method"] == "AUTO_INVESTIGATION"
+    # The host failed but discovery succeeded, so the batch is partial.
     assert latest["status"] == "PARTIAL"
     kinds = [link["kind"] for link in latest["links"]]
-    assert kinds.count("HOST_SCAN") == 2 and kinds.count("DISCOVERY") == 2
+    assert kinds.count("HOST_SCAN") == 1 and kinds.count("DISCOVERY") == 1
     output = visible("\n".join(text for text, _markup in update.message.edits + update.message.replies))
     assert "IMAGE INVESTIGATION COMPLETED" in output
     assert "IMAGE SCAN COMPLETED" not in output

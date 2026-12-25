@@ -248,7 +248,6 @@ async def screen_user_menu(q, context, tg_id, admin_ctx=None):
         "🏠 MAIN MENU",
         "",
         "👋 %s" % safe_text(_user_name(await _user(tg_id))),
-        "ℹ️ Choose a section below.",
     ]
     await show(q, "\n".join(lines), keyboard(buttons, menu="v3:menu"))
 
@@ -1426,7 +1425,7 @@ ADMIN_COMMANDS = [
     ("🛡️ Admin panel", "/admin (admin)"),
     ("🧠 Investigation engines", "/engines (admin)"),
     ("⚡ HTTP benchmark", "/benchmark <target> [requests] (admin)"),
-    ("✅ Approve user", "/approve <user_id> (admin)"),
+    ("👍 Approve user", "/approve <user_id> (admin)"),
     ("❌ Reject user", "/reject <user_id> (admin)"),
     ("⛔ Block user", "/block <user_id> (admin)"),
     ("⏸️ Suspend user", "/suspend <user_id> (admin)"),

@@ -474,6 +474,9 @@ async def handle_admin_callback(q, context, tg_id, data):
     if sub == "user":
         await a.screen_admin_user(q, context, tg_id, parts[3] if len(parts) > 3 else 0)
         return
+    if sub == "uact":
+        await a.screen_admin_user_activity(q, context, tg_id, parts[3] if len(parts) > 3 else 0)
+        return
     if sub == "uconf":
         await a.screen_admin_user_confirm(
             q, context, tg_id, parts[3] if len(parts) > 3 else "",

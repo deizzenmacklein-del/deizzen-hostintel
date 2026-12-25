@@ -56,6 +56,9 @@ async def scan_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await scan_targets(update, context, targets)
 
 
+BULK_SCAN_MAX_TARGETS = 10
+
+
 async def scan_targets(update, context, targets):
     """Run a scan for one or more targets. Guarded by access, lockdown and rate limit."""
     tg_id = update.effective_user.id
@@ -66,15 +69,23 @@ async def scan_targets(update, context, targets):
     if not allowed:
         await denied(update, f"Access not allowed: {reason}")
         return
-    if not await rate_limit_check(tg_id, "scan"):
-        await denied(update, "Rate limit exceeded. Try again later.", title="Rate Limit")
-        return
     mode = context.user_data.get("scan_mode", "auto")
     cats = context.user_data.get("scan_cats", [])
     bulk = len(targets) > 1 or mode == "bulk"
     if bulk:
+        if len(targets) > BULK_SCAN_MAX_TARGETS:
+            await denied(
+                update,
+                "You sent %d targets. Bulk scan allows at most %d targets in one batch. "
+                "Remove the extra targets and try again." % (len(targets), BULK_SCAN_MAX_TARGETS),
+                title="Too Many Targets",
+            )
+            return
         await run_bulk_scan(update, context, targets, mode, cats)
     else:
+        if not await rate_limit_check(tg_id, "scan"):
+            await denied(update, "Rate limit exceeded. Try again later.", title="Rate Limit")
+            return
         await run_single_scan(update, context, targets[0], mode, cats)
 
 
@@ -93,7 +104,37 @@ async def run_bulk_scan(update, context, targets, mode, cats):
         ])),
         parse_mode="HTML",
     )
+    from security.rate_limiter import check_rate_limit
+    per_minute = int(Config.SCANS_PER_MINUTE or 0)
+    if per_minute < len(targets):
+        await update.message.reply_text(
+            render("\n".join([
+                design.category(design.GLYPH["bad"], "Rate Limit"), "",
+                design.field("Bulk reference", bulk_id),
+                design.field("Targets in this batch", len(targets)),
+                design.field("Scans allowed per minute", per_minute),
+                design.note("The configured per-minute limit is below the batch size. Send a smaller batch or ask an admin to raise the limit."),
+            ])),
+            parse_mode="HTML", reply_markup=back_to_user_menu(),
+        )
+        return
     for index, target in enumerate(targets, start=1):
+        # Each target in a bulk batch counts against the per-user rate limit.
+        if not check_rate_limit(f"{tg_id}:scan", per_minute):
+            await update_bulk_item(bulk_id, index, status="FAILED", error="Rate limit exceeded.")
+            for pending_index in range(index, len(targets) + 1):
+                await update_bulk_item(bulk_id, pending_index, status="FAILED", error="Rate limit exceeded.")
+            bulk = await refresh_bulk_operation(bulk_id)
+            await update.message.reply_text(
+                render("\n".join([
+                    design.category(design.GLYPH["bad"], "Rate Limit"), "",
+                    design.field("Bulk reference", bulk_id),
+                    design.field("Rate-limited target", index),
+                    design.note("Rate limit exceeded. Try again later."),
+                ])),
+                parse_mode="HTML", reply_markup=back_to_user_menu(),
+            )
+            return
         job_id = _job_id()
         await update_bulk_item(bulk_id, index, scan_id=job_id, status="RUNNING")
         try:

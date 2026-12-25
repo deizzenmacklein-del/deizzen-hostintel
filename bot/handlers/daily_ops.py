@@ -33,7 +33,6 @@ async def _send_fallback_controls(message, report_row, filename, controls):
             design.category("📥", "Daily Report Download"),
             design.field("📅 Report date", report_row.get("report_date")),
             design.field("📄 File", filename),
-            design.note("📋 Choose the next action below."),
         ])),
         reply_markup=controls, parse_mode="HTML",
         disable_web_page_preview=True,

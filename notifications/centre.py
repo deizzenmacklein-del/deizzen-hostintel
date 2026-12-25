@@ -14,7 +14,7 @@ SYSTEM = "SYSTEM"
 # Glyph, title and order of each category.
 CATEGORIES = {
     REGISTERED_HOSTS: ("🗂️", "Registered Hosts"),
-    USER_REQUESTS: ("📝", "User Requests"),
+    USER_REQUESTS: ("📝", "Access Requests"),
     DISCOVERY_UPDATES: ("🌐", "Discovery Updates"),
     SYSTEM: ("⚙️", "System Notifications"),
 }

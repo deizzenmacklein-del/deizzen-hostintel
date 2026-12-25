@@ -57,7 +57,7 @@ async def send_document_with_controls(message, document, filename,
             text_sender = getattr(message, "reply_text", None)
             if text_sender is not None:
                 await text_sender(
-                    render("📥 <b>Report File Ready</b>\n📄 Choose the next action below."),
+                    render("📥 <b>Report File Ready</b>"),
                     parse_mode="HTML",
                     reply_markup=controls,
                 )
