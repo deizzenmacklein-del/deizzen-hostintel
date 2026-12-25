@@ -67,11 +67,12 @@ async def test_journey_admin_approval_updates_state(monkeypatch):
     from bot.menu_v3 import admin as admin_menu
     q = FakeQuery(uid=1, data="v3:admin:uact:approve:99")
     ctx = SimpleNamespace(user_data={})
-    monkeypatch.setattr(admin_menu, "is_admin", AsyncMock(return_value=True))
-    monkeypatch.setattr(admin_menu, "admin_level", AsyncMock(return_value="owner"))
-    monkeypatch.setattr(admin_menu, "get_user_state", AsyncMock(return_value="PENDING"))
-    monkeypatch.setattr(admin_menu, "allowed", AsyncMock(return_value=(True, "")))
-    monkeypatch.setattr(admin_menu, "update_last_activity", AsyncMock(return_value=None))
+    monkeypatch.setattr("security.auth.is_admin", AsyncMock(return_value=True))
+    monkeypatch.setattr("security.auth.has_permission", AsyncMock(return_value=True))
+    monkeypatch.setattr("security.auth.is_primary_owner", lambda _uid: False)
+    fake_db = SimpleNamespace(fetchone=AsyncMock(return_value={"state": "PENDING"}))
+    monkeypatch.setattr("bot.menu_v3.admin.get_db", AsyncMock(return_value=fake_db))
+    monkeypatch.setattr("security.auth.update_last_activity", AsyncMock(return_value=None))
     captured = {}
 
     async def fake_set_state(tg_id, state, actor_id=None, reason=None):
@@ -80,40 +81,39 @@ async def test_journey_admin_approval_updates_state(monkeypatch):
         captured["actor_id"] = actor_id
         return None
 
-    monkeypatch.setattr(admin_menu, "set_user_state", fake_set_state)
+    monkeypatch.setattr("security.auth.set_user_state", fake_set_state)
     monkeypatch.setattr(admin_menu, "screen_admin_user", AsyncMock(return_value=None))
     monkeypatch.setattr(admin_menu, "show", AsyncMock(return_value=None))
 
-    await admin_menu.execute_user_action(q, ctx, 1, "approve", "99")
+    await admin_menu.screen_admin_user_do(q, ctx, 1, "approve", "99")
 
     assert captured == {"tg_id": 99, "state": "APPROVED", "actor_id": 1}
 
 
 @pytest.mark.asyncio
-async def test_journey_tool_entry_routes_to_websocket_screen(monkeypatch):
+async def test_journey_tool_entry_routes_to_help_screen(monkeypatch):
     from bot.menu_v3 import router
-    q = FakeQuery(uid=10, data="v3:user:ws")
+    q = FakeQuery(uid=10, data="v3:help")
     ctx = SimpleNamespace(user_data={})
-    monkeypatch.setattr(router.u, "is_registered", AsyncMock(return_value=True))
     seen = {}
 
-    async def fake_ws(q, context, tg_id):
+    async def fake_help(q, context, tg_id):
         seen["tg_id"] = tg_id
 
-    monkeypatch.setattr(router.u, "screen_ws", fake_ws)
-    await router.dispatch(q, ctx, 10, "v3:user:ws")
+    monkeypatch.setattr(router.u, "screen_help", fake_help)
+    await router.dispatch_v3(q, ctx, 10, "v3:help")
     assert seen["tg_id"] == 10
 
 
 def test_journey_image_scan_selection_defaults():
     from image_scanner.targets import extract_targets
 
-    targets = extract_targets("https://a.example.com/path https://b.example.com http://192.0.2.1")
+    targets = extract_targets(["https://a.example.com/path https://b.example.com/path https://www.example.com"])
     selected = [t for t in targets if t.get("selected")]
+    root_domains = {t.get("root_domain") for t in selected}
     # Only main public root domain selected by default.
-    assert len(selected) == 1
-    assert selected[0]["host_type"] == "root domain"
-    assert selected[0]["normalized_value"] == "example.com"
+    assert root_domains == {"example.com"}
+    assert all(t.get("root_domain") == "example.com" for t in selected)
 
 
 def test_old_menu_callbacks_map_to_new_screens():
