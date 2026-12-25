@@ -105,12 +105,10 @@ async def screen_admin_overview(q, context, tg_id):
         "🎫 Open requests: %d" % open_requests,
         "⏳ Proofs waiting: %d" % proofs,
         "❤️ System health: %s" % health,
-        "",
-        "👉 Choose a section below.",
     ]
     buttons = [
         btn("👥 Users", "v3:admin:users:pending:1"),
-        btn("🎫 Request Inbox", "v3:admin:reqinbox:open:1"),
+        btn("🎫 Support Tickets", "v3:admin:reqinbox:open:1"),
         btn("🧾 Invoice Proofs", "admin:inv:proofs"),
         btn("🛰️ Scans Today", "v3:admin:scans:today:1"),
     ]
@@ -121,8 +119,10 @@ async def screen_admin_overview(q, context, tg_id):
 
 USER_FILTERS = {
     "pending": ("⏳ Pending", ("PENDING",)),
-    "active": ("✅ Active", ("APPROVED",)),
-    "blocked": ("⛔ Blocked", ("BLOCKED", "SUSPENDED", "REJECTED", "REVOKED")),
+    "approved": ("👍 Approved", ("APPROVED",)),
+    "suspended": ("⏸️ Suspended", ("SUSPENDED",)),
+    "blocked": ("⛔ Blocked", ("BLOCKED",)),
+    "rejected": ("👎 Rejected", ("REJECTED",)),
 }
 
 
@@ -131,6 +131,9 @@ async def screen_admin_users(q, context, tg_id, mode="pending", page=1, query=No
         return
     db = await get_db()
     mode = mode if mode in USER_FILTERS else "pending"
+    # normalize legacy mode names
+    if mode == "active":
+        mode = "approved"
     label, states = USER_FILTERS[mode]
     params = list(states)
     where = "state IN (%s)" % ",".join("?" for _ in states)
@@ -143,18 +146,44 @@ async def screen_admin_users(q, context, tg_id, mode="pending", page=1, query=No
         tuple(params),
     )
     shown, page, pages, total = paginate(rows, page)
+    # summary counts
+    all_users = await db.fetchall("SELECT state, last_activity FROM users")
+    total_users = len(all_users)
+    from datetime import datetime, timedelta
+    today = datetime.utcnow().date()
+    active_today = 0
+    counts = {"PENDING":0,"APPROVED":0,"SUSPENDED":0,"BLOCKED":0,"REJECTED":0}
+    for r in all_users:
+        st = str(r.get("state") or "").upper()
+        if st in counts:
+            counts[st]+=1
+        la = r.get("last_activity")
+        try:
+            if la and str(la)[:10] == str(today):
+                active_today += 1
+        except Exception:
+            pass
     lines = [
         "👥 USERS",
         "",
-        "🗂️ View: %s · 📊 %d users" % (label, total),
+        "📊 Total: %d" % total_users,
+        "🟢 Active today: %d" % active_today,
+        "⏳ Pending: %d" % counts["PENDING"],
+        "👍 Approved: %d" % counts["APPROVED"],
+        "⏸️ Suspended: %d" % counts["SUSPENDED"],
+        "⛔ Blocked: %d" % counts["BLOCKED"],
+        "👎 Rejected: %d" % counts["REJECTED"],
     ]
     if query:
         lines.append("🔎 Search: %s" % safe_text(query))
     lines.append("")
+    lines.append("🗂️ View: %s · 📊 %d users" % (label, total))
     buttons = [
         btn("⏳ Pending", "v3:admin:users:pending:1"),
-        btn("✅ Active", "v3:admin:users:active:1"),
+        btn("👍 Approved", "v3:admin:users:approved:1"),
+        btn("⏸️ Suspended", "v3:admin:users:suspended:1"),
         btn("⛔ Blocked", "v3:admin:users:blocked:1"),
+        btn("👎 Rejected", "v3:admin:users:rejected:1"),
         btn("🔎 Search", "v3:admin:usearch"),
     ]
     if not shown:
@@ -185,6 +214,10 @@ async def screen_admin_user(q, context, tg_id, target_id):
         return
     scans = int((await db.fetchone(
         "SELECT COUNT(*) c FROM scan_jobs WHERE user_telegram_id=?", (target_id,)) or {}).get("c") or 0)
+    discoveries = int((await db.fetchone(
+        "SELECT COUNT(*) c FROM discovery_sessions WHERE user_telegram_id=?", (target_id,)) or {}).get("c") or 0)
+    images = int((await db.fetchone(
+        "SELECT COUNT(*) c FROM image_scans WHERE user_telegram_id=?", (target_id,)) or {}).get("c") or 0)
     requests = int((await db.fetchone(
         "SELECT COUNT(*) c FROM user_requests WHERE user_telegram_id=?", (target_id,)) or {}).get("c") or 0)
     invoices = int((await db.fetchone(
@@ -200,6 +233,8 @@ async def screen_admin_user(q, context, tg_id, target_id):
         "📅 Joined: %s" % fmt_date(user.get("created_at")),
         "🕘 Last activity: %s" % fmt_datetime(user.get("last_activity")),
         "🛰️ Scans: %d" % scans,
+        "🌐 Discoveries: %d" % discoveries,
+        "🖼️ Images: %d" % images,
         "🎫 Requests: %d" % requests,
         "🧾 Invoices: %d" % invoices,
         "",
@@ -208,20 +243,60 @@ async def screen_admin_user(q, context, tg_id, target_id):
     buttons = []
     state_code = str(user.get("state") or "").upper()
     if state_code == "PENDING":
-        buttons.append(btn("✅ Approve", "v3:admin:uconf:approve:%s" % target_id))
+        buttons.append(btn("👍 Approve", "v3:admin:uconf:approve:%s" % target_id))
+        buttons.append(btn("👎 Reject", "v3:admin:uconf:reject:%s" % target_id))
     if state_code != "APPROVED":
         buttons.append(btn("♻️ Activate", "v3:admin:uconf:activate:%s" % target_id))
     if state_code != "SUSPENDED":
         buttons.append(btn("⏸️ Suspend", "v3:admin:uconf:suspend:%s" % target_id))
     if state_code != "BLOCKED":
         buttons.append(btn("⛔ Block", "v3:admin:uconf:block:%s" % target_id))
+    buttons.append(btn("🕘 Activity", "v3:admin:uact:%s" % target_id))
     buttons.append(btn("📄 More User Tools", "admin:ua:user:%s" % target_id))
     await show(q, "\n".join(lines), keyboard(
         buttons, back="v3:admin:users:pending:1", menu="v3:admin"))
 
 
+async def screen_admin_user_activity(q, context, tg_id, target_id):
+    if not await _allowed(q, tg_id, "user_management", "request_approval"):
+        return
+    db = await get_db()
+    user = await db.fetchone("SELECT * FROM users WHERE telegram_id=?", (int(target_id),))
+    if not user:
+        text, markup = error_page(
+            "User Not Found", "That Telegram ID has no user record.",
+            "Open Users and choose a user from the list.",
+            back="v3:admin:users:pending:1", menu="v3:admin",
+        )
+        await show(q, text, markup)
+        return
+    scans = await db.fetchall(
+        "SELECT job_id, scan_type, status, target, created_at FROM scan_jobs WHERE user_telegram_id=? ORDER BY id DESC LIMIT 20",
+        (int(target_id),))
+    audits = await db.fetchall(
+        "SELECT action, target_type, created_at FROM audit_logs WHERE actor_telegram_id=? ORDER BY id DESC LIMIT 20",
+        (int(target_id),))
+    lines = ["🕘 USER ACTIVITY", "", "🆔 User: %s" % target_id, ""]
+    # merge by created_at descending
+    items = []
+    for r in scans:
+        items.append((r.get("created_at"), "Scan %s · %s · %s" % (r.get("job_id"), r.get("scan_type"), r.get("status"))))
+    for r in audits:
+        items.append((r.get("created_at"), "Account: %s · %s" % (r.get("action"), r.get("target_type"))))
+    items.sort(key=lambda x: str(x[0] or ""), reverse=True)
+    if not items:
+        lines.append("📭 No recent activity.")
+    else:
+        for _, txt in items[:20]:
+            lines.append("• " + str(txt))
+    await show(q, "\n".join(lines), keyboard(
+        [btn("👤 Back to User", "v3:admin:user:%s" % target_id)],
+        back="v3:admin:user:%s" % target_id, menu="v3:admin"))
+
+
 ACTION_WORD = {
     "approve": ("✅ APPROVE USER", "APPROVED", "approve"),
+    "reject": ("👎 REJECT USER", "REJECTED", "reject"),
     "activate": ("♻️ ACTIVATE USER", "APPROVED", "activate"),
     "suspend": ("⏸️ SUSPEND USER", "SUSPENDED", "suspend"),
     "block": ("⛔ BLOCK USER", "BLOCKED", "block"),
@@ -269,6 +344,18 @@ async def screen_admin_user_do(q, context, tg_id, action, target_id):
     from security.auth import set_user_state
     from bot.menu_v3.alerts import alert_user
     title, new_state, verb = info
+    # Already-processed guard for approval/rejection
+    db = await get_db()
+    user = await db.fetchone("SELECT state FROM users WHERE telegram_id=?", (int(target_id),))
+    cur = str((user or {}).get("state") or "").upper()
+    if action in ("approve", "reject") and cur not in ("PENDING",):
+        text, markup = error_page(
+            "Already Processed", "This request is no longer pending (current: %s)." % cur,
+            "Open the user card to review the current state.",
+            back="v3:admin:user:%s" % target_id, menu="v3:admin",
+        )
+        await show(q, text, markup)
+        return
     try:
         await set_user_state(int(target_id), new_state, actor_id=tg_id,
                              reason="Administrator action: %s" % action)
@@ -817,9 +904,6 @@ async def screen_system(q, context, tg_id):
         return
     lines = [
         "⚙️ SYSTEM ADMINISTRATION",
-        "",
-        "👉 Every administrator tool is grouped here.",
-        "ℹ️ Choose a tool below; each opens its own screen.",
     ]
     buttons = [btn(label, cb) for label, cb in SYSTEM_LINKS]
     await show(q, "\n".join(lines), keyboard(buttons, menu="v3:admin"))
@@ -911,7 +995,7 @@ async def screen_admin_messages(q, context, tg_id):
     buttons = [
         btn("✉️ One User", "admin:msg:one:1"),
         btn("📢 All Users", "admin:msg:all"),
-        btn("🎫 Request Inbox", "v3:admin:reqinbox:open:1"),
+        btn("🎫 Support Tickets", "v3:admin:reqinbox:open:1"),
         btn("🕘 Sent", "admin:msg:history"),
     ]
     await show(q, "\n".join(lines), keyboard(buttons, menu="v3:admin"))
@@ -929,7 +1013,7 @@ async def screen_request_inbox(q, context, tg_id, mode="open", page=1):
         rows = await db.fetchall("SELECT * FROM user_requests ORDER BY id DESC LIMIT 500")
     shown, page, pages, total = paginate(rows, page)
     lines = [
-        "🎫 REQUEST INBOX",
+        "🎫 SUPPORT TICKETS",
         "",
         "📊 %d requests · 🗂️ %s" % (total, "Open" if mode == "open" else "All"),
         "",
