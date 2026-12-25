@@ -80,14 +80,14 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 try:
                     import json as _json
                     update_data["result_json"] = _json.dumps(r)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
             await db.update("scan_jobs", update_data, "job_id=?", (job_id,))
             try:
                 from notifications.centre import notify_scan_lifecycle
                 await notify_scan_lifecycle(tg_id, job_id, "SNI_SCAN", target, "CANCELLED")
-            except Exception:
-                pass
+            except Exception as e:
+                logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
             await msg.edit_text(
                 render("\n".join([
                     design.category(design.GLYPH["warning"], "SNI Analysis Cancelled"), "",
@@ -115,8 +115,8 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             from notifications.centre import notify_scan_lifecycle
             await notify_scan_lifecycle(tg_id, job_id, "SNI_SCAN", target, "COMPLETED")
-        except Exception:
-            pass
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
         store_scan(job_id, "SNI_SCAN", r, report, summary=None, user_id=tg_id)
         try:
             import json as _json
@@ -151,8 +151,8 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             try:
                 from notifications.centre import notify_scan_lifecycle
                 await notify_scan_lifecycle(tg_id, job_id, "SNI_SCAN", target, "CANCELLED")
-            except Exception:
-                pass
+            except Exception as e:
+                logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
             await msg.edit_text(
                 render("\n".join([
                     design.category(design.GLYPH["warning"], "SNI Analysis Cancelled"), "",
@@ -168,8 +168,8 @@ async def sni_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             from notifications.centre import notify_scan_lifecycle
             await notify_scan_lifecycle(tg_id, job_id, "SNI_SCAN", target, "FAILED")
-        except Exception:
-            pass
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
         await msg.edit_text(
             render("\n".join([
                 design.category(design.GLYPH["bad"], "SNI Analysis Failed"), "",

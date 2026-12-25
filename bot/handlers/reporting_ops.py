@@ -959,8 +959,8 @@ async def generate_export(q, tg_id, fmt, reference, image=False):
             ])),
             parse_mode="HTML",
         )
-    except Exception:
-        pass
+    except Exception as e:
+        logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
     try:
         await q.message.reply_document(
             document=result["doc"], filename=result["filename"],
@@ -1216,8 +1216,8 @@ async def toggle_template_option(q, tg_id, option):
     config = dict(DEFAULT_TEMPLATE)
     try:
         config.update(json.loads(row.get("config_json") or "{}"))
-    except Exception:
-        pass
+    except Exception as e:
+        logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
     if section_key:
         sections = [s for s in (config.get("sections") or []) if s in [k for k, _l in TEMPLATE_SECTION_CHOICES]]
         if section_key in sections:

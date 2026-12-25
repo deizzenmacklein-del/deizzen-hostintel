@@ -171,8 +171,8 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 tg_id, job_id, "PORT_SCAN", host,
                 "CANCELLED" if was_cancelled else "COMPLETED",
             )
-        except Exception:
-            pass
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
         store_scan(job_id, "PORT_SCAN", scan, report, summary=summary, user_id=tg_id)
         try:
             import json as _json
@@ -208,8 +208,8 @@ async def ports_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             from notifications.centre import notify_scan_lifecycle
             await notify_scan_lifecycle(tg_id, job_id, "PORT_SCAN", host, "FAILED")
-        except Exception:
-            pass
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
         await msg.edit_text(
             render("\n".join([
                 design.category(design.GLYPH["bad"], "Port Diagnostics Failed"), "",

@@ -700,13 +700,13 @@ async def _entry_search(update, context):
     if not await can_message_users(tg_id):
         try:
             await q.answer("Administrator permission required.", show_alert=True)
-        except Exception:
-            pass
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
         return ConversationHandler.END
     try:
         await q.answer()
-    except Exception:
-        pass
+    except Exception as e:
+        logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
     await show_admin_search_prompt(q)
     return WAIT_SEARCH
 
@@ -730,13 +730,13 @@ async def _entry(update, context):
     if not await can_message_users(tg_id):
         try:
             await q.answer("Administrator permission required.", show_alert=True)
-        except Exception:
-            pass
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
         return ConversationHandler.END
     try:
         await q.answer()
-    except Exception:
-        pass
+    except Exception as e:
+        logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
     parts = str(q.data or "").split(":")
     try:
         target_id = int(parts[3])
@@ -929,8 +929,8 @@ async def cancel_callback(update, context):
     q = update.callback_query
     try:
         await q.answer()
-    except Exception:
-        pass
+    except Exception as e:
+        logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
     context.user_data.pop(TARGET_KEY, None)
     context.user_data.pop(REF_KEY, None)
     context.user_data.pop("admin_broadcast_media", None)
@@ -958,13 +958,13 @@ async def _entry_broadcast_media(update, context):
     if not await can_message_users(tg_id):
         try:
             await q.answer("Administrator permission required.", show_alert=True)
-        except Exception:
-            pass
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
         return ConversationHandler.END
     try:
         await q.answer()
-    except Exception:
-        pass
+    except Exception as e:
+        logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
     data = context.user_data
     if data.get("admin_broadcast_scope"):
         kind = "photo" if str(q.data or "").endswith(":photo") else "document"

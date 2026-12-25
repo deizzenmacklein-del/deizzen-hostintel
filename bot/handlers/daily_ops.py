@@ -79,7 +79,8 @@ async def _download(q, report_row, text, report_id):
         try:
             await method(reply_markup=None)
             break
-        except Exception:
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
             continue
     return sent
 
