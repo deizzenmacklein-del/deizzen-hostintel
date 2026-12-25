@@ -697,7 +697,7 @@ async def send_broadcast_media(q, context, tg_id):
                           detail=(caption or filename)[:240],
                           dedupe_key="admin_message:%s" % delivery_id)
             except Exception as e:
-                logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+                logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
             delivered += 1
         except Exception as e:
             await update_delivery(delivery_id, "FAILED", error=str(e)[:300])
@@ -787,7 +787,7 @@ async def send_broadcast(q, context, tg_id):
                 await add(recipient, SYSTEM, "admin_message", subject="Message from the administrator",
                           detail=text[:240], dedupe_key="admin_message:%s" % delivery_id)
             except Exception as e:
-                logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+                logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
             delivered += 1
         except Exception as e:
             await update_delivery(delivery_id, "FAILED", error=str(e)[:300])
@@ -1404,7 +1404,7 @@ async def send_broadcast_report(q, context, tg_id):
                               detail=caption[:240],
                               dedupe_key="admin_message:%s" % delivery_id)
                 except Exception as e:
-                    logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+                    logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
                 delivered += 1
             except Exception as exc:
                 await update_delivery(delivery_id, "FAILED", error=str(exc)[:400])

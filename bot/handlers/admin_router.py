@@ -92,7 +92,7 @@ async def route_admin(q, context, tg_id, data):
                     % (section, view, fmt), severity="WARNING",
                 )
             except Exception as e:
-                logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+                logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
             await _denied(q, "Unsupported administrative export section or view.")
             return True
         if not await _allow(q, tg_id, *required):
@@ -104,7 +104,7 @@ async def route_admin(q, context, tg_id, data):
                     % (section, view, fmt), severity="WARNING",
                 )
             except Exception as e:
-                logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+                logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
             return True
         if fmt not in ("xlsx", "csv"):
             await _screen(q, "\n".join([
@@ -145,7 +145,7 @@ async def route_admin(q, context, tg_id, data):
                 % (section, view, fmt, range_key, len(query or "")),
             )
         except Exception as e:
-            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
         from bot.ui.delivery import send_document_with_controls
         try:
             await send_document_with_controls(

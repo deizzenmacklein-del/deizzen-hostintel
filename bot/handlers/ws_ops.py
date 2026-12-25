@@ -103,13 +103,13 @@ async def ws_run(update: Update, context: ContextTypes.DEFAULT_TYPE, endpoint):
                     import json as _json
                     update_data["result_json"] = _json.dumps(r)
                 except Exception as e:
-                    logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+                    logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
             await db.update("scan_jobs", update_data, "job_id=?", (job_id,))
             try:
                 from notifications.centre import notify_scan_lifecycle
                 await notify_scan_lifecycle(tg_id, job_id, "WS_TEST", endpoint, "CANCELLED")
             except Exception as e:
-                logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+                logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
             await msg.edit_text(
                 render("\n".join([
                     design.category(design.GLYPH["warning"], "WebSocket Test Cancelled"), "",
@@ -139,7 +139,7 @@ async def ws_run(update: Update, context: ContextTypes.DEFAULT_TYPE, endpoint):
             from notifications.centre import notify_scan_lifecycle
             await notify_scan_lifecycle(tg_id, job_id, "WS_TEST", endpoint, "COMPLETED")
         except Exception as e:
-            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
         store_scan(job_id, "WS_TEST", r, report, summary=None, user_id=tg_id)
         try:
             import json as _json
@@ -175,7 +175,7 @@ async def ws_run(update: Update, context: ContextTypes.DEFAULT_TYPE, endpoint):
                 from notifications.centre import notify_scan_lifecycle
                 await notify_scan_lifecycle(tg_id, job_id, "WS_TEST", endpoint, "CANCELLED")
             except Exception as e:
-                logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+                logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
             await msg.edit_text(
                 render("\n".join([
                     design.category(design.GLYPH["warning"], "WebSocket Test Cancelled"), "",
@@ -192,7 +192,7 @@ async def ws_run(update: Update, context: ContextTypes.DEFAULT_TYPE, endpoint):
             from notifications.centre import notify_scan_lifecycle
             await notify_scan_lifecycle(tg_id, job_id, "WS_TEST", endpoint, "FAILED")
         except Exception as e:
-            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
         await msg.edit_text(
             render("\n".join([
                 design.category(design.GLYPH["bad"], "WebSocket Test Failed"), "",

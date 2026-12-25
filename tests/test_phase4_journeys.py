@@ -1,4 +1,119 @@
+import pytest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 from bot.menu_v3.router import legacy_target
+from bot.handlers import start as start_handler
+
+
+class FakeMsg:
+    def __init__(self):
+        self.replies = []
+        self.reply_markup = None
+
+    async def reply_text(self, text, reply_markup=None, **kwargs):
+        self.replies.append((text, reply_markup))
+        return self
+
+
+class FakeUpdate:
+    def __init__(self, uid=7001, name="New <User>", username="newu"):
+        self.effective_user = SimpleNamespace(id=uid, full_name=name, username=username, first_name=name)
+        self.effective_chat = SimpleNamespace(id=uid)
+        self.message = FakeMsg()
+
+
+class FakeQuery:
+    def __init__(self, uid=11, data="v3:user:menu"):
+        self.data = data
+        self.from_user = SimpleNamespace(id=uid)
+        self.message = FakeMsg()
+        self.edited = []
+
+    async def answer(self, *a, **k):
+        return None
+
+    async def edit_message_text(self, text, reply_markup=None, **kwargs):
+        self.edited.append({"text": text, "reply_markup": reply_markup})
+        return self.message
+
+    async def edit_message_reply_markup(self, reply_markup=None):
+        return self.message
+
+
+@pytest.mark.asyncio
+async def test_journey_registration_creates_pending_request(monkeypatch):
+    upd = FakeUpdate()
+    ctx = SimpleNamespace(user_data={})
+    monkeypatch.setattr(start_handler, "is_lockdown_active", AsyncMock(return_value=False))
+    monkeypatch.setattr(start_handler, "ensure_primary_owner_record", AsyncMock(return_value=None))
+    monkeypatch.setattr(start_handler, "ensure_backup_owner_record", AsyncMock(return_value=None))
+    monkeypatch.setattr(start_handler, "create_user", AsyncMock(return_value={"state": "PENDING"}))
+    monkeypatch.setattr(start_handler, "notify_admins_new_registration", AsyncMock(return_value=None))
+    monkeypatch.setattr(start_handler, "log_audit", AsyncMock(return_value=None))
+    monkeypatch.setattr(start_handler, "is_primary_owner", lambda _uid: False)
+
+    await start_handler.start_command(upd, ctx)
+
+    assert upd.message.replies
+    text = upd.message.replies[-1][0]
+    assert "REQUEST RECEIVED" in text
+    assert "Awaiting approval" in text
+    assert "New &lt;User&gt;" in text  # HTML-escaped
+
+
+@pytest.mark.asyncio
+async def test_journey_admin_approval_updates_state(monkeypatch):
+    from bot.menu_v3 import admin as admin_menu
+    q = FakeQuery(uid=1, data="v3:admin:uact:approve:99")
+    ctx = SimpleNamespace(user_data={})
+    monkeypatch.setattr(admin_menu, "is_admin", AsyncMock(return_value=True))
+    monkeypatch.setattr(admin_menu, "admin_level", AsyncMock(return_value="owner"))
+    monkeypatch.setattr(admin_menu, "get_user_state", AsyncMock(return_value="PENDING"))
+    monkeypatch.setattr(admin_menu, "allowed", AsyncMock(return_value=(True, "")))
+    monkeypatch.setattr(admin_menu, "update_last_activity", AsyncMock(return_value=None))
+    captured = {}
+
+    async def fake_set_state(tg_id, state, actor_id=None, reason=None):
+        captured["tg_id"] = tg_id
+        captured["state"] = state
+        captured["actor_id"] = actor_id
+        return None
+
+    monkeypatch.setattr(admin_menu, "set_user_state", fake_set_state)
+    monkeypatch.setattr(admin_menu, "screen_admin_user", AsyncMock(return_value=None))
+    monkeypatch.setattr(admin_menu, "show", AsyncMock(return_value=None))
+
+    await admin_menu.execute_user_action(q, ctx, 1, "approve", "99")
+
+    assert captured == {"tg_id": 99, "state": "APPROVED", "actor_id": 1}
+
+
+@pytest.mark.asyncio
+async def test_journey_tool_entry_routes_to_websocket_screen(monkeypatch):
+    from bot.menu_v3 import router
+    q = FakeQuery(uid=10, data="v3:user:ws")
+    ctx = SimpleNamespace(user_data={})
+    monkeypatch.setattr(router.u, "is_registered", AsyncMock(return_value=True))
+    seen = {}
+
+    async def fake_ws(q, context, tg_id):
+        seen["tg_id"] = tg_id
+
+    monkeypatch.setattr(router.u, "screen_ws", fake_ws)
+    await router.dispatch(q, ctx, 10, "v3:user:ws")
+    assert seen["tg_id"] == 10
+
+
+def test_journey_image_scan_selection_defaults():
+    from image_scanner.targets import extract_targets
+
+    targets = extract_targets("https://a.example.com/path https://b.example.com http://192.0.2.1")
+    selected = [t for t in targets if t.get("selected")]
+    # Only main public root domain selected by default.
+    assert len(selected) == 1
+    assert selected[0]["host_type"] == "root domain"
+    assert selected[0]["normalized_value"] == "example.com"
 
 
 def test_old_menu_callbacks_map_to_new_screens():

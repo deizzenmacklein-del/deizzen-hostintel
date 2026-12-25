@@ -694,7 +694,7 @@ async def _mark_discovery_cancelled(db, job_id, msg, host, overview=None, tg_id=
                 "job_id=?", (job_id,),
             )
         except Exception as e:
-            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
     lines = [
         discovery_cancelled_text(host, job_id),
         "",
@@ -713,7 +713,7 @@ async def _mark_discovery_cancelled(db, job_id, msg, host, overview=None, tg_id=
                 render("\n".join(lines)), parse_mode="HTML", reply_markup=markup,
             )
         except Exception as e:
-            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
 
 
 async def _load_previous_discovery(db, tg_id, target, current_job_id):
@@ -731,7 +731,7 @@ async def _load_previous_discovery(db, tg_id, target, current_job_id):
             import json as _json
             payload = _json.loads(row.get("result_json") or "{}")
         except Exception as e:
-            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
             continue
         if not isinstance(payload, dict):
             continue
@@ -792,7 +792,7 @@ async def _persist_network_intel(db, job_id, host, discovery):
         try:
             await db.conn.rollback()
         except Exception as e:
-            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
         logger.debug("network intelligence persistence skipped: %s", e)
 
 
@@ -1175,7 +1175,7 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
                 "job_id=?", (job_id,),
             )
         except Exception as e:
-            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
         finished_at = now_iso()
         final_status = "CANCELLED" if cancelled else "COMPLETED"
         await db.update(
@@ -1199,7 +1199,7 @@ async def run_discovery(update: Update, context: ContextTypes.DEFAULT_TYPE, targ
                     len(discovery.get("candidates") or []), job_id=job_id,
                 )
             except Exception as e:
-                logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+                logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
             # The mandated special ISP Ledger check is part of the initial host
             # overview, so a verified finding still produces its separate alert.
             try:
@@ -1406,7 +1406,7 @@ async def _clear_keyboard(q):
             await method(reply_markup=None)
             return
         except Exception as e:
-            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
             continue
 
 

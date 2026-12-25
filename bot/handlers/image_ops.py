@@ -308,7 +308,7 @@ async def _fail_screen(message, scan_id, filename, reason):
             metadata={"error": str(reason)[:300], "filename": filename},
         )
     except Exception as e:
-        logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+        logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
     await _notify_image(scan_id, "FAILED", filename=filename)
     try:
         await message.edit_text(
@@ -349,7 +349,7 @@ async def process_image_upload(update, context, tg_id, raw, filename, mime_type)
                 metadata={"storage_note": str(e)[:200]},
             )
         except Exception as e:
-            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
     try:
         progress = await message.reply_text(
             render(view.processing_text(scan_id, filename, 5, "validating the image")),

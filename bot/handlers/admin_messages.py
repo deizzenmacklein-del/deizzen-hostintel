@@ -701,12 +701,12 @@ async def _entry_search(update, context):
         try:
             await q.answer("Administrator permission required.", show_alert=True)
         except Exception as e:
-            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
         return ConversationHandler.END
     try:
         await q.answer()
     except Exception as e:
-        logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+        logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
     await show_admin_search_prompt(q)
     return WAIT_SEARCH
 
@@ -731,12 +731,12 @@ async def _entry(update, context):
         try:
             await q.answer("Administrator permission required.", show_alert=True)
         except Exception as e:
-            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
         return ConversationHandler.END
     try:
         await q.answer()
     except Exception as e:
-        logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+        logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
     parts = str(q.data or "").split(":")
     try:
         target_id = int(parts[3])
@@ -930,7 +930,7 @@ async def cancel_callback(update, context):
     try:
         await q.answer()
     except Exception as e:
-        logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+        logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
     context.user_data.pop(TARGET_KEY, None)
     context.user_data.pop(REF_KEY, None)
     context.user_data.pop("admin_broadcast_media", None)
@@ -959,12 +959,12 @@ async def _entry_broadcast_media(update, context):
         try:
             await q.answer("Administrator permission required.", show_alert=True)
         except Exception as e:
-            logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
         return ConversationHandler.END
     try:
         await q.answer()
     except Exception as e:
-        logging.getLogger(__name__).debug('ignored handler error', exc_info=False)
+        logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
     data = context.user_data
     if data.get("admin_broadcast_scope"):
         kind = "photo" if str(q.data or "").endswith(":photo") else "document"
