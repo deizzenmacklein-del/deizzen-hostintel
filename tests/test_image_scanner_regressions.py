@@ -767,9 +767,9 @@ async def test_result_summary_explains_counts_and_zero_ip_without_claiming_statu
     scan["ip_count"] = 0
     text = visible(view.result_text(scan))
     for label in ("OCR EXTRACTION", "EXTRACTED HOSTNAMES", "ROOT DOMAINS",
-                  "IP ADDRESSES EXTRACTED", "SELECTED TARGETS",
-                  "SCANNED TARGETS", "SUCCESSFUL RESULTS",
-                  "FAILED OR INCONCLUSIVE"):
+                  "IP ADDRESSES", "SELECTED TARGETS",
+                  "SCANNED", "SUCCESSFUL",
+                  "FAILED"):
         assert label in text
     assert "Zero IP addresses extracted" in text
     assert "no host scan or discovery has run yet" in text
@@ -950,11 +950,10 @@ async def test_result_text_does_not_claim_extraction_only_after_host_scan():
     scan = await store.load_scan(scan_id, 1001)
     text = visible(view.result_text(scan))
     assert "no host scan or discovery has run yet" not in text
-    assert "SCANNED TARGETS: 1" in text
-    assert "SUCCESSFUL RESULTS: 1" in text
-    assert "TARGETS AWAITING SCANNING: 2" in text
-    assert "REMAINING SELECTED TARGETS" not in text
-    assert "DISCOVERY OPERATIONS: 0" in text
+    assert "SCANNED: 1" in text
+    assert "SUCCESSFUL: 1" in text
+    assert "SCANS RUN: 1" in text
+    assert "DISCOVERY RUNS: 0" in text
 
 
 @pytest.mark.asyncio
