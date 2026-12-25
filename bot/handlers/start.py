@@ -338,11 +338,11 @@ async def notify_admins_new_registration(context, tg_id, username, full_name):
                     + f"🕐 Time: {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')} UTC\n"
                     + "✅ Use the buttons below to approve or reject."
                 ),
-                 "reply_markup": InlineKeyboardMarkup([
+                "reply_markup": InlineKeyboardMarkup([
                     [InlineKeyboardButton("👍 Approve", callback_data=f"v3:admin:uconf:approve:{tg_id}"),
                      InlineKeyboardButton("👎 Reject", callback_data=f"v3:admin:uconf:reject:{tg_id}")],
                     [InlineKeyboardButton("👤 View User", callback_data=f"v3:admin:user:{tg_id}")],
-                 ]),
+                ]),
                  "target": str(aid)},
                 notification_id=f"registration:{aid}:PENDING",
             )
