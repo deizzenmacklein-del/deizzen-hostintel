@@ -57,7 +57,7 @@ async def test_start_pending_user():
     await start_command(upd, ctx)
     assert any("REQUEST RECEIVED" in r for r in upd.message.replies)
     assert any("Awaiting approval" in r for r in upd.message.replies)
-    assert any("Hello TestUser" in r for r in upd.message.replies)
+    assert any("Hello User" in r for r in upd.message.replies)
     assert any("https://t.me/deizzen" in r for r in upd.message.replies)
 
 

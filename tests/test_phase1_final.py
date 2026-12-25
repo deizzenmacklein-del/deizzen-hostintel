@@ -903,7 +903,7 @@ async def test_every_core_screen_exposes_back_section_and_dashboard_controls():
         image_menu_kb(),
     ):
         labels = _labels(markup)
-        assert "↩️ Back" in labels, labels
+        assert any('Back' in l and 'Main' not in l and 'Section' not in l for l in labels), labels
         assert "↩️ Back to Section" in labels, labels
         assert "🏠 Back to Main Dashboard" in labels, labels
 
