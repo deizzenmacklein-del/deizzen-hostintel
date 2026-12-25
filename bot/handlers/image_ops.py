@@ -307,8 +307,8 @@ async def _fail_screen(message, scan_id, filename, reason):
             scan_id, processing_status="FAILED", caption=str(reason)[:300],
             metadata={"error": str(reason)[:300], "filename": filename},
         )
-    except Exception:
-        pass
+    except Exception as e:
+        logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
     await _notify_image(scan_id, "FAILED", filename=filename)
     try:
         await message.edit_text(
@@ -348,8 +348,8 @@ async def process_image_upload(update, context, tg_id, raw, filename, mime_type)
                 size_bytes=len(raw), target=filename, processing_status="PROCESSING",
                 metadata={"storage_note": str(e)[:200]},
             )
-        except Exception:
-            pass
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
     try:
         progress = await message.reply_text(
             render(view.processing_text(scan_id, filename, 5, "validating the image")),
@@ -723,17 +723,30 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
     await store.update_scan(
         scan_id, status="PROCESSING", selected_method="HOST_SCANNER", cancel_flag=0,
     )
-    batch_message = await q.message.reply_text(
-        render("\n".join([
-            design.category((_emoji_get('ui.glyph_desktop_computer_716bbe', '🖥️')), "Image · Host Scanner"), "",
-            design.field("Image scan", scan_id),
-            design.field("Selected", len(requested)),
-            design.field("This batch", len(targets)),
-            design.note("Starting the existing Host Scanner runs."),
-        ])),
-        parse_mode="HTML",
-        reply_markup=image_processing_kb(scan_id),
-    )
+    try:
+        batch_message = await q.message.edit_text(
+            render("\n".join([
+                design.category((_emoji_get('ui.glyph_desktop_computer_716bbe', '🖥️')), "Image · Host Scanner"), "",
+                design.field("Image scan", scan_id),
+                design.field("Selected", len(requested)),
+                *([design.field("This batch", len(targets))] if len(requested) > BATCH_HOST_LIMIT else []),
+                design.note("Starting the existing Host Scanner runs."),
+            ])),
+            parse_mode="HTML",
+            reply_markup=image_processing_kb(scan_id),
+        )
+    except Exception:
+        batch_message = await q.message.reply_text(
+            render("\n".join([
+                design.category((_emoji_get('ui.glyph_desktop_computer_716bbe', '🖥️')), "Image · Host Scanner"), "",
+                design.field("Image scan", scan_id),
+                design.field("Selected", len(requested)),
+                *([design.field("This batch", len(targets))] if len(requested) > BATCH_HOST_LIMIT else []),
+                design.note("Starting the existing Host Scanner runs."),
+            ])),
+            parse_mode="HTML",
+            reply_markup=image_processing_kb(scan_id),
+        )
     fake = _ScanUpdate(q)
     completed = failed = partial = cancelled = 0
     processed = 0
@@ -807,7 +820,9 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
         except Exception as e:
             logger.debug("batch cancel edit failed: %s", e)
         return
+    roots_count = len({item.get("root_domain") for item in requested if item.get("root_domain")})
     lines = [
+        design.field("Roots", roots_count),
         design.field("Selected targets", len(requested)),
         design.field("Inspected in this batch", len(targets)),
         design.field("Completed", completed),
@@ -850,17 +865,30 @@ async def _discover_roots(q, context, tg_id, scan, roots):
     await store.update_scan(
         scan_id, status="PROCESSING", selected_method="SUBDOMAIN_DISCOVERY", cancel_flag=0,
     )
-    batch_message = await q.message.reply_text(
-        render("\n".join([
-            design.category(design.GLYPH["discovery"], "Image · Subdomain Discovery"), "",
-            design.field("Image scan", scan_id),
-            design.field("Selected roots", len(requested)),
-            design.field("This batch", len(roots)),
-            design.note("Each root starts a separate Subdomain Discovery session."),
-        ])),
-        parse_mode="HTML",
-        reply_markup=image_processing_kb(scan_id),
-    )
+    try:
+        batch_message = await q.message.edit_text(
+            render("\n".join([
+                design.category(design.GLYPH["discovery"], "Image · Subdomain Discovery"), "",
+                design.field("Image scan", scan_id),
+                design.field("Selected roots", len(requested)),
+                *([design.field("This batch", len(roots))] if len(requested) > BATCH_DISCOVERY_LIMIT else []),
+                design.note("Each root starts a separate Subdomain Discovery session."),
+            ])),
+            parse_mode="HTML",
+            reply_markup=image_processing_kb(scan_id),
+        )
+    except Exception:
+        batch_message = await q.message.reply_text(
+            render("\n".join([
+                design.category(design.GLYPH["discovery"], "Image · Subdomain Discovery"), "",
+                design.field("Image scan", scan_id),
+                design.field("Selected roots", len(requested)),
+                *([design.field("This batch", len(roots))] if len(requested) > BATCH_DISCOVERY_LIMIT else []),
+                design.note("Each root starts a separate Subdomain Discovery session."),
+            ])),
+            parse_mode="HTML",
+            reply_markup=image_processing_kb(scan_id),
+        )
     fake = _ScanUpdate(q)
     completed = failed = partial = cancelled = 0
     processed = 0
@@ -935,6 +963,7 @@ async def _discover_roots(q, context, tg_id, scan, roots):
             logger.debug("discovery cancel edit failed: %s", e)
         return
     lines = [
+        design.field("Roots", len(requested)),
         design.field("Selected roots", len(requested)),
         design.field("Inspected in this batch", len(roots)),
         design.field("Completed", completed),

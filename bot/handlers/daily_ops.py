@@ -33,7 +33,6 @@ async def _send_fallback_controls(message, report_row, filename, controls):
             design.category("📥", "Daily Report Download"),
             design.field("📅 Report date", report_row.get("report_date")),
             design.field("📄 File", filename),
-            design.note("📋 Choose the next action below."),
         ])),
         reply_markup=controls, parse_mode="HTML",
         disable_web_page_preview=True,
@@ -79,7 +78,8 @@ async def _download(q, report_row, text, report_id):
         try:
             await method(reply_markup=None)
             break
-        except Exception:
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
             continue
     return sent
 

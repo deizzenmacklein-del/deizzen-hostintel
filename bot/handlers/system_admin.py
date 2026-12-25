@@ -531,8 +531,8 @@ async def test_provider(q, tg_id, name):
             from bot.operations import record_failure
             await record_failure("PROVIDER", "Provider %s connection test failed: %s" % (name, error),
                                  "provider", name, tg_id, diagnostic=error)
-        except Exception:
-            pass
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
     lines = [
         design.admin_signature("Provider Connection Test")[0], design.ADMIN_RULE,
         design.display("PROVIDER CONNECTION TEST"), "",
@@ -1179,8 +1179,8 @@ async def create_backup_and_show(q, tg_id):
         try:
             from bot.operations import record_failure
             await record_failure("BACKUP", "Backup creation failed: %s" % error, "backup", None, tg_id, diagnostic=error)
-        except Exception:
-            pass
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
         await log_audit(tg_id, "backup_failed", "backup", None, str(error), severity="ERROR")
         await _screen(q, "\n".join([
             design.category(design.GLYPH["bad"], "Backup Failed"), "",
@@ -1420,8 +1420,8 @@ async def retention_run(q, tg_id, key):
                 try:
                     if path and os.path.exists(path):
                         os.remove(path)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
                 await db.delete("backups", "id=?", (row.get("id"),))
                 removed += 1
         else:
@@ -1630,8 +1630,8 @@ async def maintenance_storage(q, tg_id):
     db_size = None
     try:
         db_size = os.path.getsize(Config.DATABASE_PATH)
-    except Exception:
-        pass
+    except Exception as e:
+        logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
     backup_dir = Config.BACKUP_DIR
     backup_count = len(os.listdir(backup_dir)) if os.path.isdir(backup_dir) else 0
     lines = [

@@ -27,22 +27,23 @@ def _job_id():
 
 
 async def ws_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    tg_id = update.effective_user.id
-    if await is_lockdown_active() and not await is_admin(tg_id):
-        await denied(update, "System is in emergency lockdown.", title="Emergency Lockdown")
-        return
-    allowed, reason = await check_user_access(tg_id)
-    if not allowed:
-        await denied(update, f"Access not allowed: {reason}")
-        return
     args = context.args
     if args:
         endpoint = " ".join(args)
     else:
-        text = update.message.text or ""
+        text = (getattr(update.effective_message, "text", None) or "")
         parts = text.split(None, 1)
         endpoint = parts[1].strip() if len(parts) > 1 else ""
     if not endpoint:
+        # Show usage only when the user is allowed to use the feature.
+        tg_id = update.effective_user.id
+        if await is_lockdown_active() and not await is_admin(tg_id):
+            await denied(update, "System is in emergency lockdown.", title="Emergency Lockdown")
+            return
+        allowed, reason = await check_user_access(tg_id)
+        if not allowed:
+            await denied(update, f"Access not allowed: {reason}")
+            return
         await usage(update, "/ws <endpoint>")
         return
     await ws_run(update, context, endpoint)
@@ -51,21 +52,32 @@ async def ws_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def ws_run(update: Update, context: ContextTypes.DEFAULT_TYPE, endpoint):
     """Run one WebSocket test for a validated endpoint."""
     tg_id = update.effective_user.id
+    message = getattr(update, "effective_message", None) or update.message
+    if await is_lockdown_active() and not await is_admin(tg_id):
+        await denied(update, "System is in emergency lockdown.", title="Emergency Lockdown")
+        return
+    allowed, reason = await check_user_access(tg_id)
+    if not allowed:
+        await denied(update, f"Access not allowed: {reason}")
+        return
+    from bot.middleware.auth_middleware import rate_limit_check
+    if not await rate_limit_check(tg_id, "scan"):
+        await denied(update, "Rate limit exceeded. Try again later.", title="Rate Limit")
+        return
     endpoint = str(endpoint or "").strip()
     if not endpoint or "://" not in endpoint:
-        await update.effective_message.reply_text(
+        await message.reply_text(
             (_emoji_get('ui.send_websocket_endpoint_starting_ws_ccff75', '⚠️') + " Send a WebSocket endpoint starting with ws:// or wss://."),
             reply_markup=back_to_user_menu(),
         )
         return
     scheme = endpoint.split("://", 1)[0].lower()
     if scheme not in ("ws", "wss"):
-        await update.effective_message.reply_text(
+        await message.reply_text(
             (_emoji_get('ui.endpoint_must_start_ws_wss_faf4ae', '⚠️') + " Endpoint must start with ws:// or wss://."),
             reply_markup=back_to_user_menu(),
         )
         return
-    message = getattr(update, "effective_message", None) or update.message
     job_id = _job_id()
     db = await get_db()
     await db.insert("scan_jobs", {
@@ -90,14 +102,14 @@ async def ws_run(update: Update, context: ContextTypes.DEFAULT_TYPE, endpoint):
                 try:
                     import json as _json
                     update_data["result_json"] = _json.dumps(r)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
             await db.update("scan_jobs", update_data, "job_id=?", (job_id,))
             try:
                 from notifications.centre import notify_scan_lifecycle
                 await notify_scan_lifecycle(tg_id, job_id, "WS_TEST", endpoint, "CANCELLED")
-            except Exception:
-                pass
+            except Exception as e:
+                logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
             await msg.edit_text(
                 render("\n".join([
                     design.category(design.GLYPH["warning"], "WebSocket Test Cancelled"), "",
@@ -126,8 +138,8 @@ async def ws_run(update: Update, context: ContextTypes.DEFAULT_TYPE, endpoint):
         try:
             from notifications.centre import notify_scan_lifecycle
             await notify_scan_lifecycle(tg_id, job_id, "WS_TEST", endpoint, "COMPLETED")
-        except Exception:
-            pass
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
         store_scan(job_id, "WS_TEST", r, report, summary=None, user_id=tg_id)
         try:
             import json as _json
@@ -162,8 +174,8 @@ async def ws_run(update: Update, context: ContextTypes.DEFAULT_TYPE, endpoint):
             try:
                 from notifications.centre import notify_scan_lifecycle
                 await notify_scan_lifecycle(tg_id, job_id, "WS_TEST", endpoint, "CANCELLED")
-            except Exception:
-                pass
+            except Exception as e:
+                logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
             await msg.edit_text(
                 render("\n".join([
                     design.category(design.GLYPH["warning"], "WebSocket Test Cancelled"), "",
@@ -179,8 +191,8 @@ async def ws_run(update: Update, context: ContextTypes.DEFAULT_TYPE, endpoint):
         try:
             from notifications.centre import notify_scan_lifecycle
             await notify_scan_lifecycle(tg_id, job_id, "WS_TEST", endpoint, "FAILED")
-        except Exception:
-            pass
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
         await msg.edit_text(
             render("\n".join([
                 design.category(design.GLYPH["bad"], "WebSocket Test Failed"), "",

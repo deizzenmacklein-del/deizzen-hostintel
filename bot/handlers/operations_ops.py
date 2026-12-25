@@ -434,8 +434,8 @@ async def show_scan_detail(q, tg_id, job_id):
         end = datetime.fromisoformat(str(row.get("finished_at")).replace("Z", "+00:00")) if row.get("finished_at") else None
         if end:
             elapsed = _duration((end - start).total_seconds())
-    except Exception:
-        pass
+    except Exception as e:
+        logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
     report_row = await db.fetchone(
         "SELECT report_id, format, status FROM report_records WHERE reference=? "
         "ORDER BY id DESC LIMIT 1", (row.get("job_id"),),

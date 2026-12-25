@@ -297,8 +297,9 @@ async def run_single_scan(update, context, target, mode, cats, job_id=None,
             "errors": str(scan.get("errors", []) + (http.get("errors") or [])),
             "scanned_at": now_iso(),
         })
-        await db.update("scan_jobs", {"status": "COMPLETED", "finished_at": now_iso(), "result_summary": report[:500]}, "job_id=?", (job_id,))
-        await _notify_scan(tg_id, job_id, "HOST_SCAN", target, "COMPLETED")
+        final_status = "PARTIAL" if str(scan.get("status") or "").upper().startswith("PARTIAL") else "COMPLETED"
+        await db.update("scan_jobs", {"status": final_status, "finished_at": now_iso(), "result_summary": report[:500]}, "job_id=?", (job_id,))
+        await _notify_scan(tg_id, job_id, "HOST_SCAN", target, final_status)
         # Real-time registry update: any qualifying live observation, not only
         # HTTP 200.  A 403 or a DNS answer is still a real host.
         registry_note = ""

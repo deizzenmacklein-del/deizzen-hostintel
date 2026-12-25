@@ -353,13 +353,13 @@ async def _create_entry(update, context):
     if not (await is_admin(tg_id) and await has_permission(tg_id, INVOICE_PERMISSION)):
         try:
             await q.answer("Invoice permission required.", show_alert=True)
-        except Exception:
-            pass
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
         return ConversationHandler.END
     try:
         await q.answer()
-    except Exception:
-        pass
+    except Exception as e:
+        logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
     try:
         customer_id = int(str(q.data).rsplit(":", 1)[-1])
     except (TypeError, ValueError):
@@ -597,13 +597,13 @@ async def _pay_entry(update, context):
     if not (await is_admin(tg_id) and await has_permission(tg_id, INVOICE_PERMISSION)):
         try:
             await q.answer("Invoice permission required.", show_alert=True)
-        except Exception:
-            pass
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
         return ConversationHandler.END
     try:
         await q.answer()
-    except Exception:
-        pass
+    except Exception as e:
+        logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
     invoice_id = str(q.data).rsplit(":", 1)[-1]
     invoice = await inv.load_invoice(invoice_id)
     if not invoice:
@@ -685,8 +685,8 @@ async def _cancel_input(update, context):
     if q is not None:
         try:
             await q.answer()
-        except Exception:
-            pass
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
         await _screen(q, text, back_to_admin_menu())
     else:
         await update.message.reply_text(

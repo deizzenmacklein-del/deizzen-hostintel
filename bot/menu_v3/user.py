@@ -18,8 +18,8 @@ from bot.menu_v3.common import (
 logger = logging.getLogger(__name__)
 
 STATE_WORD = {
-    "APPROVED": "✅ Active",
-    "ACTIVE": "✅ Active",
+    "APPROVED": "🟢 Active",
+    "ACTIVE": "🟢 Active",
     "PENDING": "⏳ Pending",
     "SUSPENDED": "⛔ Suspended",
     "BLOCKED": "⛔ Blocked",
@@ -248,7 +248,6 @@ async def screen_user_menu(q, context, tg_id, admin_ctx=None):
         "🏠 MAIN MENU",
         "",
         "👋 %s" % safe_text(_user_name(await _user(tg_id))),
-        "ℹ️ Choose a section below.",
     ]
     await show(q, "\n".join(lines), keyboard(buttons, menu="v3:menu"))
 
@@ -1061,7 +1060,7 @@ async def screen_notifications(q, context, tg_id, mode="all", page=1, admin_ctx=
         btn("🛰️ Scans", "%s:scans:1" % prefix),
         btn("✉️ Requests", "%s:requests:1" % prefix),
         btn("🧾 Invoices", "%s:invoices:1" % prefix),
-        btn("✅ Mark All Read", "%s:readall" % prefix),
+        btn("👁️ Mark All Read", "%s:readall" % prefix),
     ]
     if not shown:
         lines += ["", "📭 No notifications in this view.",
@@ -1276,9 +1275,9 @@ async def screen_import_preview(q, context, tg_id, preview):
     if preview.get("reused"):
         lines.append("ℹ️ This exact list was already imported before.")
         lines.append("")
-    lines.append("👉 Press ✅ Import to store it, or ❌ Cancel to stop.")
+    lines.append("👉 Press 📥 Import to store it, or ❌ Cancel to stop.")
     buttons = [
-        btn("✅ Import", "v3:import:confirm"),
+        btn("📥 Import", "v3:import:confirm"),
         btn("❌ Cancel", "v3:import:cancel"),
     ]
     await show(q, "\n".join(lines), keyboard(buttons))
@@ -1426,7 +1425,7 @@ ADMIN_COMMANDS = [
     ("🛡️ Admin panel", "/admin (admin)"),
     ("🧠 Investigation engines", "/engines (admin)"),
     ("⚡ HTTP benchmark", "/benchmark <target> [requests] (admin)"),
-    ("✅ Approve user", "/approve <user_id> (admin)"),
+    ("👍 Approve user", "/approve <user_id> (admin)"),
     ("❌ Reject user", "/reject <user_id> (admin)"),
     ("⛔ Block user", "/block <user_id> (admin)"),
     ("⏸️ Suspend user", "/suspend <user_id> (admin)"),
@@ -1735,10 +1734,10 @@ async def screen_request_preview(q, context, tg_id, data):
         "3️⃣ Description: %s" % data.get("description"),
         "4️⃣ Reference: %s" % (data.get("reference") or "-"),
         "",
-        "👉 Press ✅ Send to submit, ✏️ Edit to change it, or ❌ Cancel.",
+        "👉 Press 📤 Send to submit, ✏️ Edit to change it, or ❌ Cancel.",
     ]
     buttons = [
-        btn("✅ Send", "v3:req:send"),
+        btn("📤 Send", "v3:req:send"),
         btn("✏️ Edit", "v3:req:edit"),
         btn("❌ Cancel", "v3:req:cancel"),
     ]

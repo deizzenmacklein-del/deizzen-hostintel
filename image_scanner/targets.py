@@ -385,9 +385,23 @@ def extract_targets(lines, max_targets=50, min_confidence=0.2):
 
     _drop_connector_prefix_variants(targets)
     result = list(targets.values())[:max_targets]
+    # Select only the main (first public) root domain by default.
+    main_root = None
+    for item in result:
+        root = item.get("root_domain")
+        if not root or item.get("host_type") in ("ipv4", "ipv6"):
+            continue
+        if "LOCAL" in str(item.get("classification") or ""):
+            continue
+        main_root = root
+        break
     for number, item in enumerate(result, start=1):
         item["target_number"] = number
-        item["selected"] = True
+        if main_root:
+            item["selected"] = (item.get("root_domain") == main_root)
+        else:
+            # No public root domain (IPs/local only): select the first target.
+            item["selected"] = (number == 1)
     return result
 
 

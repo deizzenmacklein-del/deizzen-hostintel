@@ -221,7 +221,8 @@ async def clear_keyboard(q):
         try:
             await method(reply_markup=None)
             return
-        except Exception:
+        except Exception as e:
+            logging.getLogger(__name__).debug('ignored handler error in %s: %s', __name__, type(e).__name__)
             continue
 
 

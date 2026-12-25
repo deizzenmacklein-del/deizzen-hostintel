@@ -137,7 +137,9 @@ def full_user_menu():
     ]
     navigation = [[
         InlineKeyboardButton(back_text() if back_text().startswith("⬅️") else "⬅️ Back", callback_data="v3:back"),
-        InlineKeyboardButton("🏠 Menu", callback_data="v3:menu"),
+        InlineKeyboardButton("📂 Menu", callback_data="v3:menu"),
+    ], [
+        InlineKeyboardButton(dashboard_text(), callback_data="user:menu"),
     ]]
     return InlineKeyboardMarkup(content + navigation)
 
