@@ -119,7 +119,9 @@ def _assert_screen_rules(q):
     markup = _markup(q)
     assert markup is not None
     rows = markup.inline_keyboard
-    assert rows and rows[-1][0].text == "⬅️ Back" and rows[-1][1].text == "🏠 Menu", _labels(markup)
+    assert len(rows) >= 2, _labels(markup)
+    assert rows[-2][0].text == "⬅️ Back" and rows[-2][1].text == "📂 Menu", _labels(markup)
+    assert "Main Dashboard" in rows[-1][0].text, _labels(markup)
     for row in rows:
         assert 1 <= len(row) <= 2, [[b.text for b in r] for r in rows]
     for label in _labels(markup):
@@ -169,7 +171,7 @@ async def test_user_menu_has_six_area_buttons_two_per_row_and_emojis():
     await screen_user_menu(q, _Context(), 5005)
     markup = _markup(q)
     calls = _calls(markup)
-    assert calls[:-2] == [
+    assert calls[:-3] == [
         "v3:acct", "v3:notif:all:1", "v3:import", "v3:help",
         "v3:req:new", "v3:inv:all:1",
     ]
@@ -727,7 +729,7 @@ async def test_admin_users_list_card_search_approve_with_confirmation():
     q = _Query(uid=1001, data="v3:admin:users:pending:1")
     await dispatch_v3(q, ctx, 1001, "v3:admin:users:pending:1")
     calls = _calls(_markup(q))
-    for expected in ("v3:admin:users:pending:1", "v3:admin:users:active:1",
+    for expected in ("v3:admin:users:pending:1", "v3:admin:users:approved:1",
                      "v3:admin:users:blocked:1", "v3:admin:usearch"):
         assert expected in calls
     assert "v3:admin:user:6006" in calls
@@ -941,7 +943,7 @@ async def test_admin_account_and_notifications_open_new_screens():
     q_notif = _Query(uid=1001, data="v3:admin:notif")
     await dispatch_v3(q_notif, ctx, 1001, "v3:admin:notif:all:1")
     assert "NOTIFICATIONS" in _text(q_notif)
-    assert _markup(q_notif).inline_keyboard[-1][1].callback_data == "v3:admin"
+    assert _markup(q_notif).inline_keyboard[-2][1].callback_data == "v3:admin"
 
 
 # --- Old buttons open the matching new screen -------------------------------

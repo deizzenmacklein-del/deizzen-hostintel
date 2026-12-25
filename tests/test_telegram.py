@@ -48,14 +48,17 @@ async def test_start_primary_owner():
     upd = FakeUpdate(1001)
     ctx = FakeContext()
     await start_command(upd, ctx)
-    assert any("Welcome" in r for r in upd.message.replies)
+    assert any("Great to have you on DEIZZEN HOSTINTEL" in r for r in upd.message.replies)
 
 
 async def test_start_pending_user():
     upd = FakeUpdate(5005)
     ctx = FakeContext()
     await start_command(upd, ctx)
-    assert any("pending approval" in r for r in upd.message.replies)
+    assert any("REQUEST RECEIVED" in r for r in upd.message.replies)
+    assert any("Awaiting approval" in r for r in upd.message.replies)
+    assert any("Hello User" in r for r in upd.message.replies)
+    assert any("https://t.me/deizzen" in r for r in upd.message.replies)
 
 
 class FakeQuery:

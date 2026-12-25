@@ -1426,7 +1426,7 @@ ADMIN_COMMANDS = [
     ("🛡️ Admin panel", "/admin (admin)"),
     ("🧠 Investigation engines", "/engines (admin)"),
     ("⚡ HTTP benchmark", "/benchmark <target> [requests] (admin)"),
-    ("✅ Approve user", "/approve <user_id> (admin)"),
+    ("👍 Approve user", "/approve <user_id> (admin)"),
     ("❌ Reject user", "/reject <user_id> (admin)"),
     ("⛔ Block user", "/block <user_id> (admin)"),
     ("⏸️ Suspend user", "/suspend <user_id> (admin)"),

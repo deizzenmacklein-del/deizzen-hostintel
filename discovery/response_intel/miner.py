@@ -300,7 +300,7 @@ async def _fetch_one(url, fetch, expected_status=None, cancel_check=None):
     return resource
 
 
-async def _scan_embedded_hosts(hosts, fetch, cancel_check=None, resolver=None, limit=DEFAULT_MAX_EMBEDDED_HOSTS):
+async def _scan_embedded_hosts(hosts, fetch=None, cancel_check=None, resolver=None, limit=DEFAULT_MAX_EMBEDDED_HOSTS):
     """Independently check a bounded set of hosts referenced by fetched pages.
 
     Public destinations are resolved and checked through the same SSRF-safe

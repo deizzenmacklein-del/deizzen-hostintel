@@ -1,5 +1,6 @@
 """Start command, welcome message and dashboard entry."""
 from bot.ui.emoji import get as _emoji_get
+import html
 import logging
 import time
 from datetime import datetime, timezone
@@ -71,25 +72,22 @@ async def welcome_text(user):
         name = "there"
     greeting = _greeting_for_now()
     lines = []
-    lines.append(await system_online_line())
+    lines.append(f"{greeting}, {name}! 🚀")
+    lines.append("━━━━━━━━━━━━━━━━")
+    lines.append("Great to have you on DEIZZEN HOSTINTEL.")
     lines.append("")
-    lines.append(f"{greeting}, {name}!")
+    lines.append("Here’s what I can do:")
+    lines.append("🖼️ Read hosts and domains from images")
+    lines.append("🔎 Scan hosts and domains")
+    lines.append("🌐 Trace DNS and networks")
+    lines.append("🛡️ Check web security and TLS")
+    lines.append("⚙️ Detect technology and hosting")
+    lines.append("📄 Create detailed reports")
     lines.append("")
-    lines.append((_emoji_get('ui.welcome_deizzen_hostintel_23b1cb', '⚡') + " Welcome to DEIZZEN HOSTINTEL."))
-    lines.append("")
-    lines.append((_emoji_get('ui.your_host_intelligence_assistant_ready_15a6c9', '🌐') + " Your host intelligence assistant is ready."))
-    lines.append("")
-    lines.append("I can investigate hosts, domains and network infrastructure.")
-    lines.append("")
-    lines.append((_emoji_get('ui.host_domain_scanning_3f71fd', '🔎') + " Host and domain scanning"))
-    lines.append((_emoji_get('ui.dns_network_intelligence_d4a817', '🌐') + " DNS and network intelligence"))
-    lines.append((_emoji_get('ui.web_security_tls_inspection_a82989', '🛡️') + " Web security and TLS inspection"))
-    lines.append((_emoji_get('ui.technology_hosting_detection_13218b', '⚙️') + " Technology and hosting detection"))
-    lines.append((_emoji_get('reports.generate', '📄') + " Detailed intelligence reports"))
-    lines.append("")
-    lines.append(design.OWNER_LINE)
-    lines.append(design.DEV_LINE)
-    lines.append(design.SIGNATURE)
+    lines.append((_emoji_get('ui.deizzen_system_online_1ff06a', '🟢') + " System online"))
+    lines.append("👑 Built by Deizzen · Team Deizzen")
+    lines.append("📩 Support: @deizzen")
+    lines.append("🔗 https://t.me/deizzen")
     return render("\n".join(lines))
 
 
@@ -180,8 +178,6 @@ def panel_text(admin, admin_username=None, contact_link=None,
         lines = [
             (_emoji_get('brand.admin', '👑') + " ADMIN PANEL · DEIZZEN HOSTINTEL\n" + _emoji_get('ui.admin_control_center_4164e4', '👑') + " ADMIN CONTROL CENTER"),
             design.RULE,
-            design.OWNER_LINE,
-            design.DEV_LINE,
             design.SIGNATURE,
             (_emoji_get('ui.administrator_access_only_84def4', '🔐') + " Administrator access only."),
             (_emoji_get('ui.all_administrative_actions_recorded_f2d035', '📋') + " All administrative actions are recorded."),
@@ -193,14 +189,13 @@ def panel_text(admin, admin_username=None, contact_link=None,
         lines.extend(_identity_lines(user_identity, stats))
         if contact_link:
             lines.append((_emoji_get('ui.contact_ec54aa', '📩') + " Contact: ") + contact_link)
+        lines.append("🔗 https://t.me/deizzen")
         return render("\n".join(lines))
     lines = [
         (_emoji_get('ui.user_panel_deizzen_hostintel_user_781ab7', '👤') + " USER PANEL · DEIZZEN HOSTINTEL · USER ACCESS"),
         design.RULE,
         design.OWNER_LINE,
         design.DEV_LINE,
-        "",
-        design.note("Choose a tool. Your completed reports stay available."),
         "",
     ]
     lines.extend(_identity_lines(user_identity, stats))
@@ -265,13 +260,27 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as e:
             logger.error("notify admins failed: %s", e)
         status_line = await system_online_line()
+        from telegram import InlineKeyboardButton, InlineKeyboardMarkup
         await update.message.reply_text(
-            f"{status_line}\n\n"
-            + (_emoji_get('ui.your_access_request_has_been_73d4f2', '💙') + " Your access request has been received!\n\n")
-            + "📩 Our administrator will review your request shortly.\n\n"
-            + (_emoji_get('ui.thank_you_your_patience_you_2a7e15', '⏳') + " Thank you for your patience. You'll be notified when access is approved.\n\n")
-            + "📝 Your registration has been submitted and is pending approval.\n"
-            + f"📩 Contact: {Config.CONTACT_USERNAME}"
+            "✅ REQUEST RECEIVED\n"
+            "━━━━━━━━━━━━━━━━\n"
+            "Hello %s, and thank you for choosing\n"
+            "DEIZZEN HOSTINTEL.\n\n"
+            "Your access request is now with our\n"
+            "administrator for review.\n\n"
+            "📋 Status: Awaiting approval\n"
+            "🔔 We’ll notify you here as soon as\n"
+            "   your access is ready.\n\n"
+            "If the review takes longer than expected,\n"
+            "you’re welcome to contact the administrator.\n"
+            "We’ll be glad to assist you.\n\n"
+            "👤 @deizzen\n"
+            "🔗 https://t.me/deizzen\n\n"
+            "We look forward to having you on board. 🤝\n"
+            "⚡ Powered by DEIZZEN 001" % (html.escape(user.full_name or user.username or "there"),),
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("💬 Contact Admin", url="https://t.me/deizzen")]]),
+            parse_mode="HTML",
         )
         await log_audit(tg_id, "registration_submitted", "user", tg_id)
         return
@@ -316,16 +325,25 @@ async def notify_admins_new_registration(context, tg_id, username, full_name):
         except Exception as e:
             logger.error("notify admins: store failed for %s: %s", aid, e)
         try:
+            from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+            from datetime import datetime
             await enqueue_notification(
                 aid,
                 "NEW_REGISTRATION",
                 {"text": (
-                    (_emoji_get('ui.new_registration_request_n_7d3008', '📝') + " New registration request\n")
-                    + f"{_emoji_get('ui.telegram_id_8d2c6e', '🆔')} Telegram ID: {tg_id}\n"
-                    + f"{_emoji_get('ui.username_6aab34', '👤')} Username: @{username}\n"
-                    + f"{_emoji_get('ui.name_b36a79', '🏷️')} Name: {full_name}\n"
-                    + (_emoji_get('status.approved', '✅') + " Use the admin panel to approve or reject.")
-                ), "target": str(aid)},
+                    "📝 New registration request\n"
+                    + f"🆔 Telegram ID: {tg_id}\n"
+                    + f"👤 Username: @{username or '-'}\n"
+                    + f"🏷️ Name: {full_name or '-'}\n"
+                    + f"🕐 Time: {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')} UTC\n"
+                    + "✅ Use the buttons below to approve or reject."
+                ),
+                 "reply_markup": InlineKeyboardMarkup([
+                    [InlineKeyboardButton("👍 Approve", callback_data=f"v3:admin:uconf:approve:{tg_id}"),
+                     InlineKeyboardButton("👎 Reject", callback_data=f"v3:admin:uconf:reject:{tg_id}")],
+                    [InlineKeyboardButton("👤 View User", callback_data=f"v3:admin:user:{tg_id}")],
+                 ]),
+                 "target": str(aid)},
                 notification_id=f"registration:{aid}:PENDING",
             )
         except Exception as e:

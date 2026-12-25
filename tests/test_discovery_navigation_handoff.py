@@ -129,7 +129,7 @@ async def test_user_panel_and_admin_panel_are_separate_destinations():
     assert "v3:admin:sys" in calls
     assert "v3:admin:inv" in calls
     assert "v3:back" in calls and "v3:admin" in calls
-    assert not any(value.startswith("user:") for value in calls)
+    assert not any(value.startswith("user:") and value != "user:menu" for value in calls)
 
 
 @pytest.mark.asyncio

@@ -850,7 +850,7 @@ async def scan_host(target, mode="auto", options=None, job_id=None, progress=Non
                     try:
                         embedded_scans = await _scan_embedded_hosts(
                             [name for name in hosts if name != host],
-                            cancel_check=cancel_event.is_set, limit=20,
+                            fetch=None, cancel_check=cancel_event.is_set, limit=20,
                         )
                     finally:
                         embedded_stop.set()

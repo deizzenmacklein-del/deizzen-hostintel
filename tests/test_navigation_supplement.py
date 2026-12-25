@@ -139,8 +139,9 @@ def test_all_navigation_labels_are_standard_and_emoji_prefixed():
     # Rebuilt menu v3 screens use Back | Menu, two buttons per row and emoji.
     for markup in (full_user_menu(), import_menu_kb()):
         rows = markup.inline_keyboard
-        assert rows[-1][0].text == "⬅️ Back"
-        assert rows[-1][1].text == "🏠 Menu"
+        assert rows[-2][0].text == "⬅️ Back"
+        assert rows[-2][1].text == "📂 Menu"
+        assert "Main Dashboard" in rows[-1][0].text
         assert all(1 <= len(row) <= 2 for row in rows)
         for label in _labels(markup):
             assert has_emoji(label), label
