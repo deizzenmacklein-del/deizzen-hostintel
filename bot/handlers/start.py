@@ -277,7 +277,6 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "👤 @deizzen\n"
             "🔗 https://t.me/deizzen\n\n"
             "We look forward to having you on board. 🤝\n"
-<<<<<<< HEAD
             "⚡ Powered by DEIZZEN 001" % (html.escape(user.full_name or user.username or "there"),),
             reply_markup=InlineKeyboardMarkup(
                 [[InlineKeyboardButton("💬 Contact Admin", url="https://t.me/deizzen")]]),
@@ -339,15 +338,11 @@ async def notify_admins_new_registration(context, tg_id, username, full_name):
                     + f"🕐 Time: {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')} UTC\n"
                     + "✅ Use the buttons below to approve or reject."
                 ),
-                 "reply_markup": InlineKeyboardMarkup([
-<<<<<<< HEAD
+                "reply_markup": InlineKeyboardMarkup([
                     [InlineKeyboardButton("👍 Approve", callback_data=f"v3:admin:uconf:approve:{tg_id}"),
-=======
-                    [InlineKeyboardButton("✅ Approve", callback_data=f"v3:admin:uconf:approve:{tg_id}"),
->>>>>>> ae3e4d5 (Phase 2: admin access request alerts, users screen counts, user card, last activity, pending message)
                      InlineKeyboardButton("👎 Reject", callback_data=f"v3:admin:uconf:reject:{tg_id}")],
                     [InlineKeyboardButton("👤 View User", callback_data=f"v3:admin:user:{tg_id}")],
-                 ]),
+                ]),
                  "target": str(aid)},
                 notification_id=f"registration:{aid}:PENDING",
             )
