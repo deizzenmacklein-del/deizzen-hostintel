@@ -723,17 +723,30 @@ async def _scan_hosts(q, context, tg_id, scan, targets):
     await store.update_scan(
         scan_id, status="PROCESSING", selected_method="HOST_SCANNER", cancel_flag=0,
     )
-    batch_message = await q.message.reply_text(
-        render("\n".join([
-            design.category((_emoji_get('ui.glyph_desktop_computer_716bbe', '🖥️')), "Image · Host Scanner"), "",
-            design.field("Image scan", scan_id),
-            design.field("Selected", len(requested)),
-            *([design.field("This batch", len(targets))] if len(requested) > BATCH_HOST_LIMIT else []),
-            design.note("Starting the existing Host Scanner runs."),
-        ])),
-        parse_mode="HTML",
-        reply_markup=image_processing_kb(scan_id),
-    )
+    try:
+        batch_message = await q.message.edit_text(
+            render("\n".join([
+                design.category((_emoji_get('ui.glyph_desktop_computer_716bbe', '🖥️')), "Image · Host Scanner"), "",
+                design.field("Image scan", scan_id),
+                design.field("Selected", len(requested)),
+                *([design.field("This batch", len(targets))] if len(requested) > BATCH_HOST_LIMIT else []),
+                design.note("Starting the existing Host Scanner runs."),
+            ])),
+            parse_mode="HTML",
+            reply_markup=image_processing_kb(scan_id),
+        )
+    except Exception:
+        batch_message = await q.message.reply_text(
+            render("\n".join([
+                design.category((_emoji_get('ui.glyph_desktop_computer_716bbe', '🖥️')), "Image · Host Scanner"), "",
+                design.field("Image scan", scan_id),
+                design.field("Selected", len(requested)),
+                *([design.field("This batch", len(targets))] if len(requested) > BATCH_HOST_LIMIT else []),
+                design.note("Starting the existing Host Scanner runs."),
+            ])),
+            parse_mode="HTML",
+            reply_markup=image_processing_kb(scan_id),
+        )
     fake = _ScanUpdate(q)
     completed = failed = partial = cancelled = 0
     processed = 0
@@ -852,17 +865,30 @@ async def _discover_roots(q, context, tg_id, scan, roots):
     await store.update_scan(
         scan_id, status="PROCESSING", selected_method="SUBDOMAIN_DISCOVERY", cancel_flag=0,
     )
-    batch_message = await q.message.reply_text(
-        render("\n".join([
-            design.category(design.GLYPH["discovery"], "Image · Subdomain Discovery"), "",
-            design.field("Image scan", scan_id),
-            design.field("Selected roots", len(requested)),
-            *([design.field("This batch", len(roots))] if len(requested) > BATCH_DISCOVERY_LIMIT else []),
-            design.note("Each root starts a separate Subdomain Discovery session."),
-        ])),
-        parse_mode="HTML",
-        reply_markup=image_processing_kb(scan_id),
-    )
+    try:
+        batch_message = await q.message.edit_text(
+            render("\n".join([
+                design.category(design.GLYPH["discovery"], "Image · Subdomain Discovery"), "",
+                design.field("Image scan", scan_id),
+                design.field("Selected roots", len(requested)),
+                *([design.field("This batch", len(roots))] if len(requested) > BATCH_DISCOVERY_LIMIT else []),
+                design.note("Each root starts a separate Subdomain Discovery session."),
+            ])),
+            parse_mode="HTML",
+            reply_markup=image_processing_kb(scan_id),
+        )
+    except Exception:
+        batch_message = await q.message.reply_text(
+            render("\n".join([
+                design.category(design.GLYPH["discovery"], "Image · Subdomain Discovery"), "",
+                design.field("Image scan", scan_id),
+                design.field("Selected roots", len(requested)),
+                *([design.field("This batch", len(roots))] if len(requested) > BATCH_DISCOVERY_LIMIT else []),
+                design.note("Each root starts a separate Subdomain Discovery session."),
+            ])),
+            parse_mode="HTML",
+            reply_markup=image_processing_kb(scan_id),
+        )
     fake = _ScanUpdate(q)
     completed = failed = partial = cancelled = 0
     processed = 0
